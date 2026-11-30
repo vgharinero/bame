@@ -34,6 +34,7 @@ import {
 	useRef,
 	useState,
 } from 'react';
+import { useKeepAwake, useWakeLock } from './wake-lock.js';
 
 const TERMINAL_RESUME_ERRORS = new Set([
 	'FORBIDDEN',
@@ -877,6 +878,11 @@ export interface UseMatchOptions {
 	 * after a valid move or undo in local hot-seat multiplayer games.
 	 */
 	autoSwitchSeat?: boolean;
+	/**
+	 * Keep the device screen awake while this match is active using the Screen Wake Lock API.
+	 * When omitted, follows the shared `useKeepAwake()` preference (enabled by default).
+	 */
+	keepAwake?: boolean;
 }
 
 export type ConnectionState =
@@ -910,6 +916,10 @@ export const useMatch = <
 		view: MatchView<TView> | null;
 	}>({ scope, view: null });
 	const view = snapshot.scope === scope ? snapshot.view : null;
+	const { enabled: keepAwakePreference } = useKeepAwake();
+	useWakeLock(
+		view?.status === 'active' && (options.keepAwake ?? keepAwakePreference),
+	);
 	const [loading, setLoading] = useState(Boolean(matchId));
 	const [acting, setActing] = useState(false);
 	const [error, setError, errorDetails] = useErrorState();
@@ -1160,6 +1170,11 @@ export interface UseLocalMatchOptions<TConfig = unknown> {
 	 * after a valid move or undo (default: `true` when `players.length > 1`).
 	 */
 	autoSwitchSeat?: boolean;
+	/**
+	 * Keep the device screen awake while this match is active using the Screen Wake Lock API.
+	 * When omitted, follows the shared `useKeepAwake()` preference (enabled by default).
+	 */
+	keepAwake?: boolean;
 }
 
 /**
@@ -1248,7 +1263,10 @@ export const useLocalMatch = <
 		}
 	}, [playersKey, options.autoStart]);
 
-	const match = useMatch(game, matchId, { autoSwitchSeat });
+	const match = useMatch(game, matchId, {
+		autoSwitchSeat,
+		keepAwake: options.keepAwake,
+	});
 
 	return {
 		...match,

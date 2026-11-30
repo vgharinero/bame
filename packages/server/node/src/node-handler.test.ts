@@ -1,5 +1,7 @@
 import { once } from 'node:events';
 import http from 'node:http';
+import http2 from 'node:http2';
+import { PassThrough } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createBameNodeHandler } from './node-handler.js';
 
@@ -206,4 +208,147 @@ it('resolves forwarded HTTPS proxy URLs only when trustProxy is enabled', async 
 		headers: { 'x-forwarded-host': 'bad host/path' },
 	});
 	expect(invalid.status).toBe(400);
+});
+
+it('handles HTTP/2 requests, pseudo-headers, hop-by-hop response headers, and 413', async () => {
+	const handler = createBameNodeHandler(
+		async (request) =>
+			Response.json(
+				{
+					url: request.url,
+					body: await request.json(),
+					identity: request.headers.get('x-bame-user-id'),
+				},
+				{
+					headers: {
+						Connection: 'keep-alive',
+						'Keep-Alive': 'timeout=5',
+						'Transfer-Encoding': 'chunked',
+						'X-Custom': 'ok',
+					},
+				},
+			),
+		{ maxBodyBytes: 64 },
+	);
+	const server = http2.createServer((req, res) => {
+		void handler(
+			req as unknown as http.IncomingMessage,
+			res as unknown as http.ServerResponse,
+		);
+	});
+	server.listen(0, '127.0.0.1');
+	await once(server, 'listening');
+	const port = (server.address() as import('node:net').AddressInfo).port;
+	const client = http2.connect(`http://127.0.0.1:${port}`);
+
+	try {
+		const postResult = await new Promise<{
+			status: number;
+			headers: http2.IncomingHttpHeaders;
+			text: string;
+		}>((resolve, reject) => {
+			const req = client.request({
+				':method': 'POST',
+				':path': '/api/bame?h2=1',
+				':scheme': 'https',
+				':authority': `lan.example:${port}`,
+				'content-type': 'application/json',
+				'x-bame-user-id': 'alice',
+			});
+			let status = 0;
+			let headers: http2.IncomingHttpHeaders = {};
+			let text = '';
+			req.on('response', (resHeaders) => {
+				status = Number(resHeaders[':status']);
+				headers = resHeaders;
+			});
+			req.on('data', (chunk) => {
+				text += chunk;
+			});
+			req.on('end', () => resolve({ status, headers, text }));
+			req.on('error', reject);
+			req.end(JSON.stringify({ ok: true }));
+		});
+
+		expect(postResult.status).toBe(200);
+		expect(postResult.headers['x-custom']).toBe('ok');
+		expect(postResult.headers.connection).toBeUndefined();
+		expect(JSON.parse(postResult.text)).toEqual({
+			url: `https://lan.example:${port}/api/bame?h2=1`,
+			body: { ok: true },
+			identity: 'alice',
+		});
+
+		const tooLargeResult = await new Promise<{ status: number; text: string }>(
+			(resolve, reject) => {
+				const req = client.request({
+					':method': 'POST',
+					':path': '/api/bame',
+					'content-type': 'application/json',
+				});
+				let status = 0;
+				let text = '';
+				req.on('response', (resHeaders) => {
+					status = Number(resHeaders[':status']);
+				});
+				req.on('data', (chunk) => {
+					text += chunk;
+				});
+				req.on('end', () => resolve({ status, text }));
+				req.on('error', reject);
+				req.end('x'.repeat(128));
+			},
+		);
+
+		expect(tooLargeResult.status).toBe(413);
+		expect(JSON.parse(tooLargeResult.text).code).toBe('BODY_TOO_LARGE');
+	} finally {
+		client.close();
+		await new Promise<void>((resolve, reject) =>
+			server.close((err) => (err ? reject(err) : resolve())),
+		);
+	}
+});
+
+it('resolves https URLs on encrypted sockets and still honors trustProxy overrides', async () => {
+	const seen: string[] = [];
+	const runWithSocket = async (
+		trustProxy: boolean,
+		headers: Record<string, string>,
+	) => {
+		const handler = createBameNodeHandler(
+			(request) => {
+				seen.push(request.url);
+				return Response.json({ url: request.url });
+			},
+			{ trustProxy },
+		);
+		const req = {
+			method: 'GET',
+			url: '/api/bame',
+			httpVersionMajor: 1,
+			headers: { host: '192.168.1.136:5173', ...headers },
+			socket: { encrypted: true },
+			once: vi.fn(),
+			removeListener: vi.fn(),
+			resume: vi.fn(),
+		} as unknown as http.IncomingMessage;
+		const stream = new PassThrough();
+		const res = Object.assign(stream, {
+			statusCode: 200,
+			setHeader: vi.fn(),
+			flushHeaders: vi.fn(),
+			writeHead: vi.fn(),
+		}) as unknown as http.ServerResponse;
+		await handler(req, res);
+	};
+
+	await runWithSocket(false, { 'x-forwarded-proto': 'http' });
+	expect(seen[0]).toBe('https://192.168.1.136:5173/api/bame');
+
+	await runWithSocket(true, {
+		'x-forwarded-proto': 'http',
+		'x-forwarded-host': 'proxy.local',
+	});
+	expect(seen[1]).toBe('http://proxy.local/api/bame');
 });
