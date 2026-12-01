@@ -1,6 +1,9 @@
 import {
+	type AppVersionInfo,
+	type AppVersionInput,
 	type BameClientRuntime,
 	type BameRuntime,
+	type BameVersionState,
 	type CreateLobbyInput,
 	canMove as checkCanMove,
 	type ErrorDetails,
@@ -17,9 +20,11 @@ import {
 	type MoveMap,
 	type MoveResult,
 	type MovesOf,
+	normalizeAppVersion,
 	type PresenceEntry,
 	type PresenceStatus,
 	type Profile,
+	resolveClientAppVersion,
 	type StateOf,
 	type UpdateProfileInput,
 	type ViewOf,
@@ -130,6 +135,7 @@ export interface BameContextValue {
 	bame: BameRuntime;
 	userId: string;
 	setUserId: (userId: string) => void;
+	appVersion: AppVersionInfo | null;
 }
 
 const BameContext = createContext<BameContextValue | null>(null);
@@ -153,10 +159,26 @@ export interface BameProviderProps {
 	/** Storage key used when `persist` is enabled (default: `'bame:userId'`) */
 	storageKey?: string;
 	onUserIdChange?: (userId: string) => void;
+	/**
+	 * Optional build/app version metadata when not injected globally via Vite
+	 * (`globalThis.__BAME_APP_VERSION__`) or Next.js (`NEXT_PUBLIC_BAME_VERSION`).
+	 */
+	appVersion?: AppVersionInput;
 	children: ReactNode;
 }
 
 const generateGuestId = () => `Guest-${globalThis.crypto.randomUUID()}`;
+
+function isBameClientRuntime(bame: BameRuntime): bame is BameClientRuntime {
+	return (
+		'checkVersion' in bame &&
+		typeof bame.checkVersion === 'function' &&
+		'getVersionState' in bame &&
+		typeof bame.getVersionState === 'function' &&
+		'subscribeVersion' in bame &&
+		typeof bame.subscribeVersion === 'function'
+	);
+}
 
 export const BameProvider = ({
 	bame,
@@ -165,6 +187,7 @@ export const BameProvider = ({
 	persist,
 	storageKey = 'bame:userId',
 	onUserIdChange,
+	appVersion,
 	children,
 }: BameProviderProps) => {
 	const effectivePersist =
@@ -234,13 +257,23 @@ export const BameProvider = ({
 		});
 	}, [bame, effectiveUserId, profile]);
 
+	const resolvedAppVersion = useMemo(() => {
+		if (appVersion !== undefined) return normalizeAppVersion(appVersion);
+		if (isBameClientRuntime(bame)) {
+			const clientVersion = bame.getVersionState().appVersion;
+			if (clientVersion) return clientVersion;
+		}
+		return resolveClientAppVersion();
+	}, [appVersion, bame]);
+
 	const value = useMemo<BameContextValue>(
 		() => ({
 			bame,
 			userId: controlledUserId ?? internalUserId,
 			setUserId,
+			appVersion: resolvedAppVersion,
 		}),
-		[bame, controlledUserId, internalUserId, setUserId],
+		[bame, controlledUserId, internalUserId, setUserId, resolvedAppVersion],
 	);
 
 	return <BameContext.Provider value={value}>{children}</BameContext.Provider>;
@@ -1851,4 +1884,161 @@ export const usePresence = (
 		map[userId] = localStatus;
 		return map;
 	}, [enabled, scope, userId, entries, localStatus, playerIdsKey]);
+};
+
+export interface UseAppVersionOptions {
+	/** Minimum interval in ms between automatic mount/focus/visibility checks. Default: 30_000. */
+	throttleMs?: number;
+	/** Trigger a throttled check on mount. Default: true. */
+	checkOnMount?: boolean;
+	/** Trigger a throttled check when the tab becomes visible or focused. Default: true. */
+	checkOnFocus?: boolean;
+}
+
+export interface UseAppVersionResult {
+	appVersion: AppVersionInfo | null;
+	buildId: string | null;
+	label: string | null;
+	serverVersion: AppVersionInfo | null;
+	updateAvailable: boolean;
+	checkForUpdate: () => Promise<BameVersionState>;
+	reload: () => void;
+}
+
+const lastVersionCheckAt = new WeakMap<BameClientRuntime, number>();
+
+/**
+ * Expose client/server build version metadata and "new version available"
+ * detection from `<BameProvider>`. Works safely in both online (`createBameClient`)
+ * and local-only (`createBame`) modes.
+ */
+export const useAppVersion = ({
+	throttleMs = 30_000,
+	checkOnMount = true,
+	checkOnFocus = true,
+}: UseAppVersionOptions = {}): UseAppVersionResult => {
+	const { bame, appVersion: contextAppVersion } = useBame();
+	const client = isBameClientRuntime(bame) ? bame : null;
+	const [clientState, setClientState] = useState<BameVersionState>(() =>
+		client
+			? client.getVersionState()
+			: {
+					appVersion: contextAppVersion,
+					serverVersion: null,
+					updateAvailable: false,
+				},
+	);
+
+	useEffect(() => {
+		if (!client) {
+			setClientState({
+				appVersion: contextAppVersion,
+				serverVersion: null,
+				updateAvailable: false,
+			});
+			return;
+		}
+		setClientState(client.getVersionState());
+		return client.subscribeVersion(setClientState);
+	}, [client, contextAppVersion]);
+
+	useEffect(() => {
+		if (!client || (!checkOnMount && !checkOnFocus)) return;
+		let cancelled = false;
+		const maybeCheck = () => {
+			if (cancelled) return;
+			const now = Date.now();
+			const last = lastVersionCheckAt.get(client);
+			if (last !== undefined && now - last < throttleMs) {
+				return;
+			}
+			lastVersionCheckAt.set(client, now);
+			void client.checkVersion().then((next) => {
+				if (!cancelled) setClientState(next);
+			});
+		};
+
+		if (checkOnMount) maybeCheck();
+
+		if (!checkOnFocus) {
+			return () => {
+				cancelled = true;
+			};
+		}
+
+		const onVisibilityChange = () => {
+			if (
+				typeof document !== 'undefined' &&
+				document.visibilityState === 'visible'
+			) {
+				maybeCheck();
+			}
+		};
+		const onFocus = () => maybeCheck();
+		if (typeof document !== 'undefined') {
+			document.addEventListener('visibilitychange', onVisibilityChange);
+		}
+		if (typeof window !== 'undefined') {
+			window.addEventListener('focus', onFocus);
+		}
+		return () => {
+			cancelled = true;
+			if (typeof document !== 'undefined') {
+				document.removeEventListener('visibilitychange', onVisibilityChange);
+			}
+			if (typeof window !== 'undefined') {
+				window.removeEventListener('focus', onFocus);
+			}
+		};
+	}, [client, checkOnMount, checkOnFocus, throttleMs]);
+
+	const resolvedAppVersion = contextAppVersion ?? clientState.appVersion;
+	const serverVersion = clientState.serverVersion;
+	const updateAvailable = Boolean(
+		resolvedAppVersion &&
+			serverVersion &&
+			resolvedAppVersion.buildId !== serverVersion.buildId,
+	);
+
+	const checkForUpdate = useCallback(async (): Promise<BameVersionState> => {
+		if (!client) {
+			return {
+				appVersion: resolvedAppVersion,
+				serverVersion: null,
+				updateAvailable: false,
+			};
+		}
+		lastVersionCheckAt.set(client, Date.now());
+		const next = await client.checkVersion();
+		setClientState(next);
+		const local = resolvedAppVersion ?? next.appVersion;
+		return {
+			appVersion: local,
+			serverVersion: next.serverVersion,
+			updateAvailable: Boolean(
+				local &&
+					next.serverVersion &&
+					local.buildId !== next.serverVersion.buildId,
+			),
+		};
+	}, [client, resolvedAppVersion]);
+
+	const reload = useCallback(() => {
+		if (
+			typeof window !== 'undefined' &&
+			typeof window.location?.reload === 'function'
+		) {
+			window.location.reload();
+		}
+	}, []);
+
+	return {
+		appVersion: resolvedAppVersion,
+		buildId: resolvedAppVersion?.buildId ?? null,
+		label: resolvedAppVersion?.label ?? null,
+		serverVersion,
+		updateAvailable,
+		checkForUpdate,
+		reload,
+	};
 };

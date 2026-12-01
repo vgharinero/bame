@@ -20,7 +20,7 @@ pnpm add @bame/core @bame/server-node
 
 ```ts
 import { createBame } from '@bame/core';
-import { listenBameServer } from '@bame/server-node';
+import { listenBameServer, resolveAppVersion } from '@bame/server-node';
 import { localFileStorage } from '@bame/storage-local';
 import { highCard } from './game';
 
@@ -31,9 +31,10 @@ const bame = createBame({
 
 const server = await listenBameServer(bame, {
 	port: 4000,
-	unsafeTrustClientIds: true, // Local guest development; use getUserId for verified sessions.
-	trustProxy: true,           // Honor X-Forwarded-Proto / X-Forwarded-Host behind reverse proxies.
-	path: '/api/bame',          // Optional, defaults to '/api/bame'
+	appVersion: resolveAppVersion(), // Exposes X-Bame-Version & GET ?meta=version
+	unsafeTrustClientIds: true,      // Local guest development; use getUserId for verified sessions.
+	trustProxy: true,                // Honor X-Forwarded-Proto / X-Forwarded-Host behind reverse proxies.
+	path: '/api/bame',               // Optional, defaults to '/api/bame'
 });
 
 console.log(`Bame server listening on ${server.url}`);

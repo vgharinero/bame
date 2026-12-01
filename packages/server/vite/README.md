@@ -37,6 +37,9 @@ export default defineConfig({
 
 Your server entry module exports `buildBameHandler()` returning `{ fetch(request: Request): Response | Promise<Response> }` (e.g., from `createBameHandler`).
 
+### Automatic App/Build Version Tracking
+`bameVitePlugin()` automatically runs `resolveAppVersion()` during Vite config resolution, defines `globalThis.__BAME_APP_VERSION__` in both client and SSR builds, and injects it during `vite dev` and `vite preview` so `createBameHandler`, `createBameClient`, and `useAppVersion()` get build version tracking and client-server update detection with zero extra config. Pass `appVersion: '...'` to override or `appVersion: false` to disable.
+
 ---
 
 ## License

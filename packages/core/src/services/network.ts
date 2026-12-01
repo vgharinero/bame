@@ -46,6 +46,13 @@ import {
 import type { MoveResult } from './matches.js';
 import { HttpError, identifier, validateRpc } from './rpc-validation.js';
 import { delay, readSse } from './sse.js';
+import {
+	type AppVersionInfo,
+	type AppVersionInput,
+	normalizeAppVersion,
+	resolveClientAppVersion,
+	resolveServerAppVersion,
+} from './version.js';
 
 export type RpcAction =
 	| { service: 'lobbies'; method: 'previewByCode'; args: [code: string] }
@@ -126,6 +133,11 @@ export interface CreateBameHandlerOptions {
 	}) => boolean | Promise<boolean>;
 	maxBodyBytes?: number;
 	allowedOrigins?: AllowedOriginsOption;
+	/**
+	 * Build/app version advertised via `X-Bame-Version` and `GET ?meta=version`.
+	 * Falls back to `process.env.BAME_APP_VERSION` or `globalThis.__BAME_APP_VERSION__`.
+	 */
+	appVersion?: AppVersionInput;
 }
 export interface BameServerHandlers {
 	fetch: (req: Request) => Promise<Response>;
@@ -185,6 +197,7 @@ export const createBameHandler = (
 	const maxBytes = options.maxBodyBytes ?? 65536;
 	if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
 		throw new Error('Invalid maxBodyBytes');
+	const serverVersion = resolveServerAppVersion(options.appVersion);
 	const fail = (status: number, code: string, message: string): never => {
 		throw new HttpError(status, code, message);
 	};
@@ -408,6 +421,22 @@ export const createBameHandler = (
 	};
 	const get = async (req: Request) => {
 		const url = new URL(req.url);
+		if (url.searchParams.get('meta') === 'version') {
+			return Response.json(
+				serverVersion
+					? {
+							buildId: serverVersion.buildId,
+							version: serverVersion.version,
+							...(serverVersion.commit ? { commit: serverVersion.commit } : {}),
+							...(serverVersion.dirty !== undefined
+								? { dirty: serverVersion.dirty }
+								: {}),
+							label: serverVersion.label,
+						}
+					: { buildId: null },
+				{ headers: { 'Cache-Control': 'no-store' } },
+			);
+		}
 		const mux = url.searchParams.get('mux') === '1';
 		const rawChannels = mux
 			? [...new Set(url.searchParams.getAll('channel'))]
@@ -748,6 +777,9 @@ export const createBameHandler = (
 		}
 		if (!response.headers.has('Cache-Control'))
 			response.headers.set('Cache-Control', 'no-store');
+		if (serverVersion) {
+			response.headers.set('X-Bame-Version', serverVersion.buildId);
+		}
 		if (origin) {
 			response.headers.set('Access-Control-Allow-Origin', origin);
 			response.headers.set('Vary', 'Origin');
@@ -760,11 +792,39 @@ export const createBameHandler = (
 				'Access-Control-Allow-Headers',
 				'Content-Type, Authorization, Accept',
 			);
+			if (serverVersion) {
+				const exposed = response.headers.get('Access-Control-Expose-Headers');
+				if (!exposed) {
+					response.headers.set(
+						'Access-Control-Expose-Headers',
+						'X-Bame-Version',
+					);
+				} else if (
+					!exposed
+						.split(',')
+						.map((header) => header.trim().toLowerCase())
+						.includes('x-bame-version')
+				) {
+					response.headers.set(
+						'Access-Control-Expose-Headers',
+						`${exposed}, X-Bame-Version`,
+					);
+				}
+			}
 		}
 		return response;
 	};
 	return { fetch, GET: fetch, POST: fetch };
 };
+
+export interface BameVersionState {
+	/** Normalized local/client build version if configured or injected, else `null`. */
+	appVersion: AppVersionInfo | null;
+	/** Latest server version observed via `X-Bame-Version` or `checkVersion()`, else `null`. */
+	serverVersion: AppVersionInfo | null;
+	/** `true` when both client and server `buildId`s are known and differ. */
+	updateAvailable: boolean;
+}
 
 export interface BameRequestOptions {
 	/** Cancels requests and subscriptions created through this client scope. */
@@ -775,6 +835,12 @@ export interface BameRequestOptions {
 export interface BameClientRuntime extends BameRuntime {
 	/** Create an independent request scope without mutating an existing client. */
 	withOptions(options: BameRequestOptions): BameClientRuntime;
+	/** Query the lightweight version endpoint (`GET ?meta=version`). Safe against network errors. */
+	checkVersion(): Promise<BameVersionState>;
+	/** Return the current client/server version state snapshot. */
+	getVersionState(): BameVersionState;
+	/** Subscribe to client/server version state changes. */
+	subscribeVersion(callback: (state: BameVersionState) => void): Unsubscribe;
 	lobbies: Omit<BameRuntime['lobbies'], 'start'> & {
 		start(input: StartLobbyInput): Promise<MatchView>;
 	};
@@ -792,6 +858,80 @@ export interface CreateBameClientOptions extends BameRequestOptions {
 		| (() => Record<string, string> | Promise<Record<string, string>>);
 	/** Optional fetch credentials mode (e.g. `'include'` or `'same-origin'` for cookies) */
 	credentials?: RequestInit['credentials'];
+	/**
+	 * Local/client build version for mismatch detection. Falls back to
+	 * `globalThis.__BAME_APP_VERSION__` or `process.env.NEXT_PUBLIC_BAME_VERSION`.
+	 */
+	appVersion?: AppVersionInput;
+}
+
+interface VersionTracker {
+	getState: () => BameVersionState;
+	subscribe: (callback: (state: BameVersionState) => void) => Unsubscribe;
+	recordHeader: (headerValue: string | null) => void;
+	recordMetadata: (metadata: AppVersionInfo | null) => void;
+	inflightCheck: Promise<BameVersionState> | null;
+}
+
+function createVersionTracker(appVersion?: AppVersionInput): VersionTracker {
+	const clientVersion = resolveClientAppVersion(appVersion);
+	const listeners = new Set<(state: BameVersionState) => void>();
+	let state: BameVersionState = {
+		appVersion: clientVersion,
+		serverVersion: null,
+		updateAvailable: false,
+	};
+
+	const updateServerVersion = (
+		candidate: AppVersionInfo | null,
+		fromMetadata: boolean,
+	) => {
+		if (!candidate) return;
+		const prev = state.serverVersion;
+		if (prev && prev.buildId === candidate.buildId) {
+			if (!fromMetadata) return;
+			if (
+				prev.version === candidate.version &&
+				prev.commit === candidate.commit &&
+				prev.dirty === candidate.dirty &&
+				prev.label === candidate.label
+			) {
+				return;
+			}
+		}
+		state = {
+			appVersion: state.appVersion,
+			serverVersion: candidate,
+			updateAvailable: Boolean(
+				state.appVersion && state.appVersion.buildId !== candidate.buildId,
+			),
+		};
+		for (const listener of listeners) {
+			try {
+				listener(state);
+			} catch {
+				// Listener failures must not break transport state updates.
+			}
+		}
+	};
+
+	return {
+		getState: () => state,
+		subscribe: (callback) => {
+			listeners.add(callback);
+			return () => {
+				listeners.delete(callback);
+			};
+		},
+		recordHeader: (headerValue) => {
+			if (!headerValue) return;
+			updateServerVersion(normalizeAppVersion(headerValue), false);
+		},
+		recordMetadata: (metadata) => {
+			updateServerVersion(metadata, true);
+		},
+		inflightCheck: null,
+	};
 }
 
 /**
@@ -801,6 +941,12 @@ export interface CreateBameClientOptions extends BameRequestOptions {
  */
 export const createBameClient = (
 	options: CreateBameClientOptions,
+): BameClientRuntime =>
+	createScopedBameClient(options, createVersionTracker(options.appVersion));
+
+const createScopedBameClient = (
+	options: CreateBameClientOptions,
+	versionTracker: VersionTracker,
 ): BameClientRuntime => {
 	const timeoutMs = options.requestTimeoutMs ?? 15000;
 	if (timeoutMs !== false && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
@@ -876,6 +1022,7 @@ export const createBameClient = (
 					credentials: options.credentials,
 					body,
 				});
+				versionTracker.recordHeader(res.headers.get('x-bame-version'));
 			} catch (error) {
 				if (signal.aborted) throw signal.reason;
 				if (isAction && attempt < 2) {
@@ -1042,6 +1189,7 @@ export const createBameClient = (
 							signal: scope.signal,
 						});
 					});
+					versionTracker.recordHeader(response.headers.get('x-bame-version'));
 					if ([400, 401, 403, 404].includes(response.status)) {
 						const details = (await scope.run(() =>
 							response.json().catch(() => ({})),
@@ -1253,9 +1401,60 @@ export const createBameClient = (
 		};
 	};
 
+	const checkVersion = (): Promise<BameVersionState> => {
+		if (versionTracker.inflightCheck) return versionTracker.inflightCheck;
+		let promise: Promise<BameVersionState> | null = null;
+		promise = (async () => {
+			const scope = requestScope(options.signal, timeoutMs);
+			try {
+				const headers = await scope.run(() =>
+					resolveHeaders({ Accept: 'application/json' }),
+				);
+				scope.signal.throwIfAborted();
+				const separator = options.url.includes('?') ? '&' : '?';
+				const res = await scope.run(() =>
+					fetchImpl(`${options.url}${separator}meta=version`, {
+						method: 'GET',
+						headers,
+						credentials: options.credentials,
+						signal: scope.signal,
+					}),
+				);
+				versionTracker.recordHeader(res.headers.get('x-bame-version'));
+				if (res.ok) {
+					const payload = await scope.run(() => res.json().catch(() => null));
+					if (
+						payload &&
+						typeof payload === 'object' &&
+						!Array.isArray(payload) &&
+						typeof (payload as { buildId?: unknown }).buildId === 'string' &&
+						(payload as { buildId: string }).buildId.trim()
+					) {
+						versionTracker.recordMetadata(normalizeAppVersion(payload));
+					}
+				} else {
+					await res.body?.cancel();
+				}
+			} catch {
+				// Version checks are best-effort and must never surface network errors.
+			} finally {
+				scope.dispose();
+				if (versionTracker.inflightCheck === promise) {
+					versionTracker.inflightCheck = null;
+				}
+			}
+			return versionTracker.getState();
+		})();
+		versionTracker.inflightCheck = promise;
+		return promise;
+	};
+
 	return {
 		withOptions: (requestOptions: BameRequestOptions) =>
-			createBameClient({ ...options, ...requestOptions }),
+			createScopedBameClient({ ...options, ...requestOptions }, versionTracker),
+		checkVersion,
+		getVersionState: versionTracker.getState,
+		subscribeVersion: versionTracker.subscribe,
 		lobbies: {
 			previewByCode: (code: string) =>
 				rpc<LobbyPreview | null>({

@@ -8,6 +8,7 @@ import {
 	PassAndPlayGuard,
 	PlayerStats,
 	SeatSwitcher,
+	useAppVersion,
 	useBame,
 	useLeaderboard,
 	useLobby,
@@ -33,6 +34,7 @@ const testGame = defineGame({
 describe('@bame/ui-react exports and customizable UI components', () => {
 	it('exports all hooks and customizable components', () => {
 		expect(typeof BameProvider).toBe('function');
+		expect(typeof useAppVersion).toBe('function');
 		expect(typeof useBame).toBe('function');
 		expect(typeof useLobby).toBe('function');
 		expect(typeof useLobbyGate).toBe('function');

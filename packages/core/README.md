@@ -219,6 +219,31 @@ import { createBameClient } from '@bame/core';
 const bameClient = createBameClient({ url: '/api/bame' });
 ```
 
+### App Version Tracking & Update Detection
+Every `createBameHandler` and `createBameClient` supports optional `appVersion?: string | AppVersionInfo` for zero-config or host-injected build version tracking:
+
+- **Server (`createBameHandler`):** Reads `options.appVersion`, falling back to `process.env.BAME_APP_VERSION` or `globalThis.__BAME_APP_VERSION__`. Attaches `X-Bame-Version` (with `Access-Control-Expose-Headers` when CORS is active) and serves `GET /api/bame?meta=version` with `Cache-Control: no-store`.
+- **Client (`createBameClient`):** Reads `options.appVersion`, falling back to `globalThis.__BAME_APP_VERSION__` or `process.env.NEXT_PUBLIC_BAME_VERSION`. Tracks `X-Bame-Version` on every response without failing normal requests, and exposes `checkVersion()`, `getVersionState()`, and `subscribeVersion(cb)`.
+
+**Next.js App Router (`next.config.ts` + Route Handler + Provider):**
+```ts
+// next.config.ts
+import { resolveAppVersion } from '@bame/core/version';
+import type { NextConfig } from 'next';
+
+const appVersion = resolveAppVersion();
+
+const nextConfig: NextConfig = {
+	env: {
+		BAME_APP_VERSION: JSON.stringify(appVersion),
+		NEXT_PUBLIC_BAME_VERSION: JSON.stringify(appVersion),
+	},
+};
+
+export default nextConfig;
+```
+Or pass `appVersion` explicitly to `createBameHandler(bame, { appVersion, ... })` and `createBameClient({ url: '/api/bame', appVersion })` / `<BameProvider appVersion={appVersion}>`.
+
 **Security Guarantee:** `createBameHandler` never transmits `seed`, `rngState`, or raw `Match.state` over the wire. Every `matches.get`, `matches.move`, and SSE push is filtered through your game's `view({ state, playerId })` function for that specific player.
 
 ---

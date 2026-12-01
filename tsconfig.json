@@ -6,7 +6,8 @@
 		"types": ["node"],
 		"paths": {
 			"@bame/core": ["./packages/core/src/index.ts"],
-			"@bame/core/testing": ["./packages/core/src/testing.ts"]
+			"@bame/core/testing": ["./packages/core/src/testing.ts"],
+			"@bame/core/version": ["./packages/core/src/version.ts"]
 		}
 	},
 	"include": ["packages/**/src/**/*.ts", "packages/**/src/**/*.tsx"],

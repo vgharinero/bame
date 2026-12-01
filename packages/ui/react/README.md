@@ -216,6 +216,21 @@ const { profile, stats, loading, updateProfile } = useProfile();
 const { profiles, refresh } = useLeaderboard();
 ```
 
+### `useAppVersion(options?)`
+Reads build version info (from `<BameProvider appVersion={...}>`, `createBameClient`, `globalThis.__BAME_APP_VERSION__`, or `NEXT_PUBLIC_BAME_VERSION`) and detects when a deployed server is running a newer build. In online mode, checks `GET /api/bame?meta=version` on mount and tab focus/visibility (throttled to 30s by default), and reacts to `X-Bame-Version` headers on normal API calls. Works safely with local `createBame` runtimes without making network requests.
+
+```tsx
+const {
+	appVersion,      // AppVersionInfo | null
+	buildId,         // string | null (e.g. '0.1.0+cd8f0c0')
+	label,           // string | null (e.g. 'v0.1.0 (cd8f0c0)')
+	serverVersion,   // AppVersionInfo | null
+	updateAvailable, // boolean
+	checkForUpdate,  // () => Promise<BameVersionState>
+	reload,          // () => void (calls window.location.reload())
+} = useAppVersion();
+```
+
 ---
 
 ## 3. Customizable Headless UI Components

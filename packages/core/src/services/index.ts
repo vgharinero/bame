@@ -6,3 +6,4 @@ export * from './network.js';
 export * from './notifications.js';
 export * from './presence.js';
 export * from './profiles.js';
+export * from './version.js';
