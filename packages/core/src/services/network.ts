@@ -937,7 +937,7 @@ function createVersionTracker(appVersion?: AppVersionInput): VersionTracker {
 /**
  * Create a remote client implementing `BameRuntime` that talks to a `createBameHandler`
  * endpoint over standard `fetch` + SSE streaming.
- * Works in both browsers (`@bame/ui-react`) and Node.js terminals (`@bame/ui-console`).
+ * Works in both browsers (`@bame/react`) and Node.js terminals (`@bame/console`).
  */
 export const createBameClient = (
 	options: CreateBameClientOptions,

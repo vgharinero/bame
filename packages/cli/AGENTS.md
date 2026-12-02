@@ -1,6 +1,6 @@
 # Bame — AI Agent Game Development Guide (`AGENTS.md`)
 
-You are building a turn-based game using **Bame** (`@bame/core`, `@bame/ui-console`, `@bame/ui-react`, `@bame/storage-local`, `@bame/storage-supabase`, `@bame/storage-firestore`, `@bame/server-node`, `@bame/server-vite`).
+You are building a turn-based game using **Bame** (`@bame/core`, `@bame/console`, `@bame/react`, `@bame/board`, `@bame/storage-local`, `@bame/storage-supabase`, `@bame/storage-firestore`, `@bame/server-node`, `@bame/server-vite`).
 Follow every rule in this file strictly so the game compiles and runs with **zero TypeScript or runtime errors** on the first attempt.
 
 ---
@@ -212,10 +212,10 @@ export const miniRisk = defineGame({
 
 ## 4. UI Adapter Recipes
 
-### A. Terminal UI (`@bame/ui-console`)
+### A. Terminal (`@bame/console`)
 
 ```ts
-import { runConsoleGame } from '@bame/ui-console';
+import { runConsoleGame } from '@bame/console';
 import { myGame } from './game';
 
 await runConsoleGame({
@@ -236,29 +236,36 @@ await runConsoleGame({
 });
 ```
 
-### B. React UI (`@bame/ui-react`)
+### B. React (`@bame/react`)
 
-Prefer high-level lifecycle hooks (`useLocalMatch` for singleplayer/hotseat, `<LobbyGate.*>` for online lobbies) and customizable UI components (`<PlayerStats>`, `<SeatSwitcher>`, `<MatchResult>`, `<PassAndPlayGuard>`) instead of writing manual lobby/match setup boilerplate:
+`@bame/react` is 100% headless (no rendered HTML, CSS, or copy). Compose its hooks directly (`useLocalMatch` for singleplayer/hotseat, `useLobby` for online rooms, `useProfile` for player stats, `useMatchResult` for outcomes, and `usePassAndPlayGuard` for turn privacy) with your own UI components:
 
-#### 1. Singleplayer or Local Hotseat React Game (`useLocalMatch` + UI Components)
+#### 1. Singleplayer or Local Hotseat React Game (`useLocalMatch` + Hooks)
 ```tsx
 'use client';
 
 import { createBame } from '@bame/core';
 import {
 	BameProvider,
-	MatchResult,
-	PassAndPlayGuard,
-	PlayerStats,
-	SeatSwitcher,
+	useBame,
 	useLocalMatch,
-} from '@bame/ui-react';
+	useMatchResult,
+	usePassAndPlayGuard,
+	useProfile,
+} from '@bame/react';
 import { myGame } from '../game';
 
 const bame = createBame({ games: [myGame] });
 const PLAYERS = ['alice', 'bob'] as const;
 
+function PlayerBadge({ userId }: { userId: string }) {
+	const { profile, stats } = useProfile(userId, myGame.name);
+	if (!profile || !stats) return null;
+	return <span>{profile.displayName}: {stats.wins}W / {stats.losses}L</span>;
+}
+
 function LocalGameScreen() {
+	const { userId, setUserId } = useBame();
 	const {
 		state,
 		turn,
@@ -274,51 +281,67 @@ function LocalGameScreen() {
 		players: PLAYERS,
 		autoSwitchSeat: true, // Automatically updates active userId on turn change
 	});
+	const matchResult = useMatchResult(status, result);
+	const guard = usePassAndPlayGuard({ currentPlayerId: turn?.currentPlayerId });
 
 	if (!state || !turn) return <div>Loading match...</div>;
 
 	return (
 		<div>
-			<SeatSwitcher
-				players={PLAYERS}
-				label="Active Seat:"
-				buttonClassName="px-3 py-1 data-[active=true]:bg-indigo-600 data-[active=true]:text-white"
-			/>
 			<div>
-				{PLAYERS.map((p) => (
-					<PlayerStats key={p} userId={p} game={myGame} />
+				<span>Active Seat: </span>
+				{PLAYERS.map((player) => (
+					<button
+						key={player}
+						type="button"
+						aria-pressed={userId === player}
+						onClick={() => setUserId(player)}
+					>
+						{player}
+					</button>
 				))}
 			</div>
-			<PassAndPlayGuard currentPlayerId={turn.currentPlayerId}>
-				<p>
-					Active Player: {turn.currentPlayerId} (Turn #{turn.number})
-				</p>
-				{error && <p role="alert">{error}</p>}
-				{status === 'active' ? (
-					<>
-						<button
-							type="button"
-							disabled={!canMove('myMoveName', 'arg1')}
-							onClick={() => moves.myMoveName('arg1')}
-						>
-							Make Move
-						</button>
-						<button type="button" onClick={() => undo()}>
-							Undo
-						</button>
-						<button type="button" onClick={() => forfeit()}>
-							Forfeit
-						</button>
-					</>
-				) : (
-					<MatchResult
-						status={status}
-						result={result}
-						actionLabel="Play Again"
-						onAction={restart}
-					/>
-				)}
-			</PassAndPlayGuard>
+			<div>
+				{PLAYERS.map((p) => (
+					<PlayerBadge key={p} userId={p} />
+				))}
+			</div>
+			{guard.isHidden ? (
+				<button type="button" onClick={guard.reveal}>
+					Pass device to {guard.playerId} — Reveal
+				</button>
+			) : (
+				<>
+					<p>
+						Active Player: {turn.currentPlayerId} (Turn #{turn.number})
+					</p>
+					{error && <p role="alert">{error}</p>}
+					{status === 'active' ? (
+						<>
+							<button
+								type="button"
+								disabled={!canMove('myMoveName', 'arg1')}
+								onClick={() => moves.myMoveName('arg1')}
+							>
+								Make Move
+							</button>
+							<button type="button" onClick={() => undo()}>
+								Undo
+							</button>
+							<button type="button" onClick={() => forfeit()}>
+								Forfeit
+							</button>
+						</>
+					) : (
+						matchResult && (
+							<div>
+								<p>{matchResult.winner ? `Winner: ${matchResult.winner}` : 'Draw!'}</p>
+								<button type="button" onClick={restart}>Play Again</button>
+							</div>
+						)
+					)}
+				</>
+			)}
 		</div>
 	);
 }
@@ -332,18 +355,19 @@ export default function Page() {
 }
 ```
 
-#### 2. Online Multiplayer React Game (`<LobbyGate.*>` + `useMatch`)
+#### 2. Online Multiplayer React Game (`useLobby` + `useMatch`)
 ```tsx
 'use client';
 
 import { createBameClient } from '@bame/core';
 import {
 	BameProvider,
-	LobbyGate,
-	MatchResult,
-	PlayerStats,
+	useLobby,
 	useMatch,
-} from '@bame/ui-react';
+	useMatchResult,
+	useProfile,
+} from '@bame/react';
+import { useState } from 'react';
 import { myGame } from '../game';
 
 const bameClient = createBameClient({ url: '/api/bame' });
@@ -359,6 +383,7 @@ function OnlineMatchArena({
 		myGame,
 		matchId,
 	);
+	const matchResult = useMatchResult(status, result);
 	if (!state || !turn) return <div>Connecting...</div>;
 
 	return (
@@ -372,43 +397,61 @@ function OnlineMatchArena({
 					Make Move
 				</button>
 			) : (
-				<MatchResult
-					status={status}
-					result={result}
-					actionLabel="Back to Lobby"
-					onAction={onLeave}
-				/>
+				matchResult && (
+					<div>
+						<p>{matchResult.winner ? `Winner: ${matchResult.winner}` : 'Draw!'}</p>
+						<button type="button" onClick={onLeave}>Back to Lobby</button>
+					</div>
+				)
 			)}
 			{error && <p role="alert">{error}</p>}
 		</div>
 	);
 }
 
+function OnlineLobbyFlow() {
+	const { lobby, matchId, isHost, canStart, error, create, joinByCode, start, leave, reset } =
+		useLobby();
+	const { profile, stats } = useProfile(undefined, myGame.name);
+	const [code, setCode] = useState('');
+
+	return (
+		<>
+			{profile && stats && (
+				<span>{profile.displayName}: {stats.wins}W / {stats.losses}L</span>
+			)}
+			{matchId ? (
+				<OnlineMatchArena
+					matchId={matchId}
+					onLeave={() => (lobby?.status === 'open' ? void leave() : reset())}
+				/>
+			) : lobby ? (
+				<div>
+					<p>Code: {lobby.code}</p>
+					{isHost && canStart && (
+						<button type="button" onClick={() => void start()}>
+							Start Online Match
+						</button>
+					)}
+				</div>
+			) : (
+				<div>
+					<button type="button" onClick={() => void create({ game: myGame, isPrivate: true })}>
+						Create Private Lobby
+					</button>
+					<input value={code} onChange={(e) => setCode(e.target.value)} />
+					<button type="button" onClick={() => void joinByCode(code)}>Join</button>
+					{error && <p role="alert">{error}</p>}
+				</div>
+			)}
+		</>
+	);
+}
+
 export default function OnlinePage() {
 	return (
 		<BameProvider bame={bameClient} persist="local">
-			<PlayerStats game={myGame} />
-			<LobbyGate.Root game={myGame}>
-				<LobbyGate.Idle>
-					<LobbyGate.CreateButton isPrivate>
-						Create Private Lobby
-					</LobbyGate.CreateButton>
-					<LobbyGate.JoinByCodeForm />
-					<LobbyGate.Error />
-				</LobbyGate.Idle>
-
-				<LobbyGate.WaitingRoom>
-					<LobbyGate.CodeBadge />
-					<LobbyGate.MemberSummary />
-					<LobbyGate.StartButton>Start Online Match</LobbyGate.StartButton>
-				</LobbyGate.WaitingRoom>
-
-				<LobbyGate.Match>
-					{({ matchId, leave }) => (
-						<OnlineMatchArena matchId={matchId} onLeave={leave} />
-					)}
-				</LobbyGate.Match>
-			</LobbyGate.Root>
+			<OnlineLobbyFlow />
 		</BameProvider>
 	);
 }
@@ -420,7 +463,7 @@ export default function OnlinePage() {
 - **List active matches for a returning player:**
   `const matches = await bame.matches.list({ userId: 'alice', waitingForUserId: 'alice', status: 'active' });` (or `useMatchesList({ status: 'active' })` in React).
 - **Subscribe to real-time in-game & native browser notifications:**
-  `useNotifications({ browserNotifications: true, updateDocumentTitle: true })` in `@bame/ui-react` (or `bame.matches.subscribeNotifications('alice', cb)`).
+  `useNotifications({ browserNotifications: true, updateDocumentTitle: true })` in `@bame/react` (or `bame.matches.subscribeNotifications('alice', cb)`).
 - **Guest Persistence & Auth Integration (`<BameProvider>` & `createBameHandler`):**
   - Omit `userId` on `<BameProvider bame={bame} persist="local">` to auto-generate and persist a guest ID in `localStorage`, or pass `userId={session.user.id}` and `profile={{ displayName, avatarUrl }}` from your Auth provider.
   - On the server, pass `createBameHandler(serverBame, { getUserId: async (req) => ... })` to verify cookies/JWTs and block player impersonation.

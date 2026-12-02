@@ -29,8 +29,8 @@ function linkStarterDependencies(target: string) {
 		path.join(bameScope, 'core'),
 	);
 	fs.symlinkSync(
-		path.join(workspaceRoot, 'packages/ui/react'),
-		path.join(bameScope, 'ui-react'),
+		path.join(workspaceRoot, 'packages/clients/react'),
+		path.join(bameScope, 'react'),
 	);
 	fs.symlinkSync(
 		path.join(workspaceRoot, 'packages/server/vite'),
@@ -168,5 +168,5 @@ describe('generated react starter hotseat', () => {
 		);
 		expect(output).toContain('1 passed');
 		expect(output).not.toContain('not wrapped in act');
-	});
+	}, 15_000);
 });

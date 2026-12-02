@@ -14,7 +14,7 @@
 		"@bame/core": "workspace:*",
 		"@bame/server-node": "workspace:*",
 		"@bame/storage-local": "workspace:*",
-		"@bame/ui-console": "workspace:*"
+		"@bame/console": "workspace:*"
 	},
 	"devDependencies": {
 		"@types/node": "^22.0.0"

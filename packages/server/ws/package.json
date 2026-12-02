@@ -1,0 +1,59 @@
+{
+	"name": "@bame/server-ws",
+	"version": "0.2.0",
+	"description": "WebSocket transport adapter for Bame Fetch handlers and clients",
+	"license": "MIT",
+	"author": "Víctor Granados (https://github.com/vgharinero)",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/vgharinero/bame.git",
+		"directory": "packages/server/ws"
+	},
+	"homepage": "https://github.com/vgharinero/bame#readme",
+	"keywords": [
+		"bame",
+		"websocket",
+		"ws",
+		"server",
+		"transport",
+		"turn-based"
+	],
+	"engines": {
+		"node": ">=20"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "pnpm clean && tsc",
+		"typecheck": "tsc --noEmit",
+		"dev": "tsc --watch",
+		"clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\""
+	},
+	"dependencies": {
+		"@bame/core": "workspace:*"
+	},
+	"peerDependencies": {
+		"ws": ">=8"
+	},
+	"peerDependenciesMeta": {
+		"ws": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"@types/node": "^22.0.0",
+		"@types/ws": "^8.18.0",
+		"ws": "^8.23.1"
+	}
+}

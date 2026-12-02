@@ -6,6 +6,7 @@ export {
 	type ResolveAppVersionOptions,
 	resolveAppVersion,
 } from '@bame/core/version';
+export * from './http-bridge.js';
 export * from './node-handler.js';
 export * from './origins.js';
 export * from './server.js';

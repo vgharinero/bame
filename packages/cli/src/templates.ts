@@ -63,7 +63,7 @@ defineGameContract({
 });
 `;
 
-export const CONSOLE_PLAY_TEMPLATE = `import { runConsoleGame } from '@bame/ui-console';
+export const CONSOLE_PLAY_TEMPLATE = `import { runConsoleGame } from '@bame/console';
 import { game } from './game';
 
 await runConsoleGame({
@@ -142,13 +142,13 @@ export const REACT_APP_TEMPLATE = `import {
 } from '@bame/core';
 import {
 	BameProvider,
-	LobbyGate,
-	MatchResult,
-	PlayerStats,
-	SeatSwitcher,
+	useBame,
+	useLobby,
 	useLocalMatch,
 	useMatch,
-} from '@bame/ui-react';
+	useMatchResult,
+	useProfile,
+} from '@bame/react';
 import { useState } from 'react';
 import { game } from './game';
 
@@ -177,6 +177,8 @@ function NimArena({
 	onAction?: () => void;
 	actionLabel?: string;
 }) {
+	const matchResult = useMatchResult(status, result);
+
 	return (
 		<div>
 			<p>Sticks remaining: {state.sticks}</p>
@@ -196,27 +198,53 @@ function NimArena({
 					))}
 				</div>
 			) : (
-				<MatchResult
-					status={status}
-					result={result}
-					actionLabel={actionLabel}
-					onAction={onAction}
-				/>
+				matchResult && (
+					<div>
+						<p>
+							{matchResult.winner
+								? \`Winner: \${matchResult.winner}!\`
+								: 'Draw Game!'}
+						</p>
+						{onAction && (
+							<button type="button" onClick={onAction}>
+								{actionLabel ?? 'Play Again'}
+							</button>
+						)}
+					</div>
+				)
 			)}
 		</div>
 	);
 }
 
 function HotseatGame() {
+	const { userId, setUserId } = useBame();
 	const { state, turn, status, result, moves, canMove, error, restart } =
 		useLocalMatch(game, { players: LOCAL_PLAYERS });
+	const { profile, stats } = useProfile(turn?.currentPlayerId, game.name);
 
 	if (!state || !turn || !status) return <p>Starting hotseat match...</p>;
 
 	return (
 		<section>
-			<SeatSwitcher players={LOCAL_PLAYERS} label="Active Seat:" />
-			<PlayerStats userId={turn.currentPlayerId} />
+			<div>
+				<span>Active Seat: </span>
+				{LOCAL_PLAYERS.map((player) => (
+					<button
+						key={player}
+						type="button"
+						aria-pressed={userId === player}
+						onClick={() => setUserId(player)}
+					>
+						{player}
+					</button>
+				))}
+			</div>
+			{profile && stats && (
+				<p>
+					{profile.displayName} — W:{stats.wins} L:{stats.losses} D:{stats.draws}
+				</p>
+			)}
 			<NimArena
 				state={state}
 				turn={turn}
@@ -256,6 +284,95 @@ function OnlineMatch({
 			actionLabel="Back to Lobby"
 			onAction={onLeave}
 		/>
+	);
+}
+
+function OnlineLobbyView({ initialInvite }: { initialInvite?: string }) {
+	const {
+		lobby,
+		matchId,
+		isHost,
+		canStart,
+		acting,
+		error,
+		create,
+		joinByCode,
+		start,
+		leave,
+		reset,
+	} = useLobby();
+	const [code, setCode] = useState(initialInvite ?? '');
+
+	if (matchId) {
+		return (
+			<OnlineMatch
+				matchId={matchId}
+				onLeave={() => {
+					if (lobby?.status === 'open') {
+						void leave().catch(() => reset());
+					} else {
+						reset();
+					}
+				}}
+			/>
+		);
+	}
+
+	if (lobby) {
+		return (
+			<div>
+				<p>Code: {lobby.code ?? 'Public'}</p>
+				<p>
+					Players ({lobby.members.length}/{lobby.maxPlayers}):{' '}
+					{lobby.members.map((m) => m.userId).join(', ')}
+				</p>
+				{isHost && canStart && (
+					<button type="button" onClick={() => void start().catch(() => {})}>
+						Start Match
+					</button>
+				)}
+				<button
+					type="button"
+					onClick={() => void leave().catch(() => reset())}
+				>
+					Leave
+				</button>
+			</div>
+		);
+	}
+
+	return (
+		<div>
+			{initialInvite && (
+				<p>
+					Invite code: <code>{initialInvite}</code>
+				</p>
+			)}
+			<button
+				type="button"
+				disabled={acting}
+				onClick={() => void create({ game, isPrivate: true }).catch(() => {})}
+			>
+				Create Lobby
+			</button>
+			<form
+				onSubmit={(e) => {
+					e.preventDefault();
+					if (code.trim()) void joinByCode(code).catch(() => {});
+				}}
+			>
+				<input
+					type="text"
+					value={code}
+					onChange={(e) => setCode(e.target.value.toUpperCase())}
+					placeholder="Enter 6-letter code..."
+				/>
+				<button type="submit" disabled={acting || !code.trim()}>
+					Join
+				</button>
+			</form>
+			{error && <p role="alert">{error}</p>}
+		</div>
 	);
 }
 
@@ -319,31 +436,7 @@ export default function App() {
 							/>
 						</label>
 					</div>
-					<LobbyGate.Root game={game}>
-						<LobbyGate.Idle>
-							{initialInvite && (
-								<p>
-									Invite code: <code>{initialInvite}</code>
-								</p>
-							)}
-							<LobbyGate.CreateButton isPrivate>
-								Create Lobby
-							</LobbyGate.CreateButton>
-							<LobbyGate.JoinByCodeForm />
-							<LobbyGate.Error />
-						</LobbyGate.Idle>
-						<LobbyGate.WaitingRoom>
-							<LobbyGate.CodeBadge />
-							<LobbyGate.MemberSummary />
-							<LobbyGate.StartButton>Start Match</LobbyGate.StartButton>
-							<LobbyGate.LeaveButton>Leave</LobbyGate.LeaveButton>
-						</LobbyGate.WaitingRoom>
-						<LobbyGate.Match>
-							{({ matchId, leave }) => (
-								<OnlineMatch matchId={matchId} onLeave={leave} />
-							)}
-						</LobbyGate.Match>
-					</LobbyGate.Root>
+					<OnlineLobbyView initialInvite={initialInvite} />
 				</BameProvider>
 			)}
 		</main>
@@ -385,8 +478,8 @@ export const createPackageJson = (name: string, isReact: boolean) => ({
 	dependencies: {
 		'@bame/core': '^0.2.0',
 		...(isReact
-			? { '@bame/ui-react': '^0.2.0', react: '^19.0.0', 'react-dom': '^19.0.0' }
-			: { '@bame/ui-console': '^0.2.0' }),
+			? { '@bame/react': '^0.2.0', react: '^19.0.0', 'react-dom': '^19.0.0' }
+			: { '@bame/console': '^0.2.0' }),
 	},
 	devDependencies: {
 		...(isReact

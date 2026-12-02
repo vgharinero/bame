@@ -1,4 +1,4 @@
-import { runConsoleGame } from '@bame/ui-console';
+import { runConsoleGame } from '@bame/console';
 import { nim } from './game';
 
 runConsoleGame({

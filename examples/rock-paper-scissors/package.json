@@ -11,17 +11,16 @@
 	},
 	"dependencies": {
 		"@bame/core": "workspace:*",
-		"@bame/ui-react": "workspace:*",
+		"@bame/react": "workspace:*",
+		"@radix-ui/themes": "^3.3.0",
 		"next": "16.1.6",
 		"react": "19.2.3",
 		"react-dom": "19.2.3"
 	},
 	"devDependencies": {
-		"@tailwindcss/postcss": "^4.0.0",
 		"@types/node": "^22.0.0",
 		"@types/react": "^19.0.0",
 		"@types/react-dom": "^19.0.0",
-		"tailwindcss": "^4.0.0",
 		"typescript": "^5.0.0"
 	}
 }

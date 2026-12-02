@@ -1,0 +1,53 @@
+{
+	"name": "@bame/vue",
+	"version": "0.2.0",
+	"description": "Vue 3 Composition API composables for Bame turn-based games",
+	"license": "MIT",
+	"author": "Víctor Granados (https://github.com/vgharinero)",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/vgharinero/bame.git",
+		"directory": "packages/clients/vue"
+	},
+	"homepage": "https://github.com/vgharinero/bame#readme",
+	"keywords": [
+		"bame",
+		"vue",
+		"composables",
+		"headless",
+		"game-engine",
+		"turn-based"
+	],
+	"engines": {
+		"node": ">=20"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "pnpm clean && tsc",
+		"typecheck": "tsc --noEmit",
+		"dev": "tsc --watch",
+		"clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\""
+	},
+	"dependencies": {
+		"@bame/core": "workspace:*",
+		"@bame/vanilla": "workspace:*"
+	},
+	"peerDependencies": {
+		"vue": "^3.4.0 || ^3.5.0"
+	},
+	"devDependencies": {
+		"vue": "^3.5.46"
+	}
+}

@@ -1,0 +1,58 @@
+{
+	"name": "@bame/server-fastify",
+	"version": "0.2.0",
+	"description": "Fastify plugin and route adapter for Bame Fetch handlers (RPC + SSE)",
+	"license": "MIT",
+	"author": "Víctor Granados (https://github.com/vgharinero)",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/vgharinero/bame.git",
+		"directory": "packages/server/fastify"
+	},
+	"homepage": "https://github.com/vgharinero/bame#readme",
+	"keywords": [
+		"bame",
+		"fastify",
+		"server",
+		"sse",
+		"turn-based"
+	],
+	"engines": {
+		"node": ">=20"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "pnpm clean && tsc",
+		"typecheck": "tsc --noEmit",
+		"dev": "tsc --watch",
+		"clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\""
+	},
+	"dependencies": {
+		"@bame/core": "workspace:*",
+		"@bame/server-node": "workspace:*"
+	},
+	"peerDependencies": {
+		"fastify": ">=4"
+	},
+	"peerDependenciesMeta": {
+		"fastify": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"@types/node": "^22.0.0",
+		"fastify": "^5.12.8"
+	}
+}

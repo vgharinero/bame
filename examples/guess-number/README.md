@@ -1,7 +1,7 @@
 # Guess the Number — Console Singleplayer Example
 
 **Play Mode:** Singleplayer (`players: 1`)  
-**UI Adapter:** [`@bame/ui-console`](../../packages/ui/console)
+**Adapter:** [`@bame/console`](../../packages/clients/console)
 
 A playable terminal game demonstrating how to build a **singleplayer** game with Bame using deterministic seeded randomness (`random.int`), secret state projection (`view`), and multi-step turns (`keepTurn()`).
 
@@ -39,4 +39,4 @@ pnpm play
   - `guess`: Validates the guess, updates `hint: 'higher' | 'lower' | 'correct'`, and calls `keepTurn()`.
   - `view`: Strips `secret` from the player view (`Omit<GuessNumberState, 'secret'>`) so the player cannot see the answer before guessing.
   - `endIf`: Ends the match when `hint === 'correct'` (`winner: player.id`) or when `guesses.length >= maxAttempts` (`winner: null`).
-- **[`src/play.ts`](./src/play.ts)** — Terminal UI runner using `runConsoleGame` from `@bame/ui-console`.
+- **[`src/play.ts`](./src/play.ts)** — Terminal runner using `runConsoleGame` from `@bame/console`.

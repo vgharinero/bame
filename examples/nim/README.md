@@ -1,7 +1,7 @@
 # Nim (15 Sticks) — Console Local Multiplayer Example
 
 **Play Mode:** Local Multiplayer (2-Player Pass-and-Play / Hotseat)  
-**UI Adapter:** [`@bame/ui-console`](../../packages/ui/console)
+**Adapter:** [`@bame/console`](../../packages/clients/console)
 
 A playable 2-player terminal game demonstrating how to build a **local pass-and-play multiplayer** game with automatic round-robin turn rotation, move validation (`invalid()`), and custom match configuration (`config`).
 
@@ -38,4 +38,4 @@ pnpm play
   - `setup`: Initializes `{ sticks: config?.sticks ?? 15 }`.
   - `take`: Validates that `count` is `1`, `2`, or `3` and `<= state.sticks` (returning `invalid(...)` otherwise), then subtracts `count` from `state.sticks`.
   - `endIf`: Declares the current player the winner when `state.sticks === 0`.
-- **[`src/play.ts`](./src/play.ts)** — Terminal UI runner using `runConsoleGame` from `@bame/ui-console` with `players: ['alice', 'bob']`.
+- **[`src/play.ts`](./src/play.ts)** — Terminal runner using `runConsoleGame` from `@bame/console` with `players: ['alice', 'bob']`.

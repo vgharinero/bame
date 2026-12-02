@@ -1,7 +1,7 @@
 # Rock Paper Scissors — React Online Server Multiplayer Example
 
 **Play Mode:** Online Authoritative Server Multiplayer (Multi-Tab / Multi-Browser)  
-**UI Adapter:** [`@bame/ui-react`](../../packages/ui/react) (`BameProvider`, `useLobby`, `useMatch`, `useProfile`)  
+**Adapter:** [`@bame/react`](../../packages/clients/react) (`BameProvider`, `useLobby`, `useMatch`, `useProfile`, `useMatchResult`)  
 **Server Transport:** `createBameHandler` (Next.js App Router `/api/bame`) + `createBameClient`
 
 A playable Next.js + React online multiplayer game demonstrating **public and private lobbies (with 6-letter join codes)**, **simultaneous secret moves** hidden on the server via `view()`, and **live Server-Sent Events (SSE)** updates across browser tabs.

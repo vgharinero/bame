@@ -70,7 +70,7 @@ export type BameInstance = ReturnType<typeof createBame>;
 
 /**
  * Runtime interface shared by both in-process `createBame()` and remote
- * `createBameClient()`, allowing `@bame/ui-react` and `@bame/ui-console`
+ * `createBameClient()`, allowing `@bame/react` and `@bame/console`
  * to work identically in local or authoritative-server modes.
  */
 // Shared runtime deliberately excludes server maintenance and raw storage access.

@@ -79,9 +79,9 @@ describe('@bame/cli scaffoldProject', () => {
 		expect(appFile).toContain("createBameClient({ url: '/api/bame' })");
 		expect(appFile).toContain('onUserIdChange={setLocalUser}');
 		expect(appFile).toContain('onUserIdChange={setOnlineUser}');
-		expect(appFile).toContain('LobbyGate.Idle');
-		expect(appFile).toContain('LobbyGate.WaitingRoom');
-		expect(appFile).not.toContain('LobbyGate.Landing');
+		expect(appFile).toContain('useLobby()');
+		expect(appFile).toContain('useMatchResult(');
+		expect(appFile).not.toContain('LobbyGate');
 	});
 
 	it('executes built CLI through a bin symlink for both react and console templates', () => {

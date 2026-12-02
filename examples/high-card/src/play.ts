@@ -1,5 +1,5 @@
+import { runConsoleGame } from '@bame/console';
 import { createBameClient } from '@bame/core';
-import { runConsoleGame } from '@bame/ui-console';
 import { highCard } from './game';
 
 const isLocalPassAndPlay = process.argv.includes('--local');

@@ -1,7 +1,7 @@
 # High Card Showdown — Console Online Server Multiplayer Example
 
 **Play Mode:** Online Authoritative Server Multiplayer (Multi-Terminal)  
-**UI Adapter:** [`@bame/ui-console`](../../packages/ui/console) (`mode: 'online'`)  
+**Adapter:** [`@bame/console`](../../packages/clients/console) (`mode: 'online'`)  
 **Server Adapter:** [`@bame/server-node`](../../packages/server/node) (`listenBameServer`)  
 **Storage Adapter:** [`@bame/storage-local`](../../packages/storage/local) (`localFileStorage`)
 

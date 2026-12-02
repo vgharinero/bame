@@ -246,6 +246,20 @@ Or pass `appVersion` explicitly to `createBameHandler(bame, { appVersion, ... })
 
 **Security Guarantee:** `createBameHandler` never transmits `seed`, `rngState`, or raw `Match.state` over the wire. Every `matches.get`, `matches.move`, and SSE push is filtered through your game's `view({ state, playerId })` function for that specific player.
 
+### Lobby Lifecycle & Invitation Previews
+- `lobbies.leave({ userId, lobbyId })` removes the caller and transfers host ownership to the next member if needed.
+- `lobbies.kick({ userId, lobbyId, targetUserId })` *(host only, while open)* removes another waiting member without closing the room; repeated kicks are idempotent.
+- `lobbies.close({ userId, lobbyId })` *(host only)* persists/publishes a `closed` lobby snapshot without deleting completed matches; closed rooms cannot be joined or started.
+- `lobbies.start({ userId, lobbyId })` *(host only)* is idempotent on repeated calls and returns the existing active match.
+- `lobbies.rematch({ userId, lobbyId, matchId })` *(host only, after completion)* reopens the same room with its members, readiness, code, and config for a new match.
+- `lobbies.previewByCode(code)` inspects an open invitation without joining it (returning game/player limits and member names/avatars while redacting config, readiness, stats, and match state; returns `null` when closed, started, missing, or ambiguous).
+
+### Remote Client Identity, Deadlines & Cancellation
+- Private lobby subscriptions require an explicit caller (`lobbies.subscribe(id, cb, { userId })` or client-wide `userId`). Authenticated servers verify session credentials rather than trusting client-supplied IDs.
+- `createBameClient({ url, requestTimeoutMs })` defaults to a `15000`ms end-to-end RPC deadline (`false` disables it); SSE connection establishment shares the same timeout while active streams stay open.
+- `client.withOptions({ signal, requestTimeoutMs })` returns an isolated scoped runtime without mutating the original client.
+- Transport errors distinguish `REQUEST_TIMEOUT`, `REQUEST_ABORTED`, and `TRANSPORT_ERROR`, preserving `httpStatus` on `BameTransportError` and reusing `requestId` on safe mutation retries. Dynamic `headers` callbacks re-run per RPC and SSE reconnect.
+
 ---
 
 ## 5. Writing a Custom Storage or Realtime Adapter

@@ -1,0 +1,962 @@
+import {
+	type BameRuntime,
+	canMove as checkCanMove,
+	type ErrorDetails,
+	type ErrorResult,
+	type Game,
+	type GameResult,
+	getErrorDetails,
+	type ListMatchesFilter,
+	MatchFeed,
+	type MatchStatus,
+	type MatchView,
+	type MoveArgs,
+	type MoveCheck,
+	type MoveResult,
+	type MovesOf,
+	type StateOf,
+	type TurnState,
+	type Unsubscribe,
+	type ViewOf,
+} from '@bame/core';
+import {
+	type BoundMoves,
+	type ConnectionState,
+	createListenerSet,
+	isAbortError,
+	type ReadableStore,
+	toErrorFailure,
+	withAbortSignal,
+} from './internal.js';
+
+const DEFAULT_SLOW_ACTING_MS = 350;
+
+function nextRequestId(): string | undefined {
+	return typeof globalThis.crypto?.randomUUID === 'function'
+		? globalThis.crypto.randomUUID()
+		: undefined;
+}
+
+export interface MatchStoreSnapshot<TView = unknown> {
+	matchId: string | null;
+	userId: string;
+	view: MatchView<TView> | null;
+	state: TView | null;
+	turn: TurnState | null;
+	status: MatchStatus | null;
+	result: GameResult | undefined;
+	isMyTurn: boolean;
+	isWaitingForMe: boolean;
+	loading: boolean;
+	acting: boolean;
+	slowActing: boolean;
+	error: string | null;
+	errorDetails: ErrorDetails | null;
+	connection: ConnectionState;
+}
+
+export interface CreateMatchStoreOptions {
+	userId: string;
+	matchId?: string | null;
+	pollIntervalMs?: number | false;
+	slowActingMs?: number;
+	autoSwitchSeat?: boolean;
+	onUserIdChange?: (userId: string) => void;
+}
+
+export interface MatchStore<
+	// biome-ignore lint/suspicious/noExplicitAny: generic game inference
+	TGame extends Game<any, any, any, any>,
+> extends ReadableStore<MatchStoreSnapshot<ViewOf<TGame>>> {
+	readonly moves: BoundMoves<MovesOf<TGame>, ViewOf<TGame>>;
+	checkMove: <K extends keyof MovesOf<TGame> & string>(
+		moveName: K,
+		...args: MoveArgs<MovesOf<TGame>[K]>
+	) => MoveCheck;
+	canMove: <K extends keyof MovesOf<TGame> & string>(
+		moveName: K,
+		...args: MoveArgs<MovesOf<TGame>[K]>
+	) => boolean;
+	undo: () => Promise<MoveResult>;
+	forfeit: () => Promise<MoveResult>;
+	refresh: () => Promise<void>;
+	clearError: () => void;
+	setScope: (matchId: string | null, userId?: string) => void;
+	setOptions: (
+		options: Partial<
+			Pick<
+				CreateMatchStoreOptions,
+				'pollIntervalMs' | 'slowActingMs' | 'autoSwitchSeat' | 'onUserIdChange'
+			>
+		>,
+	) => void;
+}
+
+/**
+ * Framework-agnostic reactive match store handling initial fetch, realtime
+ * subscription, monotonic `MatchFeed` versioning, optional recovery polling,
+ * in-flight move lease & slow-action indicator, `CONFLICT` resync, and `canMove`.
+ */
+export function createMatchStore<
+	// biome-ignore lint/suspicious/noExplicitAny: generic game inference
+	TGame extends Game<any, any, any, any>,
+>(
+	bame: BameRuntime,
+	game: TGame,
+	options: CreateMatchStoreOptions,
+): MatchStore<TGame> {
+	type TView = ViewOf<TGame>;
+	type TMoves = MovesOf<TGame>;
+
+	let currentMatchId = options.matchId ?? null;
+	let currentUserId = options.userId;
+	let pollIntervalMs = options.pollIntervalMs || 0;
+	let slowActingMs = options.slowActingMs ?? DEFAULT_SLOW_ACTING_MS;
+	let autoSwitchSeat = options.autoSwitchSeat ?? false;
+	let onUserIdChange = options.onUserIdChange;
+
+	let view: MatchView<TView> | null = null;
+	let loading = Boolean(currentMatchId);
+	let acting = false;
+	let slowActing = false;
+	let error: string | null = null;
+	let errorDetails: ErrorDetails | null = null;
+	let connection: ConnectionState = currentMatchId
+		? 'connecting'
+		: 'disconnected';
+
+	let disposed = false;
+	let generation = 0;
+	let activeFeed: MatchFeed<MatchView<TView>> | null = null;
+	let unsubRealtime: Unsubscribe | null = null;
+	let pollTimer: ReturnType<typeof setTimeout> | null = null;
+	let fetchController: AbortController | null = null;
+	let slowTimer: ReturnType<typeof setTimeout> | null = null;
+	let moveLease = false;
+
+	const clearSlowTimer = () => {
+		if (slowTimer) {
+			clearTimeout(slowTimer);
+			slowTimer = null;
+		}
+		slowActing = false;
+	};
+
+	const buildSnapshot = (): MatchStoreSnapshot<TView> => {
+		const turn = view?.turn ?? null;
+		const status = view?.status ?? null;
+		const isMyTurn =
+			status === 'active' && turn?.currentPlayerId === currentUserId;
+		const isWaitingForMe =
+			status === 'active' &&
+			Boolean(
+				turn?.waitingFor?.includes(currentUserId) ||
+					turn?.currentPlayerId === currentUserId,
+			);
+		return {
+			matchId: currentMatchId,
+			userId: currentUserId,
+			view,
+			state: view?.state ?? null,
+			turn,
+			status,
+			result: view?.result,
+			isMyTurn,
+			isWaitingForMe,
+			loading,
+			acting,
+			slowActing,
+			error,
+			errorDetails,
+			connection,
+		};
+	};
+
+	const emitter = createListenerSet(buildSnapshot);
+
+	const clearSubscription = () => {
+		unsubRealtime?.();
+		unsubRealtime = null;
+		if (pollTimer) {
+			clearTimeout(pollTimer);
+			pollTimer = null;
+		}
+		fetchController?.abort();
+		fetchController = null;
+		clearSlowTimer();
+		moveLease = false;
+		activeFeed = null;
+	};
+
+	const bind = () => {
+		clearSubscription();
+		generation += 1;
+		const gen = generation;
+
+		view = null;
+		acting = false;
+		slowActing = false;
+		error = null;
+		errorDetails = null;
+		loading = Boolean(currentMatchId);
+		connection = currentMatchId ? 'connecting' : 'disconnected';
+		emitter.emit();
+
+		if (disposed || !currentMatchId) return;
+
+		const targetMatchId = currentMatchId;
+		const targetUserId = currentUserId;
+		const isCurrent = () => !disposed && gen === generation;
+
+		const feed = new MatchFeed<MatchView<TView>>({
+			fetchLatest: async () => {
+				fetchController?.abort();
+				const controller = new AbortController();
+				fetchController = controller;
+				const latest = await withAbortSignal(
+					bame,
+					controller.signal,
+				).matches.get<TView>(targetMatchId, targetUserId);
+				if (!latest) throw new Error('Match not found');
+				return { version: latest.version, view: latest };
+			},
+			onChange: (next) => {
+				if (!isCurrent()) return;
+				view = next;
+				loading = false;
+				emitter.emit();
+			},
+		});
+		activeFeed = feed;
+
+		const onFailure = (err: unknown) => {
+			if (!isCurrent() || isAbortError(err)) return;
+			const failure = toErrorFailure(err, 'Connection failed');
+			error = failure.error;
+			errorDetails = failure.errorDetails;
+			loading = false;
+			const code = (err as { code?: string })?.code;
+			connection = [
+				'401',
+				'403',
+				'404',
+				'UNAUTHORIZED',
+				'FORBIDDEN',
+				'NOT_FOUND',
+			].includes(code ?? '')
+				? 'error'
+				: 'reconnecting';
+			emitter.emit();
+		};
+
+		unsubRealtime = bame.matches.subscribe<TView>(
+			targetMatchId,
+			targetUserId,
+			(incoming, version) => {
+				if (isCurrent()) feed.receive({ version, view: incoming });
+			},
+			{
+				onReady: () => {
+					if (!isCurrent()) return;
+					connection = 'connected';
+					error = null;
+					errorDetails = null;
+					emitter.emit();
+					void feed.refetch().catch(onFailure);
+				},
+				onError: onFailure,
+			},
+		);
+
+		void feed.refetch().catch(onFailure);
+
+		if (pollIntervalMs > 0) {
+			const schedulePoll = () => {
+				pollTimer = setTimeout(async () => {
+					if (!isCurrent()) return;
+					try {
+						await feed.refetch();
+					} catch (err) {
+						if (isCurrent() && !view) {
+							onFailure(err);
+						}
+					}
+					if (isCurrent()) schedulePoll();
+				}, pollIntervalMs);
+			};
+			schedulePoll();
+		}
+	};
+
+	const runMatchAction = async (
+		action: (
+			matchId: string,
+			userId: string,
+			expectedVersion: number | undefined,
+		) => Promise<MoveResult>,
+		fallbackError: string,
+	): Promise<MoveResult> => {
+		if (!currentMatchId) {
+			const err: ErrorResult = {
+				ok: false,
+				error: 'Match is not active',
+				code: 'MATCH_NOT_ACTIVE',
+			};
+			error = err.error;
+			errorDetails = { code: 'MATCH_NOT_ACTIVE' };
+			emitter.emit();
+			return err;
+		}
+		if (moveLease) {
+			return {
+				ok: false,
+				error: 'Action already in progress',
+				code: 'ACTION_IN_PROGRESS',
+			};
+		}
+
+		const gen = generation;
+		const targetMatchId = currentMatchId;
+		const targetUserId = currentUserId;
+		const expectedVersion = view?.version;
+		moveLease = true;
+		acting = true;
+		slowActing = false;
+		error = null;
+		errorDetails = null;
+		clearSlowTimer();
+		if (slowActingMs >= 0) {
+			slowTimer = setTimeout(() => {
+				if (!disposed && gen === generation && acting) {
+					slowActing = true;
+					emitter.emit();
+				}
+			}, slowActingMs);
+		}
+		emitter.emit();
+
+		let pendingSeatSwitch: string | undefined;
+		try {
+			const res = await action(targetMatchId, targetUserId, expectedVersion);
+			if (disposed || currentMatchId !== targetMatchId) {
+				return {
+					ok: false,
+					error: 'Match changed before action completed',
+					code: 'STALE_MATCH',
+				};
+			}
+			if (gen === generation) {
+				if (!res.ok) {
+					error = res.error;
+					errorDetails = getErrorDetails(res) ?? null;
+					if (res.code === 'CONFLICT') {
+						void activeFeed?.refetch().catch(() => {});
+					}
+					emitter.emit();
+				} else if ('view' in res && res.view) {
+					const nextView = res.view as MatchView<TView>;
+					activeFeed?.receive({ version: nextView.version, view: nextView });
+					if (
+						autoSwitchSeat &&
+						nextView.status === 'active' &&
+						nextView.turn.currentPlayerId &&
+						nextView.turn.currentPlayerId !== currentUserId
+					) {
+						pendingSeatSwitch = nextView.turn.currentPlayerId;
+					}
+				}
+			}
+			return res;
+		} catch (err) {
+			if (disposed || currentMatchId !== targetMatchId) {
+				return {
+					ok: false,
+					error: 'Match changed before action completed',
+					code: 'STALE_MATCH',
+				};
+			}
+			if (gen === generation) {
+				const failure = toErrorFailure(err, fallbackError);
+				error = failure.error;
+				errorDetails = failure.errorDetails;
+				emitter.emit();
+				return {
+					ok: false,
+					error: failure.error,
+					...(failure.errorDetails ? { code: failure.errorDetails.code } : {}),
+				};
+			}
+			const failure = toErrorFailure(err, fallbackError);
+			return {
+				ok: false,
+				error: failure.error,
+				...(failure.errorDetails ? { code: failure.errorDetails.code } : {}),
+			};
+		} finally {
+			if (!disposed && gen === generation) {
+				moveLease = false;
+				acting = false;
+				clearSlowTimer();
+				emitter.emit();
+			}
+			if (pendingSeatSwitch && !disposed) {
+				onUserIdChange?.(pendingSeatSwitch);
+			}
+		}
+	};
+
+	const moves = new Proxy(
+		{},
+		{
+			get: (_target, prop) => {
+				if (typeof prop !== 'string') return undefined;
+				return (...args: unknown[]) =>
+					runMatchAction(
+						(matchId, userId, expectedVersion) =>
+							bame.matches.move({
+								userId,
+								matchId,
+								move: prop,
+								args,
+								...(expectedVersion !== undefined ? { expectedVersion } : {}),
+								...(nextRequestId() ? { requestId: nextRequestId() } : {}),
+							}),
+						`Move "${prop}" failed`,
+					);
+			},
+		},
+	) as BoundMoves<TMoves, TView>;
+
+	const checkMove = <K extends keyof TMoves & string>(
+		moveName: K,
+		...args: MoveArgs<TMoves[K]>
+	): MoveCheck => {
+		if (
+			!view ||
+			view.status !== 'active' ||
+			!view.players.some((p) => p.id === currentUserId) ||
+			view.turn.eliminated?.includes(currentUserId) ||
+			!Object.hasOwn(game.moves, moveName)
+		) {
+			return 'denied';
+		}
+		const outOfTurn = view.turn.currentPlayerId !== currentUserId;
+		if (
+			outOfTurn &&
+			!view.turn.waitingFor?.includes(currentUserId) &&
+			game.turn?.allowOutOfTurn !== true &&
+			!(
+				Array.isArray(game.turn?.allowOutOfTurn) &&
+				game.turn.allowOutOfTurn.includes(moveName)
+			)
+		) {
+			return 'denied';
+		}
+		if (game.checkMove) {
+			return game.checkMove(structuredClone(view), moveName, args);
+		}
+		if (!game.view) {
+			return checkCanMove(
+				game,
+				view as unknown as MatchView<StateOf<TGame>>,
+				currentUserId,
+				moveName,
+				...args,
+			)
+				? 'allowed'
+				: 'denied';
+		}
+		return 'unknown';
+	};
+
+	const canMove = <K extends keyof TMoves & string>(
+		moveName: K,
+		...args: MoveArgs<TMoves[K]>
+	): boolean => checkMove(moveName, ...args) !== 'denied';
+
+	bind();
+
+	return {
+		getSnapshot: emitter.getSnapshot,
+		subscribe: emitter.subscribe,
+		moves,
+		canMove,
+		checkMove,
+		undo: () =>
+			runMatchAction(
+				(matchId, userId) => bame.matches.undo({ userId, matchId }),
+				'Undo failed',
+			),
+		forfeit: () =>
+			runMatchAction(
+				(matchId, userId) => bame.matches.forfeit({ userId, matchId }),
+				'Forfeit failed',
+			),
+		refresh: async () => {
+			if (activeFeed) await activeFeed.refetch();
+		},
+		clearError() {
+			if (!error && !errorDetails) return;
+			error = null;
+			errorDetails = null;
+			emitter.emit();
+		},
+		setScope(matchId: string | null, userId?: string) {
+			const nextUser = userId ?? currentUserId;
+			if (matchId === currentMatchId && nextUser === currentUserId) return;
+			currentMatchId = matchId;
+			currentUserId = nextUser;
+			bind();
+		},
+		setOptions(
+			nextOptions: Partial<
+				Pick<
+					CreateMatchStoreOptions,
+					| 'pollIntervalMs'
+					| 'slowActingMs'
+					| 'autoSwitchSeat'
+					| 'onUserIdChange'
+				>
+			>,
+		) {
+			if (nextOptions.slowActingMs !== undefined) {
+				slowActingMs = nextOptions.slowActingMs;
+			}
+			if (nextOptions.autoSwitchSeat !== undefined) {
+				autoSwitchSeat = nextOptions.autoSwitchSeat;
+			}
+			if ('onUserIdChange' in nextOptions) {
+				onUserIdChange = nextOptions.onUserIdChange;
+			}
+			if (
+				nextOptions.pollIntervalMs !== undefined &&
+				(nextOptions.pollIntervalMs || 0) !== pollIntervalMs
+			) {
+				pollIntervalMs = nextOptions.pollIntervalMs || 0;
+				bind();
+			}
+		},
+		destroy() {
+			disposed = true;
+			clearSubscription();
+			emitter.clear();
+		},
+	};
+}
+
+export interface CreateLocalMatchStoreOptions<TConfig = unknown> {
+	userId: string;
+	players?: readonly string[];
+	config?: TConfig;
+	autoStart?: boolean;
+	autoSwitchSeat?: boolean;
+	pollIntervalMs?: number | false;
+	slowActingMs?: number;
+	onUserIdChange?: (userId: string) => void;
+}
+
+export interface LocalMatchStoreSnapshot<TView = unknown>
+	extends MatchStoreSnapshot<TView> {
+	starting: boolean;
+}
+
+export interface LocalMatchStore<
+	// biome-ignore lint/suspicious/noExplicitAny: generic game inference
+	TGame extends Game<any, any, any, any>,
+> extends ReadableStore<LocalMatchStoreSnapshot<ViewOf<TGame>>> {
+	readonly moves: BoundMoves<MovesOf<TGame>, ViewOf<TGame>>;
+	canMove: MatchStore<TGame>['canMove'];
+	checkMove: MatchStore<TGame>['checkMove'];
+	undo: MatchStore<TGame>['undo'];
+	forfeit: MatchStore<TGame>['forfeit'];
+	refresh: MatchStore<TGame>['refresh'];
+	clearError: MatchStore<TGame>['clearError'];
+	startMatch: () => Promise<MatchView<ViewOf<TGame>> | null>;
+	restart: () => Promise<MatchView<ViewOf<TGame>> | null>;
+	setUserId: (userId: string) => void;
+}
+
+/**
+ * Turnkey local match store for singleplayer and hotseat multiplayer games.
+ */
+export function createLocalMatchStore<
+	// biome-ignore lint/suspicious/noExplicitAny: generic game inference
+	TGame extends Game<any, any, any, any>,
+	TConfig = unknown,
+>(
+	bame: BameRuntime,
+	game: TGame,
+	options: CreateLocalMatchStoreOptions<TConfig>,
+): LocalMatchStore<TGame> {
+	const players = options.players?.length
+		? [...options.players]
+		: [options.userId];
+	const autoSwitchSeat = options.autoSwitchSeat ?? players.length > 1;
+	let activeUserId = options.userId;
+	let starting = false;
+	let startPromise: Promise<MatchView<ViewOf<TGame>> | null> | null = null;
+	let startError: string | null = null;
+	let startErrorDetails: ErrorDetails | null = null;
+	let disposed = false;
+
+	const matchStore = createMatchStore(bame, game, {
+		userId: activeUserId,
+		matchId: null,
+		pollIntervalMs: options.pollIntervalMs,
+		slowActingMs: options.slowActingMs,
+		autoSwitchSeat,
+		onUserIdChange: (next) => {
+			if (disposed) return;
+			activeUserId = next;
+			options.onUserIdChange?.(next);
+			matchStore.setScope(matchStore.getSnapshot().matchId, next);
+		},
+	});
+
+	const buildSnapshot = (): LocalMatchStoreSnapshot<ViewOf<TGame>> => {
+		const inner = matchStore.getSnapshot();
+		return {
+			...inner,
+			loading: starting || inner.loading,
+			error: startError ?? inner.error,
+			errorDetails: startErrorDetails ?? inner.errorDetails,
+			starting,
+		};
+	};
+
+	const emitter = createListenerSet(buildSnapshot);
+
+	const unsubInner = matchStore.subscribe(() => {
+		emitter.emit();
+	});
+
+	const startMatch = async (): Promise<MatchView<ViewOf<TGame>> | null> => {
+		if (startPromise) return startPromise;
+		starting = true;
+		startError = null;
+		startErrorDetails = null;
+		emitter.emit();
+
+		startPromise = (async () => {
+			try {
+				const host = players[0];
+				const lobby = await bame.lobbies.create({
+					userId: host,
+					game: game.name,
+					config: options.config,
+				});
+				for (const player of players.slice(1)) {
+					await bame.lobbies.join({ userId: player, lobbyId: lobby.id });
+				}
+				const started = (await bame.lobbies.start({
+					userId: host,
+					lobbyId: lobby.id,
+				})) as MatchView<ViewOf<TGame>>;
+				if (!disposed) {
+					const seat = autoSwitchSeat
+						? started.turn.currentPlayerId
+						: activeUserId;
+					activeUserId = seat;
+					if (autoSwitchSeat) options.onUserIdChange?.(seat);
+					matchStore.setScope(started.id, seat);
+				}
+				return started;
+			} catch (err) {
+				if (!disposed) {
+					const failure = toErrorFailure(err, 'Failed to start local match');
+					startError = failure.error;
+					startErrorDetails = failure.errorDetails;
+				}
+				return null;
+			} finally {
+				starting = false;
+				startPromise = null;
+				if (!disposed) emitter.emit();
+			}
+		})();
+
+		return startPromise;
+	};
+
+	if (options.autoStart ?? true) {
+		void startMatch();
+	}
+
+	return {
+		getSnapshot: emitter.getSnapshot,
+		subscribe: emitter.subscribe,
+		moves: matchStore.moves,
+		canMove: matchStore.canMove,
+		checkMove: matchStore.checkMove,
+		undo: matchStore.undo,
+		forfeit: matchStore.forfeit,
+		refresh: matchStore.refresh,
+		clearError() {
+			startError = null;
+			startErrorDetails = null;
+			matchStore.clearError();
+			emitter.emit();
+		},
+		startMatch,
+		restart: startMatch,
+		setUserId(userId: string) {
+			activeUserId = userId;
+			matchStore.setScope(matchStore.getSnapshot().matchId, userId);
+		},
+		destroy() {
+			disposed = true;
+			unsubInner();
+			matchStore.destroy();
+			emitter.clear();
+		},
+	};
+}
+
+export interface MatchesListSnapshot {
+	matches: MatchView[];
+	loading: boolean;
+	error: string | null;
+	errorDetails: ErrorDetails | null;
+}
+
+export interface MatchesListStore extends ReadableStore<MatchesListSnapshot> {
+	refresh(): Promise<void>;
+	updateFilter(filter?: ListMatchesFilter): void;
+}
+
+/** Reactive matches directory store with abortable fetches and filter updates. */
+export function createMatchesListStore(
+	bame: BameRuntime,
+	initialFilter?: ListMatchesFilter,
+): MatchesListStore {
+	let currentFilter = initialFilter;
+	let matches: MatchView[] = [];
+	let loading = true;
+	let error: string | null = null;
+	let errorDetails: ErrorDetails | null = null;
+	let disposed = false;
+	let generation = 0;
+	let controller: AbortController | null = null;
+
+	const buildSnapshot = (): MatchesListSnapshot => ({
+		matches,
+		loading,
+		error,
+		errorDetails,
+	});
+	const emitter = createListenerSet(buildSnapshot);
+
+	const refresh = async (): Promise<void> => {
+		if (disposed) return;
+		controller?.abort();
+		const nextController = new AbortController();
+		controller = nextController;
+		generation += 1;
+		const gen = generation;
+		loading = true;
+		emitter.emit();
+		try {
+			const list = await withAbortSignal(
+				bame,
+				nextController.signal,
+			).matches.list(currentFilter);
+			if (disposed || gen !== generation || nextController.signal.aborted) {
+				return;
+			}
+			matches = list;
+			error = null;
+			errorDetails = null;
+		} catch (err) {
+			if (
+				disposed ||
+				gen !== generation ||
+				nextController.signal.aborted ||
+				isAbortError(err)
+			) {
+				return;
+			}
+			const failure = toErrorFailure(err, 'Failed to list matches');
+			error = failure.error;
+			errorDetails = failure.errorDetails;
+		} finally {
+			if (!disposed && gen === generation && !nextController.signal.aborted) {
+				loading = false;
+				emitter.emit();
+			}
+		}
+	};
+
+	void refresh();
+
+	return {
+		getSnapshot: emitter.getSnapshot,
+		subscribe: emitter.subscribe,
+		refresh,
+		updateFilter(filter?: ListMatchesFilter) {
+			if (JSON.stringify(filter) === JSON.stringify(currentFilter)) return;
+			currentFilter = filter;
+			void refresh();
+		},
+		destroy() {
+			disposed = true;
+			controller?.abort();
+			controller = null;
+			emitter.clear();
+		},
+	};
+}
+
+export type MoveActionResult = { ok: true } | ErrorResult;
+
+export interface MoveActionSnapshot {
+	pending: boolean;
+	slowPending: boolean;
+	error: string | null;
+	errorDetails: ErrorDetails | null;
+}
+
+export interface MoveActionStoreOptions {
+	slowPendingMs?: number;
+}
+
+export interface MoveActionStore extends ReadableStore<MoveActionSnapshot> {
+	run(action: () => Promise<MoveActionResult>): Promise<boolean>;
+	clearError(): void;
+	setScope(scope: string): void;
+}
+
+/**
+ * Scope-guarded async move runner preventing late responses from clobbering
+ * newer interaction scopes while exposing pending, slowPending, and error state.
+ */
+export function createMoveActionStore(
+	initialScope = 'default',
+	options: MoveActionStoreOptions = {},
+): MoveActionStore {
+	const slowPendingMs = options.slowPendingMs ?? DEFAULT_SLOW_ACTING_MS;
+	let currentScope = initialScope;
+	let generation = 0;
+	let pending = false;
+	let slowPending = false;
+	let error: string | null = null;
+	let errorDetails: ErrorDetails | null = null;
+	let disposed = false;
+	let slowTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const clearTimer = () => {
+		if (slowTimer) {
+			clearTimeout(slowTimer);
+			slowTimer = null;
+		}
+		slowPending = false;
+	};
+
+	const buildSnapshot = (): MoveActionSnapshot => ({
+		pending,
+		slowPending,
+		error,
+		errorDetails,
+	});
+	const emitter = createListenerSet(buildSnapshot);
+
+	return {
+		getSnapshot: emitter.getSnapshot,
+		subscribe: emitter.subscribe,
+
+		async run(action: () => Promise<MoveActionResult>): Promise<boolean> {
+			if (disposed || pending) return false;
+			const runGeneration = generation;
+			clearTimer();
+			pending = true;
+			error = null;
+			errorDetails = null;
+			if (slowPendingMs >= 0) {
+				slowTimer = setTimeout(() => {
+					if (!disposed && generation === runGeneration && pending) {
+						slowPending = true;
+						emitter.emit();
+					}
+				}, slowPendingMs);
+			}
+			emitter.emit();
+
+			try {
+				const result = await action();
+				if (disposed || generation !== runGeneration) {
+					return false;
+				}
+				clearTimer();
+				pending = false;
+				if (result.ok) {
+					error = null;
+					errorDetails = null;
+					emitter.emit();
+					return true;
+				}
+				error = result.error;
+				errorDetails = getErrorDetails(result) ?? null;
+				emitter.emit();
+				return false;
+			} catch (err) {
+				if (disposed || generation !== runGeneration) {
+					return false;
+				}
+				clearTimer();
+				pending = false;
+				const failure = toErrorFailure(err, 'Action failed');
+				error = failure.error;
+				errorDetails = failure.errorDetails;
+				emitter.emit();
+				return false;
+			}
+		},
+
+		clearError() {
+			if (!error && !errorDetails) return;
+			error = null;
+			errorDetails = null;
+			emitter.emit();
+		},
+
+		setScope(scope: string) {
+			if (scope === currentScope) return;
+			currentScope = scope;
+			generation += 1;
+			clearTimer();
+			pending = false;
+			error = null;
+			errorDetails = null;
+			emitter.emit();
+		},
+
+		destroy() {
+			disposed = true;
+			generation += 1;
+			clearTimer();
+			emitter.clear();
+		},
+	};
+}
+
+export interface MatchResultSummary {
+	outcome: 'win' | 'draw';
+	winner: string | null;
+	result?: GameResult;
+}
+
+/**
+ * Derive normalized `'win' | 'draw'` match outcome details when `status === 'finished'`.
+ */
+export function resolveMatchResult(
+	status: MatchStatus | null,
+	result?: GameResult,
+): MatchResultSummary | null {
+	if (status !== 'finished') return null;
+	const winner =
+		result && 'winner' in result && result.winner ? result.winner : null;
+	return {
+		outcome: winner ? 'win' : 'draw',
+		winner,
+		result,
+	};
+}

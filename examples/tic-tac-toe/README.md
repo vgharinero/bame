@@ -1,7 +1,7 @@
 # Tic-Tac-Toe — React Local Multiplayer Example
 
 **Play Mode:** Local Multiplayer (2-Player Hotseat on One Screen)  
-**UI Adapter:** [`@bame/ui-react`](../../packages/ui/react) (`BameProvider`, `useMatch`, `useProfile`)
+**Adapter:** [`@bame/react`](../../packages/clients/react) (`BameProvider`, `useBame`, `useLocalMatch`, `useProfile`, `useMatchResult`)
 
 A playable Next.js + React game demonstrating **2-player local hotseat multiplayer** in the browser with automatic turn rotation, invalid move feedback, and live Player X vs. Player O win/loss/draw tracking.
 
@@ -36,4 +36,4 @@ Then open [http://localhost:3000](http://localhost:3000) in your browser.
 ## Code Structure
 
 - **[`src/game.ts`](./src/game.ts)** — Pure game definition using extracted top-level functions (`setup`, `place`, `endIf`, with `turn: { allowUndo: true }`).
-- **[`src/app/page.tsx`](./src/app/page.tsx)** — Next.js UI using `<BameProvider>`, `useMatch` (demonstrating `canMove('place', index)`, `undo()`, and `forfeit()`), and `useProfile` from `@bame/ui-react`.
+- **[`src/app/page.tsx`](./src/app/page.tsx)** — Next.js UI using `<BameProvider>`, `useLocalMatch` (`canMove('place', index)`, `undo()`, `forfeit()`), headless primitives from `@bame/react`, and `@radix-ui/themes`.

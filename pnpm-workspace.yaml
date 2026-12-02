@@ -1,8 +1,9 @@
 packages:
   - "packages/core"
   - "packages/cli"
+  - "packages/board"
+  - "packages/clients/*"
   - "packages/server/*"
-  - "packages/ui/*"
   - "packages/storage/*"
   - "examples/*"
 allowBuilds:

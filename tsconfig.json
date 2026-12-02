@@ -9,7 +9,7 @@
 			"@bame/core/patterns": ["./packages/core/src/patterns/index.ts"],
 			"@bame/core/testing": ["./packages/core/src/testing.ts"],
 			"@bame/core/version": ["./packages/core/src/version.ts"],
-			"@bame/ui-board": ["./packages/ui/board/src/index.tsx"]
+			"@bame/board": ["./packages/board/src/index.tsx"]
 		}
 	},
 	"include": ["packages/**/src/**/*.ts", "packages/**/src/**/*.tsx"],
