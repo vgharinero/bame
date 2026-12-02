@@ -147,6 +147,14 @@ export const applyMove = <
 		};
 	}
 
+	if (match.turn.eliminated?.includes(userId)) {
+		return {
+			ok: false,
+			error: 'Player has been eliminated',
+			code: 'PLAYER_ELIMINATED',
+		};
+	}
+
 	if (
 		match.rulesVersion !== (game.rulesVersion ?? '1') ||
 		match.randomProviderId !== (game.randomProvider ?? defaultRandomProvider).id
@@ -209,6 +217,10 @@ export const applyMove = <
 	let nextWaitingFor: string[] | undefined = match.turn.waitingFor
 		? [...match.turn.waitingFor]
 		: undefined;
+	const nextEliminated: string[] = match.turn.eliminated
+		? [...match.turn.eliminated]
+		: [];
+	let invalidEliminatedPlayerId: string | undefined;
 	const pendingNotifications: GameNotification[] = [];
 
 	const ctx = {
@@ -265,18 +277,36 @@ export const applyMove = <
 			}
 			let ids: string[];
 			if (target === 'all') {
-				ids = match.players.map((p) => p.id);
+				ids = match.players
+					.filter((p) => !nextEliminated.includes(p.id))
+					.map((p) => p.id);
 			} else if (target === 'opponents') {
-				ids = match.players.filter((p) => p.id !== userId).map((p) => p.id);
+				ids = match.players
+					.filter((p) => p.id !== userId && !nextEliminated.includes(p.id))
+					.map((p) => p.id);
 			} else if (typeof target === 'string') {
 				ids = [target];
 			} else {
 				ids = [...target];
 			}
-			nextWaitingFor = ids.length > 0 ? ids : undefined;
+			const eligibleIds = ids.filter((id) => !nextEliminated.includes(id));
+			nextWaitingFor = eligibleIds.length > 0 ? eligibleIds : undefined;
 			// Waiting on players during a turn implicitly keeps the current turn open
 			if (nextWaitingFor) {
 				shouldEndTurn = false;
+			}
+		},
+		eliminate: (playerId: string) => {
+			if (!match.players.some((p) => p.id === playerId)) {
+				invalidEliminatedPlayerId = playerId;
+				return;
+			}
+			if (!nextEliminated.includes(playerId)) {
+				nextEliminated.push(playerId);
+			}
+			if (nextWaitingFor) {
+				const filtered = nextWaitingFor.filter((id) => id !== playerId);
+				nextWaitingFor = filtered.length > 0 ? filtered : undefined;
 			}
 		},
 	};
@@ -316,6 +346,23 @@ export const applyMove = <
 				params: { playerId: explicitNextPlayerId },
 			};
 		}
+		if (nextEliminated.includes(explicitNextPlayerId)) {
+			return {
+				ok: false,
+				error: `Player "${explicitNextPlayerId}" has been eliminated`,
+				code: 'PLAYER_ELIMINATED',
+				params: { playerId: explicitNextPlayerId },
+			};
+		}
+	}
+
+	if (invalidEliminatedPlayerId !== undefined) {
+		return {
+			ok: false,
+			error: `Unknown eliminated player "${invalidEliminatedPlayerId}"`,
+			code: 'UNKNOWN_PLAYER',
+			params: { playerId: invalidEliminatedPlayerId },
+		};
 	}
 
 	const nextState = (
@@ -329,17 +376,42 @@ export const applyMove = <
 		state: structuredClone(nextState),
 		player: { ...player },
 		players: structuredClone(match.players),
-		turn: { ...structuredClone(match.turn), movesMade: nextMovesMade },
+		turn: {
+			...structuredClone(match.turn),
+			movesMade: nextMovesMade,
+			...(nextEliminated.length > 0 ? { eliminated: [...nextEliminated] } : {}),
+		},
 		config: structuredClone(match.config),
 	});
-	const endResult =
+	const allEliminated = match.players.every((p) =>
+		nextEliminated.includes(p.id),
+	);
+	const rawOutcome =
 		rawEndResult &&
 		'draw' in rawEndResult &&
 		rawEndResult.draw === false &&
 		!('winner' in rawEndResult)
 			? undefined
 			: rawEndResult;
+	const endResult =
+		rawOutcome ??
+		(allEliminated
+			? {
+					winner: null,
+					draw: true,
+					reason: 'All players eliminated',
+					rankings: buildPlacementRankings(
+						match.players.map((p) => p.id),
+						nextEliminated,
+					),
+				}
+			: undefined);
 
+	const eliminatedField =
+		nextEliminated.length > 0 ? { eliminated: nextEliminated } : {};
+	const currentWasEliminated = nextEliminated.includes(
+		match.turn.currentPlayerId,
+	);
 	let nextTurn: TurnState;
 	if (endResult) {
 		nextTurn = {
@@ -347,17 +419,23 @@ export const applyMove = <
 			currentPlayerId: match.turn.currentPlayerId,
 			currentPlayerIndex: match.turn.currentPlayerIndex,
 			movesMade: nextMovesMade,
+			...eliminatedField,
 		};
-	} else if (shouldEndTurn) {
+	} else if (shouldEndTurn || (currentWasEliminated && !nextWaitingFor)) {
 		const nextIndex =
 			explicitNextPlayerId !== undefined
 				? match.players.findIndex((p) => p.id === explicitNextPlayerId)
-				: (match.turn.currentPlayerIndex + 1) % match.players.length;
+				: nextActivePlayerIndex(
+						match.players,
+						match.turn.currentPlayerIndex,
+						nextEliminated,
+					);
 		nextTurn = {
 			number: match.turn.number + 1,
 			currentPlayerIndex: nextIndex,
 			currentPlayerId: match.players[nextIndex].id,
 			movesMade: 0,
+			...eliminatedField,
 		};
 	} else {
 		nextTurn = {
@@ -366,6 +444,7 @@ export const applyMove = <
 			currentPlayerIndex: match.turn.currentPlayerIndex,
 			movesMade: nextMovesMade,
 			...(nextWaitingFor ? { waitingFor: nextWaitingFor } : {}),
+			...eliminatedField,
 		};
 	}
 
@@ -415,7 +494,7 @@ export const viewFor = <
 				state: clonedState,
 				playerId,
 				players: structuredClone(match.players),
-				turn: { ...match.turn },
+				turn: structuredClone(match.turn),
 				config: structuredClone(match.config),
 			})
 		: (clonedState as unknown as TView);
@@ -428,8 +507,8 @@ export const viewFor = <
 		players: structuredClone(match.players),
 		playerId,
 		state: viewState,
-		turn: { ...match.turn },
-		result: match.result ? { ...match.result } : undefined,
+		turn: structuredClone(match.turn),
+		result: match.result ? structuredClone(match.result) : undefined,
 		createdAt: match.createdAt,
 		updatedAt: match.updatedAt,
 		finishedAt: match.finishedAt,
@@ -453,6 +532,13 @@ export const validateMove = <
 	moveName: K,
 	args: MoveArgs<TMoves[K]>,
 ): { ok: true } | ErrorResult => {
+	if (matchOrView.turn.eliminated?.includes(userId)) {
+		return {
+			ok: false,
+			error: 'Player has been eliminated',
+			code: 'PLAYER_ELIMINATED',
+		};
+	}
 	if ('rngState' in matchOrView) {
 		const outcome = applyMove(game, matchOrView, userId, moveName, args);
 		return outcome.ok ? { ok: true } : outcome;
@@ -652,12 +738,39 @@ export const forfeitMatch = <
 		};
 	}
 
-	const remainingOpponents = match.players.filter((p) => p.id !== userId);
+	const eliminated = match.turn.eliminated ?? [];
+	if (eliminated.includes(userId)) {
+		return {
+			ok: false,
+			error: 'Player has been eliminated',
+			code: 'PLAYER_ELIMINATED',
+		};
+	}
+
+	const remainingOpponents = match.players.filter(
+		(p) => p.id !== userId && !eliminated.includes(p.id),
+	);
 	const reason = `${userId} forfeited`;
+	const rankings =
+		eliminated.length > 0
+			? buildPlacementRankings(
+					match.players.map((p) => p.id),
+					[...eliminated, userId],
+					remainingOpponents.length === 1 ? [remainingOpponents[0].id] : [],
+				)
+			: undefined;
 	const result =
 		remainingOpponents.length === 1
-			? { winner: remainingOpponents[0].id, reason }
-			: { winner: null, reason };
+			? {
+					winner: remainingOpponents[0].id,
+					reason,
+					...(rankings ? { rankings } : {}),
+				}
+			: {
+					winner: null,
+					reason,
+					...(rankings ? { rankings } : {}),
+				};
 
 	const nextMatch: Match<TState, TConfig> = {
 		...match,
@@ -690,3 +803,54 @@ export const forfeitMatch = <
 		notifications,
 	};
 };
+
+function nextActivePlayerIndex(
+	players: ReadonlyArray<PlayerRef>,
+	currentIndex: number,
+	eliminated: readonly string[],
+): number {
+	const count = players.length;
+	if (count === 0) return 0;
+	const eliminatedSet = new Set(eliminated);
+	for (let step = 1; step <= count; step += 1) {
+		const candidate = (currentIndex + step) % count;
+		if (!eliminatedSet.has(players[candidate].id)) {
+			return candidate;
+		}
+	}
+	return (currentIndex + 1) % count;
+}
+
+/**
+ * Compute final standings ordered from 1st to last place:
+ * explicit `winners` first (preserving order), remaining surviving players next,
+ * followed by eliminated players in reverse elimination order (most recently
+ * eliminated finishes above earlier eliminations).
+ */
+export function buildPlacementRankings(
+	players: readonly string[],
+	eliminated: readonly string[] = [],
+	winners: readonly string[] = [],
+): string[] {
+	const validPlayers = new Set(players);
+	const eliminatedSet = new Set(eliminated);
+	const ranked: string[] = [];
+	const seen = new Set<string>();
+	const push = (id: string) => {
+		if (validPlayers.has(id) && !seen.has(id)) {
+			seen.add(id);
+			ranked.push(id);
+		}
+	};
+
+	for (const winner of winners) {
+		push(winner);
+	}
+	for (const id of players) {
+		if (!eliminatedSet.has(id)) push(id);
+	}
+	for (let i = eliminated.length - 1; i >= 0; i -= 1) {
+		push(eliminated[i]);
+	}
+	return ranked;
+}

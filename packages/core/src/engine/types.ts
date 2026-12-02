@@ -10,17 +10,24 @@ export interface PlayerRef {
 }
 
 export type GameResult =
-	| { winner: string; scores?: Record<string, number>; reason?: string }
+	| {
+			winner: string;
+			scores?: Record<string, number>;
+			rankings?: string[];
+			reason?: string;
+	  }
 	| {
 			winner: null;
 			draw?: boolean;
 			scores?: Record<string, number>;
+			rankings?: string[];
 			reason?: string;
 	  }
 	| {
 			draw: boolean;
 			winner?: null;
 			scores?: Record<string, number>;
+			rankings?: string[];
 			reason?: string;
 	  };
 
@@ -90,6 +97,13 @@ export interface MoveContext<TState, TConfig = unknown> {
 	waitFor(
 		playerIds: string | readonly string[] | 'opponents' | 'all' | null,
 	): void;
+	/**
+	 * Mark a player as eliminated from the match (e.g. Risk elimination or
+	 * Monopoly bankruptcy). Eliminated players are skipped in default turn
+	 * rotation, rejected from submitting moves (`PLAYER_ELIMINATED`), and keep
+	 * read access via `view(...)`.
+	 */
+	eliminate(playerId: string): void;
 }
 
 export interface EndIfContext<TState, TConfig = unknown> {
@@ -228,6 +242,11 @@ export interface TurnState {
 	 * When omitted, the match is waiting on `[currentPlayerId]`.
 	 */
 	waitingFor?: string[];
+	/**
+	 * Ordered list of eliminated player IDs (in elimination order, oldest first).
+	 * Set via `ctx.eliminate(playerId)`. Omitted when no players are eliminated.
+	 */
+	eliminated?: string[];
 }
 
 export interface MoveRecord {

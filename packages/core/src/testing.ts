@@ -129,3 +129,12 @@ export const simulate = <
 		},
 	};
 };
+
+export {
+	type ContractConfigCase,
+	defineGameContract,
+	type GameContractSpec,
+	type SampledMove,
+	type TestCaseFn,
+	type TestSuiteFn,
+} from './testing/contract.js';

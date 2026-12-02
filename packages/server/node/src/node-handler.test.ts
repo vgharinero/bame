@@ -63,7 +63,9 @@ it.each([true, false])(
 					{ method: 'POST', headers: length ? { 'content-length': '32' } : {} },
 					(response) => {
 						let text = '';
-						response.on('data', (chunk) => (text += chunk));
+						response.on('data', (chunk) => {
+							text += chunk;
+						});
 						response.on('end', () =>
 							resolve({ status: response.statusCode!, text }),
 						);
@@ -82,7 +84,9 @@ it.each([true, false])(
 
 it('cancels a blocked response stream and aborts its request on disconnect', async () => {
 	let cancelled!: () => void;
-	const stopped = new Promise<void>((resolve) => (cancelled = resolve));
+	const stopped = new Promise<void>((resolve) => {
+		cancelled = resolve;
+	});
 	let signal!: AbortSignal;
 	const origin = await serve((request) => {
 		signal = request.signal;
@@ -128,7 +132,9 @@ it('reports exceptions safely even if the reporter itself throws', async () => {
 it('applies backpressure rather than exhausting a fast producer for a paused client', async () => {
 	let produced = 0;
 	let cancel!: () => void;
-	const cancelled = new Promise<void>((resolve) => (cancel = resolve));
+	const cancelled = new Promise<void>((resolve) => {
+		cancel = resolve;
+	});
 	const chunk = new Uint8Array(65536);
 	const origin = await serve(
 		() =>

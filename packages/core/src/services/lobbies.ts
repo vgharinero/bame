@@ -1,4 +1,3 @@
-import type { Profile } from './profiles.js';
 import { BameError } from '../engine/errors.js';
 import {
 	createMatch,
@@ -16,6 +15,7 @@ import {
 	type Unsubscribe,
 	VersionConflictError,
 } from '../store/index.js';
+import type { Profile } from './profiles.js';
 
 const JOIN_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
@@ -190,7 +190,10 @@ export const createLobbiesService = (
 			const code = input.isPrivate ? await generateUniqueCode() : null;
 			const now = Date.now();
 			const ready = input.readyByDefault ?? true;
-			const { minPlayers, maxPlayers } = resolvePlayerBounds(game, input.config);
+			const { minPlayers, maxPlayers } = resolvePlayerBounds(
+				game,
+				input.config,
+			);
 
 			const lobby: Lobby<TConfig> = {
 				id: globalThis.crypto.randomUUID(),

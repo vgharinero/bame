@@ -480,6 +480,188 @@ describe('defineGame & runner', () => {
 			expect('rngState' in aliceView).toBe(false);
 			expect('deck' in aliceView.state).toBe(false);
 		});
+
+		it('should deep-clone turn, players, result, and view inputs so mutations cannot leak', () => {
+			const isolatedGame = defineGame({
+				name: 'isolated-view',
+				players: 2,
+				setup: () => ({ hidden: [1, 2], done: false }),
+				moves: {
+					pauseForBoth: ({ waitFor }) => {
+						waitFor(['bob']);
+					},
+					winWithScores: ({ state }) => {
+						state.done = true;
+						return undefined;
+					},
+				},
+				endIf: ({ state, player }) =>
+					state.done
+						? { winner: player.id, scores: { alice: 10, bob: 4 } }
+						: undefined,
+				view: ({ state, players, turn }) => {
+					state.hidden.push(999);
+					players[0].id = 'mutated-player';
+					turn.waitingFor?.push('alice');
+					return { count: state.hidden.length };
+				},
+			});
+
+			const sim = simulate(isolatedGame, { players: ['alice', 'bob'] });
+			expect(sim.move('alice', 'pauseForBoth').ok).toBe(true);
+
+			const view1 = sim.view('alice');
+			expect(sim.state.hidden).toEqual([1, 2]);
+			expect(sim.match.players[0].id).toBe('alice');
+			expect(sim.turn.waitingFor).toEqual(['bob']);
+
+			view1.players[0].id = 'hacked';
+			view1.turn.waitingFor?.push('alice');
+			expect(sim.match.players[0].id).toBe('alice');
+			expect(sim.turn.waitingFor).toEqual(['bob']);
+
+			expect(sim.move('alice', 'winWithScores').ok).toBe(true);
+			const finishedView = sim.view('alice');
+			if (
+				finishedView.result &&
+				'scores' in finishedView.result &&
+				finishedView.result.scores
+			) {
+				finishedView.result.scores.alice = 9999;
+			}
+			expect(sim.result).toEqual({
+				winner: 'alice',
+				scores: { alice: 10, bob: 4 },
+			});
+		});
+	});
+
+	describe('turn directives, movesPerTurn, waitFor, and allowOutOfTurn edge cases', () => {
+		it('should support imperative ctx.keepTurn() and ctx.endTurn() including with returned state', () => {
+			const directiveGame = defineGame({
+				name: 'directives',
+				players: 3,
+				setup: () => ({ log: [] as string[] }),
+				moves: {
+					imperativeKeep: ({ state, keepTurn }) => {
+						keepTurn();
+						state.log.push('keep');
+					},
+					imperativeJumpWithState: ({ state, endTurn }, target: string) => {
+						endTurn(target);
+						return { log: [...state.log, `jump:${target}`] };
+					},
+				},
+			});
+
+			const sim = simulate(directiveGame, {
+				players: ['alice', 'bob', 'charlie'],
+			});
+			expect(sim.move('alice', 'imperativeKeep').ok).toBe(true);
+			expect(sim.turn.currentPlayerId).toBe('alice');
+			expect(sim.turn.movesMade).toBe(1);
+
+			expect(sim.move('alice', 'imperativeJumpWithState', 'charlie').ok).toBe(
+				true,
+			);
+			expect(sim.turn.currentPlayerId).toBe('charlie');
+			expect(sim.turn.movesMade).toBe(0);
+			expect(sim.state.log).toEqual(['keep', 'jump:charlie']);
+
+			const badJump = sim.move('charlie', 'imperativeJumpWithState', 'nobody');
+			expect(badJump).toEqual({
+				ok: false,
+				error: 'Unknown next player "nobody"',
+				code: 'UNKNOWN_PLAYER',
+				params: { playerId: 'nobody' },
+			});
+			expect(sim.turn.currentPlayerId).toBe('charlie');
+		});
+
+		it('should enforce movesPerTurn > 1 and respect keepTurn() / endTurn()', () => {
+			const multiMoveGame = defineGame({
+				name: 'multi-move',
+				players: 2,
+				turn: { movesPerTurn: 2 },
+				setup: () => ({ actions: 0 }),
+				moves: {
+					act: ({ state }) => {
+						state.actions += 1;
+					},
+					freeAct: ({ state, keepTurn }) => {
+						state.actions += 1;
+						keepTurn();
+					},
+					passNow: ({ endTurn }) => endTurn(),
+				},
+			});
+
+			const sim = simulate(multiMoveGame, { players: ['alice', 'bob'] });
+			expect(sim.move('alice', 'act').ok).toBe(true);
+			expect(sim.turn.currentPlayerId).toBe('alice');
+			expect(sim.turn.movesMade).toBe(1);
+
+			// Calling freeAct on 2nd move overrides movesPerTurn via keepTurn()
+			expect(sim.move('alice', 'freeAct').ok).toBe(true);
+			expect(sim.turn.currentPlayerId).toBe('alice');
+			expect(sim.turn.movesMade).toBe(2);
+
+			// Calling act on 3rd move exceeds movesPerTurn -> advances to bob
+			expect(sim.move('alice', 'act').ok).toBe(true);
+			expect(sim.turn.currentPlayerId).toBe('bob');
+			expect(sim.turn.movesMade).toBe(0);
+
+			// Early endTurn before reaching movesPerTurn
+			expect(sim.move('bob', 'passNow').ok).toBe(true);
+			expect(sim.turn.currentPlayerId).toBe('alice');
+		});
+
+		it("should support waitFor('opponents' | 'all' | singleId | []) and simultaneous allowOutOfTurn: true", () => {
+			const interruptGame = defineGame({
+				name: 'interrupts',
+				players: 3,
+				turn: { allowOutOfTurn: true },
+				setup: () => ({ pings: [] as string[] }),
+				moves: {
+					waitOpponents: ({ waitFor }) => {
+						waitFor('opponents');
+					},
+					waitAll: ({ waitFor }) => {
+						waitFor('all');
+					},
+					waitOne: ({ waitFor }, target: string) => {
+						waitFor(target);
+					},
+					clearWait: ({ waitFor }) => {
+						waitFor([]);
+					},
+					ping: ({ state, player }) => {
+						state.pings.push(player.id);
+					},
+				},
+			});
+
+			const sim = simulate(interruptGame, {
+				players: ['alice', 'bob', 'charlie'],
+			});
+			expect(sim.move('alice', 'waitOpponents').ok).toBe(true);
+			expect(sim.turn.waitingFor).toEqual(['bob', 'charlie']);
+
+			// Out-of-turn move does not increment movesMade and preserves currentPlayerId
+			expect(sim.move('bob', 'ping').ok).toBe(true);
+			expect(sim.turn.currentPlayerId).toBe('alice');
+			expect(sim.turn.movesMade).toBe(1);
+
+			expect(sim.move('alice', 'waitAll').ok).toBe(true);
+			expect(sim.turn.waitingFor).toEqual(['alice', 'bob', 'charlie']);
+
+			expect(sim.move('alice', 'waitOne', 'charlie').ok).toBe(true);
+			expect(sim.turn.waitingFor).toEqual(['charlie']);
+
+			expect(sim.move('charlie', 'clearWait').ok).toBe(true);
+			expect(sim.turn.waitingFor).toBeUndefined();
+			expect(sim.turn.currentPlayerId).toBe('alice');
+		});
 	});
 
 	describe('type inference helpers', () => {

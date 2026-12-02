@@ -34,6 +34,10 @@
 			"types": "./dist/testing.d.ts",
 			"default": "./dist/testing.js"
 		},
+		"./patterns": {
+			"types": "./dist/patterns/index.d.ts",
+			"default": "./dist/patterns/index.js"
+		},
 		"./version": {
 			"types": "./dist/version.d.ts",
 			"default": "./dist/version.js"

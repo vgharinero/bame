@@ -2,8 +2,8 @@ export type TemplateType = 'console' | 'react';
 
 export const GAME_TEMPLATE = `import {
 	defineGame,
-	invalid,
 	type EndIfContext,
+	invalid,
 	type MoveContext,
 	type SetupContext,
 } from '@bame/core';
@@ -43,6 +43,26 @@ export const game = defineGame({
 });
 `;
 
+export const GAME_CONTRACT_TEST_TEMPLATE = `import { defineGameContract } from '@bame/core/testing';
+import { describe, it } from 'vitest';
+import { game } from './game';
+
+defineGameContract({
+	game,
+	describe,
+	it,
+	sampleMove: (sim) => {
+		const take = Math.min(1, sim.state.sticks);
+		if (take < 1) return null;
+		return {
+			playerId: sim.turn.currentPlayerId,
+			move: 'take',
+			args: [take],
+		};
+	},
+});
+`;
+
 export const CONSOLE_PLAY_TEMPLATE = `import { runConsoleGame } from '@bame/ui-console';
 import { game } from './game';
 
@@ -60,38 +80,108 @@ await runConsoleGame({
 });
 `;
 
-export const REACT_APP_TEMPLATE = `import { createBame } from '@bame/core';
+export const REACT_INDEX_HTML_TEMPLATE = (title: string) => `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${title}</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+`;
+
+export const REACT_MAIN_TEMPLATE = `import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import App from './App';
+
+createRoot(document.getElementById('root')!).render(
+	<StrictMode>
+		<App />
+	</StrictMode>,
+);
+`;
+
+export const REACT_SERVER_HANDLER_TEMPLATE = `import { type BameInstance, createBame, createBameHandler } from '@bame/core';
+import { game } from '../game';
+
+const RUNTIME_KEY = Symbol.for('bame.starter.runtime');
+
+function getServerBame(): BameInstance {
+	const store = globalThis as Record<PropertyKey, unknown>;
+	if (!store[RUNTIME_KEY]) {
+		store[RUNTIME_KEY] = createBame({ games: [game] });
+	}
+	return store[RUNTIME_KEY] as BameInstance;
+}
+
+export function buildBameHandler(bame: BameInstance = getServerBame()) {
+	return createBameHandler(bame, { unsafeTrustClientIds: true });
+}
+`;
+
+export const REACT_VITE_CONFIG_TEMPLATE = `import { bameVitePlugin } from '@bame/server-vite';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+	plugins: [react(), bameVitePlugin()],
+});
+`;
+
+export const REACT_APP_TEMPLATE = `import {
+	createBame,
+	createBameClient,
+	type GameResult,
+	type MatchStatus,
+	readInvitation,
+	stripInvitationParams,
+} from '@bame/core';
 import {
 	BameProvider,
+	LobbyGate,
 	MatchResult,
 	PlayerStats,
 	SeatSwitcher,
 	useLocalMatch,
+	useMatch,
 } from '@bame/ui-react';
+import { useState } from 'react';
 import { game } from './game';
 
-const bame = createBame({ games: [game] });
-const PLAYERS = ['Alice', 'Bob'] as const;
+const localBame = createBame({ games: [game] });
+const onlineBame = createBameClient({ url: '/api/bame' });
+const LOCAL_PLAYERS = ['Alice', 'Bob'] as const;
 
-function GameBoard() {
-	const { state, turn, status, result, moves, canMove, error, restart } =
-		useLocalMatch(game, { players: PLAYERS });
-
-	if (!state || !turn) {
-		return <div>Loading match...</div>;
-	}
-
+function NimArena({
+	state,
+	turn,
+	status,
+	result,
+	error,
+	canMove,
+	onTake,
+	onAction,
+	actionLabel,
+}: {
+	state: { sticks: number };
+	turn: { currentPlayerId: string };
+	status: MatchStatus | null;
+	result?: GameResult;
+	error: string | null;
+	canMove: (move: 'take', count: number) => boolean;
+	onTake: (count: number) => void;
+	onAction?: () => void;
+	actionLabel?: string;
+}) {
 	return (
-		<main>
-			<h1>Nim (Take 1, 2, or 3 Sticks)</h1>
-			<SeatSwitcher players={PLAYERS} label="Active Seat:" />
-			<PlayerStats userId={turn.currentPlayerId} />
-
+		<div>
 			<p>Sticks remaining: {state.sticks}</p>
 			<p>Current Turn: {turn.currentPlayerId}</p>
-
 			{error && <p role="alert">{error}</p>}
-
 			{status === 'active' ? (
 				<div>
 					{[1, 2, 3].map((count) => (
@@ -99,7 +189,7 @@ function GameBoard() {
 							key={count}
 							type="button"
 							disabled={!canMove('take', count)}
-							onClick={() => void moves.take(count)}
+							onClick={() => onTake(count)}
 						>
 							Take {count}
 						</button>
@@ -109,19 +199,154 @@ function GameBoard() {
 				<MatchResult
 					status={status}
 					result={result}
-					actionLabel="Play Again"
-					onAction={() => void restart()}
+					actionLabel={actionLabel}
+					onAction={onAction}
 				/>
 			)}
-		</main>
+		</div>
+	);
+}
+
+function HotseatGame() {
+	const { state, turn, status, result, moves, canMove, error, restart } =
+		useLocalMatch(game, { players: LOCAL_PLAYERS });
+
+	if (!state || !turn || !status) return <p>Starting hotseat match...</p>;
+
+	return (
+		<section>
+			<SeatSwitcher players={LOCAL_PLAYERS} label="Active Seat:" />
+			<PlayerStats userId={turn.currentPlayerId} />
+			<NimArena
+				state={state}
+				turn={turn}
+				status={status}
+				result={result}
+				error={error}
+				canMove={canMove}
+				onTake={(count) => void moves.take(count)}
+				actionLabel="Play Again"
+				onAction={() => void restart()}
+			/>
+		</section>
+	);
+}
+
+function OnlineMatch({
+	matchId,
+	onLeave,
+}: {
+	matchId: string;
+	onLeave: () => void;
+}) {
+	const { state, turn, status, result, moves, canMove, error } = useMatch(
+		game,
+		matchId,
+	);
+	if (!state || !turn || !status) return <p>Connecting to match...</p>;
+	return (
+		<NimArena
+			state={state}
+			turn={turn}
+			status={status}
+			result={result}
+			error={error}
+			canMove={canMove}
+			onTake={(count) => void moves.take(count)}
+			actionLabel="Back to Lobby"
+			onAction={onLeave}
+		/>
 	);
 }
 
 export default function App() {
+	const initialInvite =
+		typeof window !== 'undefined'
+			? readInvitation(new URL(window.location.href))?.lobbyCode
+			: undefined;
+	const [mode, setMode] = useState<'hotseat' | 'online'>(
+		initialInvite ? 'online' : 'hotseat',
+	);
+	const [localUser, setLocalUser] = useState<string>(LOCAL_PLAYERS[0]);
+	const [onlineUser, setOnlineUser] = useState(
+		() => \`player-\${Math.random().toString(36).slice(2, 6)}\`,
+	);
+
 	return (
-		<BameProvider bame={bame} userId={PLAYERS[0]}>
-			<GameBoard />
-		</BameProvider>
+		<main style={{ maxWidth: 640, margin: '2rem auto', fontFamily: 'sans-serif' }}>
+			<header style={{ display: 'flex', gap: 12, marginBottom: 16 }}>
+				<button type="button" onClick={() => setMode('hotseat')}>
+					Hotseat
+				</button>
+				<button
+					type="button"
+					onClick={() => {
+						if (typeof window !== 'undefined' && initialInvite) {
+							window.history.replaceState(
+								{},
+								'',
+								stripInvitationParams(new URL(window.location.href)),
+							);
+						}
+						setMode('online');
+					}}
+				>
+					Online Lobby
+				</button>
+			</header>
+
+			{mode === 'hotseat' ? (
+				<BameProvider
+					bame={localBame}
+					userId={localUser}
+					onUserIdChange={setLocalUser}
+				>
+					<HotseatGame />
+				</BameProvider>
+			) : (
+				<BameProvider
+					bame={onlineBame}
+					userId={onlineUser}
+					onUserIdChange={setOnlineUser}
+					persist="session"
+				>
+					<div style={{ marginBottom: 12 }}>
+						<label>
+							Player ID:{' '}
+							<input
+								value={onlineUser}
+								onChange={(e) => setOnlineUser(e.target.value)}
+							/>
+						</label>
+					</div>
+					<LobbyGate.Root game={game}>
+						<LobbyGate.Idle>
+							{initialInvite && (
+								<p>
+									Invite code: <code>{initialInvite}</code>
+								</p>
+							)}
+							<LobbyGate.CreateButton isPrivate>
+								Create Lobby
+							</LobbyGate.CreateButton>
+							<LobbyGate.JoinByCodeForm />
+							<LobbyGate.Error />
+						</LobbyGate.Idle>
+						<LobbyGate.WaitingRoom>
+							<LobbyGate.CodeBadge />
+							<LobbyGate.MemberSummary />
+							<LobbyGate.StartButton>Start Match</LobbyGate.StartButton>
+							<LobbyGate.LeaveButton>Leave</LobbyGate.LeaveButton>
+						</LobbyGate.WaitingRoom>
+						<LobbyGate.Match>
+							{({ matchId, leave }) => (
+								<OnlineMatch matchId={matchId} onLeave={leave} />
+							)}
+						</LobbyGate.Match>
+					</LobbyGate.Root>
+				</BameProvider>
+			)}
+		</main>
 	);
 }
 `;
@@ -137,7 +362,7 @@ export const createTsconfigJson = (isReact: boolean) => ({
 		noEmit: true,
 		...(isReact ? { jsx: 'react-jsx' } : {}),
 	},
-	include: ['src'],
+	include: isReact ? ['src', 'vite.config.ts'] : ['src'],
 });
 
 export const createPackageJson = (name: string, isReact: boolean) => ({
@@ -147,20 +372,33 @@ export const createPackageJson = (name: string, isReact: boolean) => ({
 	type: 'module',
 	scripts: isReact
 		? {
+				dev: 'vite',
+				build: 'tsc --noEmit && vite build',
+				test: 'vitest run',
 				typecheck: 'tsc --noEmit',
 			}
 		: {
 				play: 'tsx src/play.ts',
+				test: 'vitest run',
 				typecheck: 'tsc --noEmit',
 			},
 	dependencies: {
 		'@bame/core': '^0.2.0',
 		...(isReact
-			? { '@bame/ui-react': '^0.2.0', react: '^19.0.0' }
+			? { '@bame/ui-react': '^0.2.0', react: '^19.0.0', 'react-dom': '^19.0.0' }
 			: { '@bame/ui-console': '^0.2.0' }),
 	},
 	devDependencies: {
-		...(isReact ? { '@types/react': '^19.0.0' } : { tsx: '^4.19.0' }),
+		...(isReact
+			? {
+					'@bame/server-vite': '^0.2.0',
+					'@types/react': '^19.0.0',
+					'@types/react-dom': '^19.0.0',
+					'@vitejs/plugin-react': '^5.0.0',
+					vite: '^8.0.0',
+				}
+			: { tsx: '^4.19.0' }),
 		typescript: '^5.0.0',
+		vitest: '^4.0.18',
 	},
 });

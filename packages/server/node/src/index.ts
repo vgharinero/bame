@@ -7,4 +7,5 @@ export {
 	resolveAppVersion,
 } from '@bame/core/version';
 export * from './node-handler.js';
+export * from './origins.js';
 export * from './server.js';

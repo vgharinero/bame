@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
 	defineGame,
-	type SetupContext,
-	type MoveContext,
-	type ViewContext,
 	type EndIfContext,
+	type MoveContext,
+	type SetupContext,
+	type ViewContext,
 } from '../engine/index.js';
 import { createBame } from './create-bame.js';
 import { createBameClient, createBameHandler } from './network.js';

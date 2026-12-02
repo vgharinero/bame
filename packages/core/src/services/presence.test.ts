@@ -187,12 +187,16 @@ describe('presence service & remote transport', () => {
 		const stopMatch = alice.matches.subscribe(
 			match.id,
 			'alice',
-			(_v, version) => matchSnapshots.push(version),
+			(_v, version) => {
+				matchSnapshots.push(version);
+			},
 			{ onReady: () => void readyCount++ },
 		);
 		const stopNotifications = alice.matches.subscribeNotifications(
 			'alice',
-			(n) => notifications.push(n),
+			(n) => {
+				notifications.push(n);
+			},
 			{ onReady: () => void readyCount++ },
 		);
 		const stopPresence = alice.presence.subscribe(

@@ -279,6 +279,9 @@ export const BameProvider = ({
 	return <BameContext.Provider value={value}>{children}</BameContext.Provider>;
 };
 
+export const useOptionalBame = (): BameContextValue | null =>
+	useContext(BameContext);
+
 export const useBame = (): BameContextValue => {
 	const ctx = useContext(BameContext);
 	if (!ctx) {
@@ -289,7 +292,8 @@ export const useBame = (): BameContextValue => {
 
 export interface CreateLobbyHookInput<TConfig = unknown>
 	extends Omit<CreateLobbyInput<TConfig>, 'userId' | 'game'> {
-	game: string | Game<unknown, MoveMap<unknown>, TConfig, unknown>;
+	// biome-ignore lint/suspicious/noExplicitAny: generic game inference
+	game: string | Game<any, any, any, any>;
 	userId?: string;
 }
 
@@ -916,6 +920,10 @@ export interface UseMatchOptions {
 	 * When omitted, follows the shared `useKeepAwake()` preference (enabled by default).
 	 */
 	keepAwake?: boolean;
+	/**
+	 * Milliseconds before `slowActing` turns `true` while a move/undo/forfeit is in flight (default `350`).
+	 */
+	slowActingMs?: number;
 }
 
 export type ConnectionState =
@@ -955,17 +963,41 @@ export const useMatch = <
 	);
 	const [loading, setLoading] = useState(Boolean(matchId));
 	const [acting, setActing] = useState(false);
+	const [slowActing, setSlowActing] = useState(false);
+	const slowActingMs = options.slowActingMs ?? 350;
 	const [error, setError, errorDetails] = useErrorState();
 	const [connection, setConnection] = useState<ConnectionState>(
 		matchId ? 'connecting' : 'disconnected',
 	);
 	const feedRef = useRef<MatchFeed<MatchView<TView>> | null>(null);
 	const liveRef = useRef(false);
+	const moveLeaseRef = useRef<{ scope: string; pending: boolean }>({
+		scope,
+		pending: false,
+	});
+	if (moveLeaseRef.current.scope !== scope) {
+		moveLeaseRef.current = { scope, pending: false };
+	}
+	const isActing = snapshot.scope === scope && acting;
+	useEffect(() => {
+		if (!isActing) {
+			setSlowActing(false);
+			return;
+		}
+		if (slowActingMs <= 0) {
+			setSlowActing(true);
+			return;
+		}
+		const timer = setTimeout(() => setSlowActing(true), slowActingMs);
+		return () => clearTimeout(timer);
+	}, [isActing, slowActingMs]);
 	useEffect(() => {
 		let cancelled = false;
 		liveRef.current = true;
 		feedRef.current = null;
+		moveLeaseRef.current = { scope, pending: false };
 		setActing(false);
+		setSlowActing(false);
 		setError(null);
 		setSnapshot({ scope, view: null });
 		setLoading(Boolean(matchId));
@@ -1054,13 +1086,30 @@ export const useMatch = <
 			move?: string,
 			args: unknown[] = [],
 		): Promise<MoveResult<TView>> => {
+			const lease = moveLeaseRef.current;
 			const feed = feedRef.current;
 			const active = () =>
 				liveRef.current &&
 				scopeRef.current === scope &&
-				feedRef.current === feed;
+				feedRef.current === feed &&
+				moveLeaseRef.current === lease;
+			if (!active()) {
+				return {
+					ok: false,
+					code: 'STALE_MATCH',
+					error: 'Match or seat changed',
+				};
+			}
 			if (!matchId || !feed?.view)
 				return { ok: false, error: 'No loaded match' };
+			if (lease.pending) {
+				return {
+					ok: false,
+					code: 'ACTION_IN_PROGRESS',
+					error: 'Action already in progress',
+				};
+			}
+			lease.pending = true;
 			setError(null);
 			setActing(true);
 			const input = {
@@ -1096,6 +1145,7 @@ export const useMatch = <
 					setError(err instanceof Error ? err.message : 'Action failed', err);
 				throw err;
 			} finally {
+				if (moveLeaseRef.current === lease) lease.pending = false;
 				if (active()) setActing(false);
 			}
 		},
@@ -1120,6 +1170,7 @@ export const useMatch = <
 				!view ||
 				view.status !== 'active' ||
 				!view.players.some((p) => p.id === userId) ||
+				view.turn.eliminated?.includes(userId) ||
 				!Object.hasOwn(game.moves, name)
 			)
 				return 'denied';
@@ -1169,6 +1220,7 @@ export const useMatch = <
 			(view.turn.waitingFor ?? [view.turn.currentPlayerId]).includes(userId),
 		loading: snapshot.scope === scope ? loading : Boolean(matchId),
 		acting: snapshot.scope === scope && acting,
+		slowActing: snapshot.scope === scope && slowActing,
 		error: snapshot.scope === scope ? error : null,
 		errorDetails: snapshot.scope === scope ? errorDetails : null,
 		connection:
@@ -1208,6 +1260,10 @@ export interface UseLocalMatchOptions<TConfig = unknown> {
 	 * When omitted, follows the shared `useKeepAwake()` preference (enabled by default).
 	 */
 	keepAwake?: boolean;
+	/**
+	 * Milliseconds before `slowActing` turns `true` while a move/undo/forfeit is in flight (default `350`).
+	 */
+	slowActingMs?: number;
 }
 
 /**
@@ -1299,6 +1355,7 @@ export const useLocalMatch = <
 	const match = useMatch(game, matchId, {
 		autoSwitchSeat,
 		keepAwake: options.keepAwake,
+		slowActingMs: options.slowActingMs,
 	});
 
 	return {
@@ -1483,7 +1540,7 @@ export const useNotifications = <TData = unknown>(
 		return () => {
 			if (document.title === title) document.title = base;
 		};
-	}, [bame, userId, notifications.length, options.updateDocumentTitle]);
+	}, [notifications.length, options.updateDocumentTitle]);
 	const dismiss = useCallback(
 		(id: string) =>
 			setSnapshot((previous) =>
@@ -2042,3 +2099,100 @@ export const useAppVersion = ({
 		reload,
 	};
 };
+
+export type MoveActionResult = { ok: true } | ErrorResult;
+
+export interface UseMoveActionOptions {
+	/** Delay before `slowPending` flips to `true` (default `350` ms). */
+	slowPendingMs?: number;
+}
+
+/**
+ * Scope-guarded async move runner: prevents duplicate submissions while active,
+ * tracks `slowPending`, and discards stale async responses when `scope` changes.
+ */
+export function useMoveAction(
+	scope: string,
+	options: UseMoveActionOptions = {},
+) {
+	const slowPendingMs = options.slowPendingMs ?? 350;
+	const mounted = useRef(true);
+	const lease = useRef({ scope, pending: false });
+	if (lease.current.scope !== scope) {
+		lease.current = { scope, pending: false };
+	}
+	const [snapshot, setSnapshot] = useState({
+		scope,
+		pending: false,
+		error: null as string | null,
+		errorDetails: null as unknown,
+	});
+	const pending = snapshot.scope === scope && snapshot.pending;
+	const [slowPending, setSlowPending] = useState(false);
+
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
+
+	useEffect(() => {
+		if (!pending) {
+			setSlowPending(false);
+			return;
+		}
+		if (slowPendingMs <= 0) {
+			setSlowPending(true);
+			return;
+		}
+		const timer = setTimeout(() => setSlowPending(true), slowPendingMs);
+		return () => clearTimeout(timer);
+	}, [pending, slowPendingMs]);
+
+	const clearError = useCallback(() => {
+		setSnapshot((current) =>
+			current.scope === scope
+				? { ...current, error: null, errorDetails: null }
+				: current,
+		);
+	}, [scope]);
+
+	async function run(
+		action: () => Promise<MoveActionResult>,
+	): Promise<boolean> {
+		const current = lease.current;
+		if (current.scope !== scope || current.pending) return false;
+		current.pending = true;
+		setSnapshot({ scope, pending: true, error: null, errorDetails: null });
+		let success = false;
+		let error: string | null = null;
+		let errorDetails: unknown = null;
+		try {
+			const result = await action();
+			success = result.ok;
+			if (!result.ok) {
+				error = result.error;
+				errorDetails = result;
+			}
+		} catch (failure) {
+			error = failure instanceof Error ? failure.message : 'Action failed';
+			errorDetails = failure;
+		} finally {
+			if (lease.current === current) current.pending = false;
+			if (mounted.current && lease.current === current) {
+				setSnapshot({ scope, pending: false, error, errorDetails });
+			}
+		}
+		return success && mounted.current && lease.current === current;
+	}
+
+	return {
+		pending,
+		slowPending,
+		error: snapshot.scope === scope ? snapshot.error : null,
+		errorDetails: snapshot.scope === scope ? snapshot.errorDetails : null,
+		clearError,
+		run,
+	};
+}

@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import {
 	defineGame,
-	type MoveContext,
 	type EndIfContext,
+	type MoveContext,
 } from '../engine/index.js';
 import { createBame } from './create-bame.js';
 import type { BameHooks } from './matches.js';
