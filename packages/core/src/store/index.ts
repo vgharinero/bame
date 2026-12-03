@@ -1,3 +1,4 @@
+export * from './adapter.js';
 export * from './batch.js';
 export * from './json.js';
 export * from './match-feed.js';

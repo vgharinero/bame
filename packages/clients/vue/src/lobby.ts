@@ -2,17 +2,19 @@ import type { Lobby } from '@bame/core';
 import {
 	type CreateLobbySessionStoreOptions,
 	type CreateLobbyStoreInput,
+	type CreateLobbyStoreOptions,
 	clearStoredLobbyId,
 	createLobbySessionStore,
 	createLobbyStore,
 	type LobbySessionCloseReason,
 	type LobbySessionView,
+	type PartialKeys,
 	readStoredLobbyId,
 	resumeLobby,
 	writeStoredLobbyId,
 } from '@bame/vanilla';
-import { computed, type MaybeRefOrGetter, toValue, watch } from 'vue';
-import { bindStoreRef } from './bind.js';
+import { type MaybeRefOrGetter, toValue, watch } from 'vue';
+import { bindStoreRef, snapshotRefs, type WithRefs } from './bind.js';
 import { useBame } from './provider.js';
 
 export {
@@ -29,12 +31,10 @@ export type LobbySessionScreen = LobbySessionView;
 export type CreateLobbyHookInput<TConfig = unknown> =
 	CreateLobbyStoreInput<TConfig>;
 
-export interface UseLobbyOptions<TConfig = unknown> {
-	userId?: MaybeRefOrGetter<string | undefined>;
-	subscribe?: MaybeRefOrGetter<boolean | undefined>;
-	initialLobby?: Lobby<TConfig> | null;
-	pollIntervalMs?: number | false;
-}
+export type UseLobbyOptions<TConfig = unknown> = WithRefs<
+	PartialKeys<Omit<CreateLobbyStoreOptions<TConfig>, 'lobbyId'>, 'userId'>,
+	'userId' | 'subscribe'
+>;
 
 /**
  * Subscribe to and control a Bame game lobby in Vue 3.
@@ -66,16 +66,7 @@ export function useLobby<TConfig = unknown>(
 	});
 
 	return {
-		lobby: computed(() => snap.value.lobby),
-		lobbyId: computed(() => snap.value.lobbyId),
-		matchId: computed(() => snap.value.matchId),
-		isHost: computed(() => snap.value.isHost),
-		isReady: computed(() => snap.value.isReady),
-		canStart: computed(() => snap.value.canStart),
-		loading: computed(() => snap.value.loading),
-		acting: computed(() => snap.value.acting),
-		error: computed(() => snap.value.error),
-		errorDetails: computed(() => snap.value.errorDetails),
+		...snapshotRefs(snap),
 		create: store.create,
 		join: store.join,
 		joinByCode: store.joinByCode,
@@ -91,10 +82,10 @@ export function useLobby<TConfig = unknown>(
 	};
 }
 
-export interface UseLobbySessionOptions<TConfig = unknown>
-	extends Omit<CreateLobbySessionStoreOptions<TConfig>, 'userId'> {
-	userId?: MaybeRefOrGetter<string | undefined>;
-}
+export type UseLobbySessionOptions<TConfig = unknown> = WithRefs<
+	PartialKeys<CreateLobbySessionStoreOptions<TConfig>, 'userId'>,
+	'userId'
+>;
 
 /**
  * Headless Vue 3 session controller for waiting-room <-> match transitions.
@@ -120,12 +111,7 @@ export function useLobbySession<TConfig = unknown>(
 	});
 
 	return {
-		lobby: computed(() => snap.value.lobby),
-		view: computed(() => snap.value.view),
-		canStart: computed(() => snap.value.canStart),
-		acting: computed(() => snap.value.acting),
-		error: computed(() => snap.value.error),
-		errorDetails: computed(() => snap.value.errorDetails),
+		...snapshotRefs(snap),
 		startMatch: store.startMatch,
 		leaveOrClose: store.leaveOrClose,
 		kickPlayer: store.kickPlayer,

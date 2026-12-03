@@ -3,6 +3,7 @@ import { createGameRandom } from '../engine/random.js';
 import { createMatch } from '../engine/runner.js';
 import type { Game, MoveMap } from '../engine/types.js';
 import { createBame } from '../services/create-bame.js';
+import { startLobbyMatch } from '../services/lobbies.js';
 import { assertJson, canonicalJson, jsonClone } from '../store/json.js';
 import { type Simulation, simulate } from '../testing.js';
 
@@ -82,6 +83,33 @@ function assertThrows(fn: () => unknown, message: string): void {
 	assertCondition(threw, message);
 }
 
+interface SimSnapshot {
+	state: unknown;
+	turn: unknown;
+	players: unknown;
+}
+
+const snapshotSim = (sim: {
+	state: unknown;
+	turn: unknown;
+	match: { players: unknown };
+}): SimSnapshot => ({
+	state: jsonClone(sim.state),
+	turn: jsonClone(sim.turn),
+	players: jsonClone(sim.match.players),
+});
+
+/** Assert state, turn and seats are exactly as in `before` (`label` names the scenario). */
+function assertUnchanged(
+	sim: Parameters<typeof snapshotSim>[0],
+	before: SimSnapshot,
+	label: string,
+): void {
+	assertDeepJsonEqual(sim.state, before.state, `state ${label}`);
+	assertDeepJsonEqual(sim.turn, before.turn, `turn ${label}`);
+	assertDeepJsonEqual(sim.match.players, before.players, `players ${label}`);
+}
+
 function mutateValueCopy(value: unknown): void {
 	if (!value || typeof value !== 'object') return;
 	if (Array.isArray(value)) {
@@ -146,6 +174,19 @@ export function defineGameContract<
 
 	const countForConfig = (c: ContractConfigCase<TConfig>) =>
 		c.playerCount ?? validCounts[0] ?? game.minPlayers;
+	/** Fresh simulation of the first config case and seed. */
+	const simulateFirstCase = () => {
+		const configCase = configs[0];
+		const players = makePlayers(
+			Math.max(game.minPlayers, countForConfig(configCase)),
+		);
+		const sim = simulate(game, {
+			players,
+			config: configCase.config,
+			seed: seeds[0],
+		});
+		return { players, sim };
+	};
 
 	describeFn(`@bame/core contract: ${suiteName}`, () => {
 		itFn(
@@ -257,53 +298,23 @@ export function defineGameContract<
 		);
 
 		itFn('isolates engine state and match metadata from view mutations', () => {
-			const configCase = configs[0];
-			const players = makePlayers(countForConfig(configCase));
-			const sim = simulate(game, {
-				players,
-				config: configCase.config,
-				seed: seeds[0],
-			});
-			const stateBefore = jsonClone(sim.state);
-			const turnBefore = jsonClone(sim.turn);
-			const playersBefore = jsonClone(sim.match.players);
+			const { players, sim } = simulateFirstCase();
+			const before = snapshotSim(sim);
 
 			const view = sim.view(players[0]);
 			mutateValueCopy(view.state);
 			mutateValueCopy(view.players);
 			mutateValueCopy(view.turn);
 
-			assertDeepJsonEqual(
-				sim.state,
-				stateBefore,
-				'sim.state unaffected by view mutation',
-			);
-			assertDeepJsonEqual(
-				sim.turn,
-				turnBefore,
-				'sim.turn unaffected by view mutation',
-			);
-			assertDeepJsonEqual(
-				sim.match.players,
-				playersBefore,
-				'sim.match.players unaffected by view mutation',
-			);
+			assertUnchanged(sim, before, 'unaffected by view mutation');
 		});
 
 		itFn(
 			'rolls back state and turn atomically on unknown, non-player, non-JSON, and unauthorized out-of-turn moves',
 			() => {
-				const configCase = configs[0];
-				const count = Math.max(game.minPlayers, countForConfig(configCase));
-				const players = makePlayers(count);
-				const sim = simulate(game, {
-					players,
-					config: configCase.config,
-					seed: seeds[0],
-				});
+				const { players, sim } = simulateFirstCase();
 
-				const stateBefore = jsonClone(sim.state);
-				const turnBefore = jsonClone(sim.turn);
+				const before = snapshotSim(sim);
 				const active = sim.turn.currentPlayerId;
 
 				const unknownOutcome = sim.move(
@@ -315,12 +326,7 @@ export function defineGameContract<
 					!unknownOutcome.ok && unknownOutcome.code === 'UNKNOWN_MOVE',
 					'unknown move must return UNKNOWN_MOVE',
 				);
-				assertDeepJsonEqual(sim.state, stateBefore, 'rollback on unknown move');
-				assertDeepJsonEqual(
-					sim.turn,
-					turnBefore,
-					'turn rollback on unknown move',
-				);
+				assertUnchanged(sim, before, 'rolled back on unknown move');
 
 				const moveNames = Object.keys(game.moves) as (keyof TMoves & string)[];
 				if (moveNames.length > 0) {
@@ -344,11 +350,7 @@ export function defineGameContract<
 						!nonJsonOutcome.ok,
 						'non-JSON move args must return { ok: false }',
 					);
-					assertDeepJsonEqual(
-						sim.state,
-						stateBefore,
-						'rollback on non-JSON arg',
-					);
+					assertUnchanged(sim, before, 'rolled back on non-JSON arg');
 
 					if (players.length >= 2 && game.turn?.allowOutOfTurn !== true) {
 						const outOfTurnSet = Array.isArray(game.turn?.allowOutOfTurn)
@@ -368,16 +370,7 @@ export function defineGameContract<
 								!turnOutcome.ok && turnOutcome.code === 'NOT_YOUR_TURN',
 								'unauthorized out-of-turn move must return NOT_YOUR_TURN',
 							);
-							assertDeepJsonEqual(
-								sim.state,
-								stateBefore,
-								'rollback on NOT_YOUR_TURN',
-							);
-							assertDeepJsonEqual(
-								sim.turn,
-								turnBefore,
-								'turn rollback on NOT_YOUR_TURN',
-							);
+							assertUnchanged(sim, before, 'rolled back on NOT_YOUR_TURN');
 						}
 					}
 				}
@@ -385,13 +378,7 @@ export function defineGameContract<
 		);
 
 		itFn('freezes state and rejects moves once the match finishes', () => {
-			const configCase = configs[0];
-			const players = makePlayers(countForConfig(configCase));
-			const sim = simulate(game, {
-				players,
-				config: configCase.config,
-				seed: seeds[0],
-			});
+			const { players, sim } = simulateFirstCase();
 
 			const forfeitOutcome = sim.forfeit(players[0]);
 			assertCondition(
@@ -407,8 +394,7 @@ export function defineGameContract<
 				'result must be defined on finished match',
 			);
 
-			const stateAfterEnd = jsonClone(sim.state);
-			const turnAfterEnd = jsonClone(sim.turn);
+			const finished = snapshotSim(sim);
 			const moveNames = Object.keys(game.moves) as (keyof TMoves & string)[];
 			if (moveNames.length > 0) {
 				const postEndOutcome = sim.move(
@@ -420,16 +406,7 @@ export function defineGameContract<
 					!postEndOutcome.ok && postEndOutcome.code === 'MATCH_FINISHED',
 					'moves after finish must return MATCH_FINISHED',
 				);
-				assertDeepJsonEqual(
-					sim.state,
-					stateAfterEnd,
-					'state remains frozen after finish',
-				);
-				assertDeepJsonEqual(
-					sim.turn,
-					turnAfterEnd,
-					'turn remains frozen after finish',
-				);
+				assertUnchanged(sim, finished, 'frozen after finish');
 			}
 		});
 
@@ -441,17 +418,10 @@ export function defineGameContract<
 					const players = makePlayers(countForConfig(configCase));
 					const bame = createBame({ games: [game] });
 
-					const lobby = await bame.lobbies.create({
-						userId: players[0],
+					const started = await startLobbyMatch(bame.lobbies, {
 						game: game.name,
+						players,
 						config: configCase.config,
-					});
-					for (const p of players.slice(1)) {
-						await bame.lobbies.join({ userId: p, lobbyId: lobby.id });
-					}
-					const started = await bame.lobbies.start({
-						userId: players[0],
-						lobbyId: lobby.id,
 					});
 					assertCondition(
 						started.status === 'active',

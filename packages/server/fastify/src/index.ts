@@ -1,10 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
 	type BameNodeHandlerOptions,
-	copyRequestHeaders,
 	createBameNodeHandler,
-	resolveRequestUrl,
-	writeWebResponse,
 } from '@bame/server-node';
 
 export interface BameFetchLike {
@@ -61,80 +58,19 @@ export function createBameFastifyHandler(options: BameFastifyOptions) {
 		reply: FastifyReplyLike,
 	): Promise<void> => {
 		reply.hijack();
-
-		// When Fastify's own body parser did not consume `req` (e.g. GET SSE or
-		// raw streams), delegate directly to @bame/server-node.
-		if (request.body === undefined) {
-			await nodeHandler(request.raw, reply.raw);
-			return;
-		}
-
-		// Fastify already parsed the request body — reconstruct a Web Request.
-		const req = request.raw;
-		const res = reply.raw;
-		const abort = new AbortController();
-		let streamError: unknown;
-		const disconnect = () => {
-			if (!res.writableFinished) abort.abort();
-		};
-		res.once('close', disconnect);
-		req.once('aborted', disconnect);
-
-		try {
-			const bodyBytes = Buffer.isBuffer(request.body)
-				? request.body
-				: Buffer.from(
-						typeof request.body === 'string'
-							? request.body
-							: JSON.stringify(request.body),
-						'utf8',
-					);
-			if (bodyBytes.byteLength > maxBodyBytes) {
-				res.writeHead(413, { 'Content-Type': 'application/json' });
-				res.end(
-					JSON.stringify({
-						ok: false,
-						error: 'Request body too large',
-						code: 'BODY_TOO_LARGE',
-					}),
-				);
-				return;
-			}
-
-			const url = resolveRequestUrl(req, Boolean(options.trustProxy));
-			const response = await fetchFn(
-				new Request(url, {
-					method: req.method ?? 'POST',
-					headers: copyRequestHeaders(req),
-					body: new Uint8Array(bodyBytes),
-					signal: abort.signal,
-				}),
-			);
-			if (abort.signal.aborted) {
-				await response.body?.cancel();
-				return;
-			}
-			await writeWebResponse(req, res, response, abort.signal, (err) => {
-				streamError = err;
-			});
-		} catch (error) {
-			if (!abort.signal.aborted || streamError) {
-				options.onError?.(streamError ?? error, {
-					operation: 'fastify-handler',
-				});
-				if (!res.headersSent) {
-					res.writeHead(500, { 'Content-Type': 'application/json' });
-					res.end(
-						JSON.stringify({ ok: false, error: 'Internal server error' }),
-					);
-				} else if (!res.destroyed) {
-					res.destroy();
-				}
-			}
-		} finally {
-			res.off('close', disconnect);
-			req.off('aborted', disconnect);
-		}
+		// Without a parsed body (GET SSE, raw streams) the Node bridge reads `req` itself.
+		const { body } = request;
+		await nodeHandler.handle(request.raw, reply.raw, {
+			body:
+				body === undefined
+					? undefined
+					: Buffer.isBuffer(body)
+						? body
+						: Buffer.from(
+								typeof body === 'string' ? body : JSON.stringify(body),
+								'utf8',
+							),
+		});
 	};
 }
 

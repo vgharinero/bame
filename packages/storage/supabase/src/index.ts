@@ -2,6 +2,7 @@ import {
 	type CollectionName,
 	type Doc,
 	jsonClone,
+	matchesWhere,
 	type Realtime,
 	type Storage,
 	type StorageOperation,
@@ -277,15 +278,7 @@ export const supabaseStorage = (client: SupabaseClientLike): Storage => {
 				version: row.version,
 			}));
 
-			if (!where) return docs;
-
-			return docs.filter((doc) =>
-				Object.entries(where).every(
-					([key, expected]) =>
-						expected === undefined ||
-						(doc as Record<string, unknown>)[key] === expected,
-				),
-			);
+			return docs.filter((doc) => matchesWhere(doc, where));
 		},
 		create: createDoc,
 		update: updateDoc,

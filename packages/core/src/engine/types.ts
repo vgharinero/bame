@@ -37,7 +37,7 @@ export interface GameNotificationInput<TData = unknown> {
 	 * or `'opponents'` (every player except the player making the move).
 	 */
 	to: string | readonly string[] | 'all' | 'opponents';
-	/** Notification category (e.g. `'trade_offer'`, `'robber_discard'`, `'turn_reminder'`) */
+	/** Notification category (e.g. `'offer'`, `'response_required'`, `'turn_reminder'`) */
 	type: string;
 	/** Human-readable notification text */
 	message: string;
@@ -72,7 +72,7 @@ export interface MoveContext<TState, TConfig = unknown> {
 	random: GameRandom;
 	/**
 	 * Explicitly end the current player's turn and optionally jump to a specific
-	 * `nextPlayerId` (e.g. for Catan snake drafts, UNO reverse/skip, or custom turn order).
+	 * `nextPlayerId` (e.g. for snake drafts, reversed or skipped turns, or custom turn order).
 	 */
 	endTurn(nextPlayerId?: string): TurnDirective;
 	/**
@@ -90,16 +90,16 @@ export interface MoveContext<TState, TConfig = unknown> {
 	notify<TData = unknown>(notification: GameNotificationInput<TData>): void;
 	/**
 	 * Pause the current turn to wait for specific player(s) to respond out-of-turn
-	 * (e.g. waiting for Bob and Charlie to discard cards when a 7 is rolled in Catan,
-	 * or waiting for an opponent to respond to a reaction card in Mistborn).
+	 * (e.g. waiting for several players to discard, or for an opponent to answer
+	 * a reaction card).
 	 * Pass `null` or `[]` once all responses are complete to resume normal turn flow.
 	 */
 	waitFor(
 		playerIds: string | readonly string[] | 'opponents' | 'all' | null,
 	): void;
 	/**
-	 * Mark a player as eliminated from the match (e.g. Risk elimination or
-	 * Monopoly bankruptcy). Eliminated players are skipped in default turn
+	 * Mark a player as eliminated from the match (e.g. conquered or
+	 * bankrupt). Eliminated players are skipped in default turn
 	 * rotation, rejected from submitting moves (`PLAYER_ELIMINATED`), and keep
 	 * read access via `view(...)`.
 	 */
@@ -147,8 +147,8 @@ export interface TurnOptions<TMoveNames extends string = string> {
 	movesPerTurn?: number;
 	/**
 	 * Allow non-active players (`player.id !== turn.currentPlayerId`) to execute moves:
-	 * - `true`: Any player in the match can execute any move at any time (simultaneous games like 7 Wonders, Diplomacy, Rock-Paper-Scissors).
-	 * - `TMoveNames[]`: Specific move names that non-active players can call during another player's turn (e.g. `['acceptTrade', 'declineTrade', 'discardCards']` in Catan).
+	 * - `true`: Any player in the match can execute any move at any time (simultaneous-action games such as drafting or sealed orders).
+	 * - `TMoveNames[]`: Specific move names that non-active players can call during another player's turn (e.g. `['acceptTrade', 'declineTrade', 'discardCards']`).
 	 */
 	allowOutOfTurn?: boolean | readonly TMoveNames[];
 	/**
@@ -238,7 +238,7 @@ export interface TurnState {
 	movesMade: number;
 	/**
 	 * Optional list of player IDs the match is currently waiting on to act
-	 * (set via `ctx.waitFor(...)` during interrupts, robber discards, or trade offers).
+	 * (set via `ctx.waitFor(...)` during interrupts, forced discards, or trade offers).
 	 * When omitted, the match is waiting on `[currentPlayerId]`.
 	 */
 	waitingFor?: string[];

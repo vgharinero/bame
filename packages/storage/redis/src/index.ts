@@ -2,12 +2,14 @@ import {
 	type CollectionName,
 	type Doc,
 	jsonClone,
+	matchesWhere,
 	type Realtime,
 	type Storage,
 	type StorageOperation,
 	type SubscriptionOptions,
 	type Unsubscribe,
 	VersionConflictError,
+	withDocumentWrites,
 } from '@bame/core';
 
 /**
@@ -234,7 +236,7 @@ export function redisStorage(
 		}
 	};
 
-	return {
+	return withDocumentWrites({
 		commit,
 
 		async get<T>(
@@ -259,33 +261,12 @@ export function redisStorage(
 			for (const raw of values) {
 				if (!raw) continue;
 				const doc = JSON.parse(raw) as Doc<T>;
-				if (
-					where &&
-					!Object.entries(where).every(
-						([k, v]) =>
-							v === undefined || (doc as Record<string, unknown>)[k] === v,
-					)
-				) {
-					continue;
-				}
+				if (!matchesWhere(doc, where)) continue;
 				results.push(doc);
 			}
 			return results;
 		},
-
-		create: (collection, doc) => commit([{ type: 'create', collection, doc }]),
-
-		update: (collection, doc, expectedVersion) =>
-			commit([{ type: 'update', collection, doc, expectedVersion }]),
-
-		async delete(collection, id) {
-			const existing = await this.get(collection, id);
-			if (!existing) return;
-			await commit([
-				{ type: 'delete', collection, id, expectedVersion: existing.version },
-			]);
-		},
-	};
+	});
 }
 
 /**

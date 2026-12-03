@@ -32,18 +32,20 @@ Independent workstreams ready to pick up **one topic per fresh agent/run**. Each
 
 ---
 
-## Track 2: `@bame/bot` (Utility AI + Budgeted Search & Rollouts)
+## Track 2: `@bame/bot` (Utility AI + Budgeted Search & Rollouts) *(Completed)*
 **Goal:** Provide a domain-agnostic bot execution, personality, utility-ranking, and tree-search toolkit built on `@bame/core` (`defineGame`, `simulate`), helping games with different AI needs (1-ply utility for Monopoly/Catan, rollouts/search for Cascadia/Risk/Brass: Birmingham).
+
+- **Status:** Completed in `packages/bot` (`personality.ts`, `utility.ts`, `step.ts`, `search/{model,core-model,flat-mc,expectimax,mcts}.ts`). `@bame/core` gained shared `awaitingPlayers` / `isAwaitingPlayer` turn helpers. Midgatan adoption pending.
 
 - **Reference in `clans-of-midgatan`:**
   - `src/game/engine/bot/decisions.ts` (`runBotStep`, `botActions`, `UtilityAI<T>`)
   - `src/game/engine/bot/profiles.ts` (`BotDifficulty`, `BotTraitWeights`, `BotPersonalityDefinition`, `createBotRandom` [FNV-1a + Mulberry32], `traitBias`, `resolveBotContext`, `pickBalancedPersonality`)
   - `src/game/engine/extensions/compose.ts` (trait-weight delta patching by expansions/modules)
 - **Deliverables (`packages/bot`):**
-  1. **Utility AI ranker (`UtilityAI<T>`):** Priority tiers (`required` > `optional` > `fallback`), negative-utility pruning for optional moves, `traitBias`, difficulty-scaled jitter with high-confidence threshold bypass, deterministic canonical tie-breaking.
-  2. **Loop-safe step runner (`runBotStep`):** Per-`(runtime, matchId, botId, turn)` `WeakMap` seen-`(stateFingerprint + action)` bounded cache + `maxUsesPerTurn` cap + configurable `hiddenRejections` fallback loop while halting on fatal transport/auth errors.
-  3. **Personalities & seeded PRNG:** Generic `BotTraitWeights<TTrait>`, module trait-delta helpers, seeded `createBotRandom`, `resolveBotContext`, and `pickBalancedPersonality` for lobby rosters.
-  4. **Forward search & rollouts *(new beyond Midgatan)*:** `evaluateState(view, playerId)` + deterministic `@bame/core` rollout/simulation runner with node/time budgets (Flat Monte Carlo rollouts, Expectimax for dice/tile bags, MCTS) for lookahead strategy games.
+  1. [x] **Utility AI ranker (`UtilityAI<T>`):** Priority tiers (`required` > `optional` > `fallback`), negative-utility pruning for optional moves, `traitBias`, difficulty-scaled jitter with high-confidence threshold bypass, deterministic canonical tie-breaking.
+  2. [x] **Loop-safe step runner (`runBotStep`):** Per-`(runtime, matchId, botId, turn)` `WeakMap` seen-`(stateFingerprint + action)` bounded cache + `maxUsesPerTurn` cap + configurable `hiddenRejections` fallback loop while halting on fatal transport/auth errors.
+  3. [x] **Personalities & seeded PRNG:** Generic `BotTraitWeights<TTrait>`, module trait-delta helpers, seeded contexts on core `GameRandom` (no separate bot PRNG), game-defined difficulty ladders (`defineBotDifficulties`), `resolveBotContext`, and `pickBalancedPersonality` for lobby rosters.
+  4. [x] **Forward search & rollouts *(new beyond Midgatan)*:** `evaluateState(view, playerId)` + deterministic `@bame/core` rollout/simulation runner with node/time budgets (Flat Monte Carlo rollouts, Expectimax for dice/tile bags, MCTS) for lookahead strategy games.
 - **Guardrails:** Keep `@bame/bot` independent of `@bame/react` / DOM (`createBotTurnController` already lives in `@bame/vanilla` for client scheduling); keep hex/Catan heuristics (`src/game/engine/bot/heuristics.ts`) in Midgatan.
 
 ---
@@ -81,6 +83,21 @@ Independent workstreams ready to pick up **one topic per fresh agent/run**. Each
   3. [x] **Canvas2D runtime & annotations (`@bame/board/canvas`):** `FrameLoop` (coalescing RAF scheduler), `TextCache` (bounded LRU glyph sprite cache with alignment/baseline), `VectorIcons` (`Path2D` SVG/descriptor compiler), `createAnnotationStore` (scoped `localStorage`/custom store for `BoardAnnotation`), `createBoardTargetInteraction` (delayed hover, touch two-tap preview, keyboard focus), and `positionBoardTooltip`.
   4. [x] **Controller, HUD bridge & React bindings (`@bame/board/canvas`, `@bame/board/react`):** `CameraBridge` + `createHudStore` external stores (zero React re-renders during pan/zoom), `CanvasBoardController` (DPR/`ResizeObserver`/fonts/visibility/reduced-motion/multi-pointer runtime), and optional `@bame/board/react` hooks (`CameraBridgeProvider`, `useCamera*`, `useHudStore`, `useAnnotations`, `<MapViewport>`).
 - **Guardrails:** Keep hex/graph math 100% DOM-free so server/engine simulation and `@bame/bot` can import them cleanly; keep React-specific canvas/menu wrappers optional or in `@bame/board/react`.
+
+---
+
+## Track 5: `@bame/board` Framework Split *(Deferred)*
+**Goal:** Make `@bame/board`'s main entry framework-free and give board's external stores one subscription contract, so React (and later Vue) bindings are thin wrappers instead of per-store adapters.
+
+- **Pick up when:** the first non-React consumer imports `@bame/board` (a Vue/vanilla game, a Node script, or `@bame/devtools` touching board), Vue board bindings are needed, or before adding more board stores. Today `index.tsx` re-exports `react.js`, so `import '@bame/board'` fails without React installed. If only that blocks you, dropping that re-export is a standalone one-line fix.
+- **Current state:** `react` is an optional peer; `react.tsx` hand-rolls a `useSyncExternalStore` adapter per store because each store has a different shape: `HudStore` (`getState`/`getServerSnapshot`, no-arg listener), `AnnotationStore` (`getAnnotations(scope)`), target interaction (`getSnapshot`, snapshot listener), `CameraBridge` (four per-field getters), `ViewportController` (`(camera, projection)` listener). Midgatan imports `@bame/board` (only `Point`/`FIT_CAMERA`), `/canvas`, `/hex`, `/graph`, and `/react` (`table-controls.tsx`, `map-pins.ts`).
+- **Deliverables (`packages/board`):**
+  1. **Framework-free main entry:** `.` exports what `canvas.ts` exports today (`index.tsx` -> `index.ts`); remove the `/canvas` subpath. Keep `/hex` and `/graph` separate (DOM-free, imported by rules code).
+  2. **One store contract:** every board store exposes `getSnapshot()` + `subscribe((snapshot) => void)` (structurally `@bame/vanilla`'s `ReadableStore` minus `destroy`, since board stores are caller-owned). `CameraBridge` exposes one stable `{ ready, fit, zoom, dragging }` snapshot; `HudStore.getState` -> `getSnapshot`; annotations get a scoped view.
+  3. **Collapse `@bame/board/react`:** one `useBoardStore(store, selector?, isEqual?)`; `useCameraReady/Fit/Zoom/Dragging`, `useHudStore`, `useAnnotations` become one-line selectors or are removed. Keep `react` an optional peer.
+  4. **Midgatan migration:** `@bame/board/canvas` -> `@bame/board` (~10 imports) plus any `/react` renames; rebuild bame dist and run both test suites.
+- **Open decisions:** keep or delete `<MapViewport>` (no consumers outside board tests; neither are `useCameraDragging`/`useCameraBridge`); whether to extract a framework-free `mountViewport(host, options)` so a future `@bame/board/vue` can share the viewport wiring; whether to add `@bame/board/vue` now for parity or only when a Vue game exists.
+- **Guardrails:** Keep board bindings as subpaths of `@bame/board` (not a separate `@bame/board-react`, and not merged into `@bame/react`, which binds the core runtime and must not depend on board). Don't share `@bame/react`'s `useVanillaStore` with board: it owns store lifecycle (create/destroy), while board stores are caller-owned.
 
 ---
 

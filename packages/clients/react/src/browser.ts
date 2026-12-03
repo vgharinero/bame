@@ -44,9 +44,8 @@ export function useClipboard(options: UseClipboardOptions = {}) {
 	);
 
 	return {
+		...snapshot,
 		copy: store.copy,
-		copied: snapshot.copied,
-		copying: snapshot.copying,
 	};
 }
 
@@ -84,10 +83,9 @@ export function useKeepAwake(): {
 	);
 
 	return {
-		enabled: snapshot.enabled,
+		...snapshot,
 		setEnabled: store.setEnabled,
 		toggle,
-		supported: snapshot.supported,
 	};
 }
 

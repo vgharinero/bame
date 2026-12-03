@@ -5,9 +5,11 @@ import {
 	type CollectionName,
 	type Doc,
 	jsonClone,
+	matchesWhere,
 	type Storage,
 	type StorageOperation,
 	validateBatch,
+	withDocumentWrites,
 } from '@bame/core';
 
 export interface SqliteStatementLike {
@@ -155,7 +157,7 @@ export function sqliteStorage(options: SqliteStorageOptions): SqliteStorage {
 		}
 	};
 
-	return {
+	return withDocumentWrites({
 		commit,
 
 		async get<T>(
@@ -176,32 +178,10 @@ export function sqliteStorage(options: SqliteStorageOptions): SqliteStorage {
 			for (const row of rows) {
 				const doc = parseRow<T>(row);
 				if (!doc) continue;
-				if (
-					where &&
-					!Object.entries(where).every(
-						([k, v]) =>
-							v === undefined || (doc as Record<string, unknown>)[k] === v,
-					)
-				) {
-					continue;
-				}
+				if (!matchesWhere(doc, where)) continue;
 				results.push(doc);
 			}
 			return results;
-		},
-
-		create: (collection, doc) => commit([{ type: 'create', collection, doc }]),
-
-		update: (collection, doc, expectedVersion) =>
-			commit([{ type: 'update', collection, doc, expectedVersion }]),
-
-		async delete(collection, id) {
-			if (closed) throw new Error('Storage is closed');
-			const existing = parseRow(selectOneStmt.get(collection, id));
-			if (!existing) return;
-			await commit([
-				{ type: 'delete', collection, id, expectedVersion: existing.version },
-			]);
 		},
 
 		async close() {
@@ -209,5 +189,5 @@ export function sqliteStorage(options: SqliteStorageOptions): SqliteStorage {
 			closed = true;
 			if (ownsDb) db.close?.();
 		},
-	};
+	});
 }

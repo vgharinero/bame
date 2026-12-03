@@ -7,6 +7,7 @@ import {
 	memoryStorage,
 	type Storage,
 	type StorageOperation,
+	withDocumentWrites,
 } from '@bame/core';
 
 export interface LocalFileStorageOptions {
@@ -123,27 +124,17 @@ export const localFileStorage = (
 		queue = task.catch(() => {});
 		return task;
 	};
-	const instance: LocalFileStorage = {
+	const instance: LocalFileStorage = withDocumentWrites({
 		commit,
 		get: (collection, id) => store.get(collection, id),
 		find: (collection, where) => store.find(collection, where),
-		create: (collection, doc) => commit([{ type: 'create', collection, doc }]),
-		update: (collection, doc, expectedVersion) =>
-			commit([{ type: 'update', collection, doc, expectedVersion }]),
-		async delete(collection, id) {
-			const doc = await store.get(collection, id);
-			if (doc)
-				await commit([
-					{ type: 'delete', collection, id, expectedVersion: doc.version },
-				]);
-		},
 		async close() {
 			closed = true;
 			await queue;
 			release();
 			if (stores?.get(file) === instance) stores.delete(file);
 		},
-	};
+	});
 	stores?.set(file, instance);
 	return instance;
 };

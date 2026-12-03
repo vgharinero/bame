@@ -1,4 +1,5 @@
 import type { GameResult, Match } from '../engine/index.js';
+import { isMatchPlayer } from '../engine/runner.js';
 import {
 	type Realtime,
 	type Storage,
@@ -7,6 +8,7 @@ import {
 	type Unsubscribe,
 	VersionConflictError,
 } from '../store/index.js';
+import { retryOnConflict } from './conflicts.js';
 import { bestEffort, type ErrorReporter } from './errors.js';
 
 export interface ProfileStats {
@@ -164,32 +166,28 @@ export const createProfilesService = (
 					]),
 				];
 		const rebuilt: Profile[] = [];
-		for (const id of ids) {
-			for (let attempt = 0; attempt < 5; attempt++) {
-				const current = await ensure(id);
-				let next: Profile = {
-					...current,
-					stats: emptyStats(),
-					statsByGame: {},
-					version: current.version + 1,
-					updatedAt: Date.now(),
-				};
-				for (const match of await storage.find<Match>('matches', {
-					status: 'finished',
-				}))
-					if (match.result && match.players.some((p) => p.id === id))
-						next = addResult(next, match.result, match.game);
-				try {
+		for (const id of ids)
+			rebuilt.push(
+				await retryOnConflict(async () => {
+					const current = await ensure(id);
+					let next: Profile = {
+						...current,
+						stats: emptyStats(),
+						statsByGame: {},
+						version: current.version + 1,
+						updatedAt: Date.now(),
+					};
+					// Re-read on every attempt so a retry never writes stale stats.
+					for (const match of await storage.find<Match>('matches', {
+						status: 'finished',
+					}))
+						if (match.result && isMatchPlayer(match, id))
+							next = addResult(next, match.result, match.game);
 					await storage.update('profiles', next, current.version);
-				} catch (error) {
-					if (error instanceof VersionConflictError && attempt < 4) continue;
-					throw error;
-				}
-				await publish(next);
-				rebuilt.push(next);
-				break;
-			}
-		}
+					await publish(next);
+					return next;
+				}, 'Concurrent profile updates'),
+			);
 		return rebuilt;
 	};
 	return {
@@ -212,8 +210,8 @@ export const createProfilesService = (
 					b.stats.totalGames - a.stats.totalGames,
 			);
 		},
-		async update(id: string, updates: UpdateProfileInput): Promise<Profile> {
-			for (let attempt = 0; attempt < 5; attempt++) {
+		update: (id: string, updates: UpdateProfileInput): Promise<Profile> =>
+			retryOnConflict(async () => {
 				const current = await ensure(id, updates);
 				const next: Profile = {
 					...current,
@@ -229,17 +227,10 @@ export const createProfilesService = (
 							: { ...current.metadata, ...updates.metadata },
 					updatedAt: Date.now(),
 				};
-				try {
-					await storage.update('profiles', next, current.version);
-				} catch (error) {
-					if (error instanceof VersionConflictError && attempt < 4) continue;
-					throw error;
-				}
+				await storage.update('profiles', next, current.version);
 				await publish(next);
 				return next;
-			}
-			throw new Error('Concurrent profile updates');
-		},
+			}, 'Concurrent profile updates'),
 		subscribe(
 			id: string,
 			callback: (profile: Profile) => void | Promise<void>,

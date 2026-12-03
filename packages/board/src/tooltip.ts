@@ -1,4 +1,4 @@
-import type { Point, ViewportSize } from './camera.js';
+import { clamp, type Point, type ViewportSize } from './camera.js';
 
 export interface TooltipSafeInsets {
 	top?: number;
@@ -34,10 +34,6 @@ export interface TooltipPositionResult {
 	left: number;
 	top: number;
 	placement: 'pointer' | 'above' | 'below';
-}
-
-function clamp(value: number, min: number, max: number): number {
-	return Math.max(min, Math.min(max, value));
 }
 
 function resolveInsets(

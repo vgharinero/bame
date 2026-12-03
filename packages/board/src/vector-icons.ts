@@ -1,54 +1,26 @@
 export type VectorPoint = { x: number; y: number };
 
-export type VectorShape =
-	| {
-			tag: 'path';
-			d: string;
-			fill?: boolean | string;
-			stroke?: boolean | string;
-	  }
-	| {
-			tag: 'circle';
-			cx: number;
-			cy: number;
-			r: number;
-			fill?: boolean | string;
-			stroke?: boolean | string;
-	  }
-	| {
-			tag: 'ellipse';
-			cx: number;
-			cy: number;
-			rx: number;
-			ry: number;
-			fill?: boolean | string;
-			stroke?: boolean | string;
-	  }
-	| {
-			tag: 'rect';
-			x: number;
-			y: number;
-			width: number;
-			height: number;
-			rx?: number;
-			fill?: boolean | string;
-			stroke?: boolean | string;
-	  }
-	| {
-			tag: 'line';
-			x1: number;
-			y1: number;
-			x2: number;
-			y2: number;
-			fill?: boolean | string;
-			stroke?: boolean | string;
-	  }
-	| {
-			tag: 'polyline' | 'polygon';
-			points: string | readonly VectorPoint[];
-			fill?: boolean | string;
-			stroke?: boolean | string;
-	  };
+type VectorPaint = { fill?: boolean | string; stroke?: boolean | string };
+
+export type VectorShape = VectorPaint &
+	(
+		| { tag: 'path'; d: string }
+		| { tag: 'circle'; cx: number; cy: number; r: number }
+		| { tag: 'ellipse'; cx: number; cy: number; rx: number; ry: number }
+		| {
+				tag: 'rect';
+				x: number;
+				y: number;
+				width: number;
+				height: number;
+				rx?: number;
+		  }
+		| { tag: 'line'; x1: number; y1: number; x2: number; y2: number }
+		| {
+				tag: 'polyline' | 'polygon';
+				points: string | readonly VectorPoint[];
+		  }
+	);
 
 /** Generic SVG element tuple `[tag, attrs]` (compatible with SVG AST icon packs). */
 export type VectorSvgTuple = readonly [
@@ -161,6 +133,14 @@ function compileShape(shape: VectorShape): CompiledPath | undefined {
 	return { path, fill, stroke };
 }
 
+/** Numeric SVG attributes read (default `0`) for each geometric primitive. */
+const NUMERIC_ATTRIBUTES: Partial<Record<string, readonly string[]>> = {
+	circle: ['cx', 'cy', 'r'],
+	ellipse: ['cx', 'cy', 'rx', 'ry'],
+	rect: ['x', 'y', 'width', 'height'],
+	line: ['x1', 'y1', 'x2', 'y2'],
+};
+
 function compileTuple([tag, attrs]: VectorSvgTuple): CompiledPath | undefined {
 	const fill =
 		attrs.fill !== undefined && attrs.fill !== 'none' && attrs.fill !== false;
@@ -173,49 +153,13 @@ function compileTuple([tag, attrs]: VectorSvgTuple): CompiledPath | undefined {
 			stroke,
 		});
 	}
-	if (tag === 'circle') {
-		return compileShape({
-			tag: 'circle',
-			cx: Number(attrs.cx ?? 0),
-			cy: Number(attrs.cy ?? 0),
-			r: Number(attrs.r ?? 0),
-			fill,
-			stroke,
-		});
-	}
-	if (tag === 'ellipse') {
-		return compileShape({
-			tag: 'ellipse',
-			cx: Number(attrs.cx ?? 0),
-			cy: Number(attrs.cy ?? 0),
-			rx: Number(attrs.rx ?? 0),
-			ry: Number(attrs.ry ?? 0),
-			fill,
-			stroke,
-		});
-	}
-	if (tag === 'rect') {
-		return compileShape({
-			tag: 'rect',
-			x: Number(attrs.x ?? 0),
-			y: Number(attrs.y ?? 0),
-			width: Number(attrs.width ?? 0),
-			height: Number(attrs.height ?? 0),
-			rx: Number(attrs.rx ?? attrs.ry ?? 0),
-			fill,
-			stroke,
-		});
-	}
-	if (tag === 'line') {
-		return compileShape({
-			tag: 'line',
-			x1: Number(attrs.x1 ?? 0),
-			y1: Number(attrs.y1 ?? 0),
-			x2: Number(attrs.x2 ?? 0),
-			y2: Number(attrs.y2 ?? 0),
-			fill,
-			stroke,
-		});
+	const numeric = NUMERIC_ATTRIBUTES[tag];
+	if (numeric) {
+		const values: Record<string, number> = {};
+		for (const name of numeric) values[name] = Number(attrs[name] ?? 0);
+		// SVG falls back to `ry` when a rect only sets one corner radius.
+		if (tag === 'rect') values.rx = Number(attrs.rx ?? attrs.ry ?? 0);
+		return compileShape({ tag, ...values, fill, stroke } as VectorShape);
 	}
 	if (tag === 'polyline' || tag === 'polygon') {
 		return compileShape({

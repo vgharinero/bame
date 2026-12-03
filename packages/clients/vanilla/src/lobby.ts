@@ -13,6 +13,7 @@ import {
 	createListenerSet,
 	isAbortError,
 	type ReadableStore,
+	startPolling,
 	toErrorFailure,
 	withAbortSignal,
 } from './internal.js';
@@ -178,7 +179,7 @@ export function createLobbyStore<TConfig = unknown>(
 	let disposed = false;
 	let generation = 0;
 	let unsubRealtime: Unsubscribe | null = null;
-	let pollTimer: ReturnType<typeof setTimeout> | null = null;
+	let stopPolling: (() => void) | null = null;
 	let refreshController: AbortController | null = null;
 
 	const buildSnapshot = (): LobbyStoreSnapshot<TConfig> => {
@@ -227,10 +228,8 @@ export function createLobbyStore<TConfig = unknown>(
 	const clearSub = () => {
 		unsubRealtime?.();
 		unsubRealtime = null;
-		if (pollTimer) {
-			clearTimeout(pollTimer);
-			pollTimer = null;
-		}
+		stopPolling?.();
+		stopPolling = null;
 		refreshController?.abort();
 		refreshController = null;
 	};
@@ -316,14 +315,7 @@ export function createLobbyStore<TConfig = unknown>(
 		void refresh();
 
 		if (pollIntervalMs > 0) {
-			const schedulePoll = () => {
-				pollTimer = setTimeout(async () => {
-					if (!isCurrent()) return;
-					await refresh();
-					if (isCurrent()) schedulePoll();
-				}, pollIntervalMs);
-			};
-			schedulePoll();
+			stopPolling = startPolling(pollIntervalMs, refresh, isCurrent);
 		}
 	};
 
@@ -349,6 +341,43 @@ export function createLobbyStore<TConfig = unknown>(
 		}
 	};
 
+	/** Enter a lobby (create/join): adopt it as the current one and subscribe. */
+	const enter = <R extends Lobby | null>(
+		request: () => Promise<R>,
+		fallback: string,
+	) =>
+		runAction(async () => {
+			const entered = await request();
+			if (entered) {
+				currentLobbyId = entered.id;
+				applySnapshot(entered as Lobby<TConfig>);
+				bind();
+			}
+			return entered as unknown as R extends null ? null : Lobby<TConfig>;
+		}, fallback);
+
+	/** Run a write on the current lobby as the current user and apply the returned snapshot. */
+	const update = <
+		M extends 'setReady' | 'leave' | 'close' | 'kick' | 'rematch',
+	>(
+		method: M,
+		extra: Omit<Parameters<BameRuntime['lobbies'][M]>[0], 'userId' | 'lobbyId'>,
+		fallback: string,
+	): Promise<Lobby<TConfig> | null> =>
+		runAction(async () => {
+			if (!currentLobbyId) return null;
+			const input = {
+				...extra,
+				userId: currentUserId,
+				lobbyId: currentLobbyId,
+			};
+			const updated = (await (
+				bame.lobbies[method] as (input: unknown) => Promise<Lobby | null>
+			)(input)) as Lobby<TConfig>;
+			applySnapshot(updated);
+			return updated;
+		}, fallback);
+
 	bind();
 
 	return {
@@ -356,71 +385,39 @@ export function createLobbyStore<TConfig = unknown>(
 		subscribe: emitter.subscribe,
 
 		create: (input: CreateLobbyStoreInput<TConfig>) =>
-			runAction(async () => {
-				const gameName =
-					typeof input.game === 'string' ? input.game : input.game.name;
-				const created = (await bame.lobbies.create({
-					...input,
-					game: gameName,
-					userId: currentUserId,
-				})) as Lobby<TConfig>;
-				currentLobbyId = created.id;
-				applySnapshot(created);
-				bind();
-				return created;
-			}, 'Failed to create lobby'),
+			enter(
+				() =>
+					bame.lobbies.create({
+						...input,
+						game: typeof input.game === 'string' ? input.game : input.game.name,
+						userId: currentUserId,
+					}),
+				'Failed to create lobby',
+			),
 
 		join: (targetId?: string) =>
-			runAction(async () => {
-				const id = targetId ?? currentLobbyId;
-				if (!id) return null;
-				const joined = (await bame.lobbies.join({
-					userId: currentUserId,
-					lobbyId: id,
-				})) as Lobby<TConfig>;
-				currentLobbyId = joined.id;
-				applySnapshot(joined);
-				bind();
-				return joined;
+			enter(() => {
+				const lobbyId = targetId ?? currentLobbyId;
+				return lobbyId
+					? bame.lobbies.join({ userId: currentUserId, lobbyId })
+					: Promise.resolve(null);
 			}, 'Failed to join lobby'),
 
 		joinByCode: (code: string) =>
-			runAction(async () => {
-				const joined = (await bame.lobbies.joinByCode({
-					userId: currentUserId,
-					code,
-				})) as Lobby<TConfig>;
-				currentLobbyId = joined.id;
-				applySnapshot(joined);
-				bind();
-				return joined;
-			}, 'Failed to join lobby by code'),
+			enter(
+				() => bame.lobbies.joinByCode({ userId: currentUserId, code }),
+				'Failed to join lobby by code',
+			),
 
 		setReady: (ready: boolean) =>
-			runAction(async () => {
-				if (!currentLobbyId) return null;
-				const updated = (await bame.lobbies.setReady({
-					userId: currentUserId,
-					lobbyId: currentLobbyId,
-					ready,
-				})) as Lobby<TConfig>;
-				applySnapshot(updated);
-				return updated;
-			}, 'Failed to update ready state'),
+			update('setReady', { ready }, 'Failed to update ready state'),
 
-		toggleReady: () => {
-			const current = emitter.getSnapshot().isReady;
-			return runAction(async () => {
-				if (!currentLobbyId) return null;
-				const updated = (await bame.lobbies.setReady({
-					userId: currentUserId,
-					lobbyId: currentLobbyId,
-					ready: !current,
-				})) as Lobby<TConfig>;
-				applySnapshot(updated);
-				return updated;
-			}, 'Failed to update ready state');
-		},
+		toggleReady: () =>
+			update(
+				'setReady',
+				{ ready: !emitter.getSnapshot().isReady },
+				'Failed to update ready state',
+			),
 
 		start: () =>
 			runAction(async () => {
@@ -433,51 +430,15 @@ export function createLobbyStore<TConfig = unknown>(
 				return result;
 			}, 'Failed to start match'),
 
-		leave: () =>
-			runAction(async () => {
-				if (!currentLobbyId) return null;
-				const updated = (await bame.lobbies.leave({
-					userId: currentUserId,
-					lobbyId: currentLobbyId,
-				})) as Lobby<TConfig>;
-				applySnapshot(updated);
-				return updated;
-			}, 'Failed to leave lobby'),
+		leave: () => update('leave', {}, 'Failed to leave lobby'),
 
-		close: () =>
-			runAction(async () => {
-				if (!currentLobbyId) return null;
-				const updated = (await bame.lobbies.close({
-					userId: currentUserId,
-					lobbyId: currentLobbyId,
-				})) as Lobby<TConfig>;
-				applySnapshot(updated);
-				return updated;
-			}, 'Failed to close lobby'),
+		close: () => update('close', {}, 'Failed to close lobby'),
 
 		kick: (targetUserId: string) =>
-			runAction(async () => {
-				if (!currentLobbyId) return null;
-				const updated = (await bame.lobbies.kick({
-					userId: currentUserId,
-					lobbyId: currentLobbyId,
-					targetUserId,
-				})) as Lobby<TConfig>;
-				applySnapshot(updated);
-				return updated;
-			}, 'Failed to kick member'),
+			update('kick', { targetUserId }, 'Failed to kick member'),
 
 		rematch: (matchId: string) =>
-			runAction(async () => {
-				if (!currentLobbyId) return null;
-				const updated = (await bame.lobbies.rematch({
-					userId: currentUserId,
-					lobbyId: currentLobbyId,
-					matchId,
-				})) as Lobby<TConfig>;
-				applySnapshot(updated);
-				return updated;
-			}, 'Failed to request rematch'),
+			update('rematch', { matchId }, 'Failed to request rematch'),
 
 		refresh: () => activeRefresh(),
 

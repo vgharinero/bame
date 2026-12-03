@@ -2,6 +2,7 @@ packages:
   - "packages/core"
   - "packages/cli"
   - "packages/board"
+  - "packages/bot"
   - "packages/clients/*"
   - "packages/server/*"
   - "packages/storage/*"

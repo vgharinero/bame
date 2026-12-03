@@ -3,6 +3,7 @@ export * from './camera.js';
 export * from './camera-bridge.js';
 export * from './canvas-controller.js';
 export * from './controller.js';
+export * from './easing.js';
 export * from './frame-loop.js';
 export * from './gestures.js';
 export * from './hud-store.js';

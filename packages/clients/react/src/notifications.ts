@@ -1,18 +1,15 @@
-import type { GameNotification } from '@bame/core';
-import { createNotificationsStore } from '@bame/vanilla';
+import {
+	createNotificationsStore,
+	type NotificationsStoreOptions,
+	type PartialKeys,
+} from '@bame/vanilla';
 import { useBame } from './provider.js';
 import { useVanillaStore } from './use-store.js';
 
-export interface UseNotificationsOptions<TData = unknown> {
-	userId?: string;
-	/** Show native alerts when permission is granted. Request permission from a user gesture. */
-	browserNotifications?: boolean;
-	updateDocumentTitle?: boolean;
-	formatNotification?: (notification: GameNotification<TData>) => {
-		title: string;
-		body: string;
-	};
-}
+export type UseNotificationsOptions<TData = unknown> = PartialKeys<
+	NotificationsStoreOptions<TData>,
+	'userId'
+>;
 
 /**
  * Subscribe to realtime notifications for the active user with deduplication,
@@ -49,8 +46,7 @@ export const useNotifications = <TData = unknown>(
 	);
 
 	return {
-		notifications: snapshot.notifications,
-		latest: snapshot.latest,
+		...snapshot,
 		dismiss: store.dismiss,
 		clear: store.clear,
 		requestPermission: store.requestPermission,

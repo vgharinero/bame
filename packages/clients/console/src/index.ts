@@ -8,6 +8,7 @@ import {
 	type MoveArgs,
 	type MoveMap,
 	type Profile,
+	startLobbyMatch,
 } from '@bame/core';
 
 const isColorEnabled = (): boolean =>
@@ -184,6 +185,19 @@ const formatLeaderboard = (profiles: Profile[]): string => {
 	}
 	lines.push(border('└─────────────────┴──────┴──────┴──────┴───────┘'));
 	return lines.join('\n');
+};
+
+/** Print the leaderboard and ask whether to play another round. */
+const finishRound = async (
+	bame: BameRuntime,
+	helpers: ConsolePromptHelpers,
+): Promise<boolean> => {
+	const c = helpers.style;
+	helpers.print(formatLeaderboard(await bame.profiles.list()));
+	const answer = await helpers.ask(
+		`\n${c.cyan('?')} Play another round? ${c.dim('(y/n) [y]')}: `,
+	);
+	return answer === '' || answer.toLowerCase().startsWith('y');
 };
 
 const runOnlineConsoleSession = async <
@@ -442,13 +456,7 @@ const runOnlineConsoleSession = async <
 			});
 		});
 
-		const leaderboard = await bame.profiles.list();
-		helpers.print(formatLeaderboard(leaderboard));
-
-		const answer = await helpers.ask(
-			`\n${c.cyan('?')} Play another round? ${c.dim('(y/n) [y]')}: `,
-		);
-		playAgain = answer === '' || answer.toLowerCase().startsWith('y');
+		playAgain = await finishRound(bame, helpers);
 	}
 };
 
@@ -545,20 +553,10 @@ export const runConsoleGame = async <
 
 		let playAgain = true;
 		while (playAgain) {
-			const hostId = playerIds[0];
-			const lobby = await bame.lobbies.create({
-				userId: hostId,
+			const match = await startLobbyMatch(bame.lobbies, {
 				game: options.game.name,
+				players: playerIds,
 				config: options.config,
-			});
-
-			for (const id of playerIds.slice(1)) {
-				await bame.lobbies.join({ userId: id, lobbyId: lobby.id });
-			}
-
-			const match = await bame.lobbies.start({
-				userId: hostId,
-				lobbyId: lobby.id,
 			});
 
 			let currentTerminalHolder: string | null = null;
@@ -633,13 +631,7 @@ export const runConsoleGame = async <
 				}
 			}
 
-			const leaderboard = await bame.profiles.list();
-			helpers.print(formatLeaderboard(leaderboard));
-
-			const answer = await helpers.ask(
-				`\n${c.cyan('?')} Play another round? ${c.dim('(y/n) [y]')}: `,
-			);
-			playAgain = answer === '' || answer.toLowerCase().startsWith('y');
+			playAgain = await finishRound(bame, helpers);
 		}
 	} finally {
 		rl.close();

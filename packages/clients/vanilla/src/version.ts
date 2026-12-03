@@ -8,6 +8,7 @@ import {
 	resolveClientAppVersion,
 	type Unsubscribe,
 } from '@bame/core';
+import { browserDocument, browserWindow, listen } from './browser.js';
 import {
 	createListenerSet,
 	isBameClientRuntime,
@@ -126,19 +127,12 @@ export function createAppVersionStore(
 			}
 		};
 		const onFocus = () => maybeCheck();
-		if (typeof document !== 'undefined') {
-			document.addEventListener('visibilitychange', onVisibilityChange);
-		}
-		if (typeof window !== 'undefined') {
-			window.addEventListener('focus', onFocus);
-		}
+		const listeners = [
+			listen(browserDocument(), 'visibilitychange', onVisibilityChange),
+			listen(browserWindow(), 'focus', onFocus),
+		];
 		removeFocusListeners = () => {
-			if (typeof document !== 'undefined') {
-				document.removeEventListener('visibilitychange', onVisibilityChange);
-			}
-			if (typeof window !== 'undefined') {
-				window.removeEventListener('focus', onFocus);
-			}
+			for (const stop of listeners) stop();
 		};
 	}
 

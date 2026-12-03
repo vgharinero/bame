@@ -5,6 +5,7 @@ import {
 	createBoardGraph,
 	isConnected,
 	longestTrail,
+	shortestDistances,
 	shortestPath,
 	weightedShortestPath,
 } from './graph.js';
@@ -15,7 +16,7 @@ describe('@bame/board/graph (DOM-free territory & route graph)', () => {
 		expect(typeof window).toBe('undefined');
 	});
 
-	it('supports Risk-style territory adjacency, fortification BFS, and continent components', () => {
+	it('supports territory adjacency, region BFS, and connected components', () => {
 		interface Territory {
 			continent: string;
 			owner: string;
@@ -72,7 +73,7 @@ describe('@bame/board/graph (DOM-free territory & route graph)', () => {
 		});
 	});
 
-	it('supports Brass-style parallel routes, edge-ownership filtering, and weighted shortest paths', () => {
+	it('supports parallel routes, edge-ownership filtering, and weighted shortest paths', () => {
 		interface Link {
 			era: 'canal' | 'rail';
 			owner: string | null;
@@ -220,5 +221,128 @@ describe('@bame/board/graph (DOM-free territory & route graph)', () => {
 				canPassThrough: (nodeId) => nodeId !== 'v3',
 			}),
 		).toBe(2);
+	});
+});
+
+describe('shortestDistances', () => {
+	// a -0- b -1- c -1- d, plus a -5- d
+	const graph = createBoardGraph({
+		edges: [
+			{ id: 'ab', from: 'a', to: 'b', weight: 0 },
+			{ id: 'bc', from: 'b', to: 'c', weight: 1 },
+			{ id: 'cd', from: 'c', to: 'd', weight: 1 },
+			{ id: 'ad', from: 'a', to: 'd', weight: 5 },
+			{ id: 'de', from: 'd', to: 'e', weight: 1 },
+		],
+	});
+
+	it('computes multi-source costs with zero-weight edges', () => {
+		expect(shortestDistances(graph, ['a']).distance).toEqual({
+			a: 0,
+			b: 0,
+			c: 1,
+			d: 2,
+			e: 3,
+		});
+		expect(shortestDistances(graph, ['a', 'e']).distance.d).toBe(1);
+	});
+
+	it('reaches but never expands through blocked nodes', () => {
+		const { distance } = shortestDistances(graph, ['a'], {
+			canPassThrough: (node) => node !== 'd',
+		});
+		expect(distance.d).toBe(2);
+		expect(distance.e).toBeUndefined();
+		// Sources always expand, even when blocked.
+		expect(
+			shortestDistances(graph, ['d'], { canPassThrough: () => false }).distance
+				.e,
+		).toBe(1);
+	});
+
+	it('honours filters and custom weights, and backs weightedShortestPath', () => {
+		const { distance } = shortestDistances(graph, ['a'], {
+			filter: { edge: (edge) => edge.id !== 'bc' },
+			weight: () => 1,
+		});
+		expect(distance).toEqual({ a: 0, b: 1, d: 1, c: 2, e: 2 });
+		expect(weightedShortestPath(graph, 'a', 'e')).toEqual({
+			nodes: ['a', 'b', 'c', 'd', 'e'],
+			edges: ['ab', 'bc', 'cd', 'de'],
+			distance: 3,
+		});
+		expect(weightedShortestPath(graph, 'a', 'missing')).toBeNull();
+	});
+});
+
+describe('longestTrail canContinue', () => {
+	// road a-b-c, then ship c-d-e; switching kinds only at "c" when allowed.
+	const graph = createBoardGraph({
+		edges: [
+			{ id: 'ab', from: 'a', to: 'b', data: 'road' },
+			{ id: 'bc', from: 'b', to: 'c', data: 'road' },
+			{ id: 'cd', from: 'c', to: 'd', data: 'ship' },
+			{ id: 'de', from: 'd', to: 'e', data: 'ship' },
+		],
+	});
+	const sameKind = (ownBuilding: boolean) => ({
+		canContinue: (
+			_node: string,
+			from: { data: string },
+			to: { data: string },
+		) => ownBuilding || from.data === to.data,
+	});
+
+	it('limits trails to legal transitions', () => {
+		expect(longestTrail(graph, sameKind(true))).toBe(4);
+		expect(longestTrail(graph, sameKind(false))).toBe(2);
+	});
+});
+
+describe('shortestDistances at scale', () => {
+	it('matches a brute-force Bellman-Ford on a random weighted grid', () => {
+		let seed = 7;
+		const rand = () => {
+			seed = (seed * 1103515245 + 12345) % 2147483648;
+			return seed / 2147483648;
+		};
+		const size = 12;
+		const edges: { id: string; from: string; to: string; weight: number }[] =
+			[];
+		for (let x = 0; x < size; x++)
+			for (let y = 0; y < size; y++) {
+				if (x + 1 < size)
+					edges.push({
+						id: `${x},${y}>x`,
+						from: `${x},${y}`,
+						to: `${x + 1},${y}`,
+						weight: Math.floor(rand() * 4),
+					});
+				if (y + 1 < size)
+					edges.push({
+						id: `${x},${y}>y`,
+						from: `${x},${y}`,
+						to: `${x},${y + 1}`,
+						weight: Math.floor(rand() * 4),
+					});
+			}
+		const graph = createBoardGraph({ edges });
+		const expected: Record<string, number> = { '0,0': 0, '5,5': 0 };
+		for (let changed = true; changed; ) {
+			changed = false;
+			for (const e of edges)
+				for (const [a, b] of [
+					[e.from, e.to],
+					[e.to, e.from],
+				])
+					if (
+						expected[a] !== undefined &&
+						expected[a] + e.weight < (expected[b] ?? Infinity)
+					) {
+						expected[b] = expected[a] + e.weight;
+						changed = true;
+					}
+		}
+		expect(shortestDistances(graph, ['0,0', '5,5']).distance).toEqual(expected);
 	});
 });

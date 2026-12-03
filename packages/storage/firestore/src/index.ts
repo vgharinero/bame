@@ -5,6 +5,7 @@ import {
 	type Storage,
 	type StorageOperation,
 	validateBatch,
+	withDocumentWrites,
 } from '@bame/core';
 
 export interface FirestoreDocumentSnapLike {
@@ -66,7 +67,7 @@ export const firestoreStorage = (db: FirestoreLike): Storage => {
 			});
 		});
 	};
-	return {
+	return withDocumentWrites({
 		commit,
 		async get<T>(
 			collection: CollectionName,
@@ -96,21 +97,5 @@ export const firestoreStorage = (db: FirestoreLike): Storage => {
 				.filter((d): d is Record<string, unknown> => Boolean(d))
 				.map((d) => structuredClone(d) as unknown as Doc<T>);
 		},
-
-		create: (collection, doc) => commit([{ type: 'create', collection, doc }]),
-		update: (collection, doc, expectedVersion) =>
-			commit([{ type: 'update', collection, doc, expectedVersion }]),
-		async delete(collection, id) {
-			const snap = await db.collection(collection).doc(id).get();
-			if (snap.exists)
-				await commit([
-					{
-						type: 'delete',
-						collection,
-						id,
-						expectedVersion: snap.data()?.version as number,
-					},
-				]);
-		},
-	};
+	});
 };

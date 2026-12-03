@@ -3,9 +3,10 @@ import {
 	createLeaderboardStore,
 	createProfileStore,
 	createProfilesStore,
+	type ProfilesStoreOptions,
 } from '@bame/vanilla';
-import { computed, type MaybeRefOrGetter, toValue, watch } from 'vue';
-import { bindStoreRef } from './bind.js';
+import { type MaybeRefOrGetter, toValue, watch } from 'vue';
+import { bindStoreRef, snapshotRefs } from './bind.js';
 import { useBame, useOptionalBame } from './provider.js';
 
 /**
@@ -27,12 +28,7 @@ export function useProfile(
 	});
 
 	return {
-		profile: computed(() => snap.value.profile),
-		stats: computed(() => snap.value.stats),
-		statsByGame: computed(() => snap.value.statsByGame),
-		loading: computed(() => snap.value.loading),
-		error: computed(() => snap.value.error),
-		errorDetails: computed(() => snap.value.errorDetails),
+		...snapshotRefs(snap),
 		updateProfile: (updates: UpdateProfileInput) =>
 			store.updateProfile(updates),
 	};
@@ -47,18 +43,14 @@ export function useLeaderboard() {
 	const snap = bindStoreRef(store);
 
 	return {
-		profiles: computed(() => snap.value.profiles),
-		loading: computed(() => snap.value.loading),
-		error: computed(() => snap.value.error),
-		errorDetails: computed(() => snap.value.errorDetails),
+		...snapshotRefs(snap),
 		refresh: store.refresh,
 	};
 }
 
-export interface UseProfilesOptions {
+export type UseProfilesOptions = Omit<ProfilesStoreOptions, 'runtime'> & {
 	runtime?: BameRuntime;
-	pollIntervalMs?: number | false;
-}
+};
 
 /**
  * Fetch and periodically poll public profile records for a list of user IDs.

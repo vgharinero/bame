@@ -35,40 +35,37 @@ export function useCameraBridge(): CameraBridge | null {
 	return useContext(CameraBridgeContext);
 }
 
-export function useCameraReady(): boolean {
+/** Subscribe to one camera-bridge getter; `fallback` applies without a bridge and on the server. */
+function useBridgeValue<
+	K extends 'getReady' | 'getFit' | 'getZoom' | 'getDragging',
+>(
+	getter: K,
+	fallback: ReturnType<CameraBridge[K]>,
+): ReturnType<CameraBridge[K]> {
 	const bridge = useCameraBridge();
+	const read = () =>
+		(bridge ? bridge[getter]() : fallback) as ReturnType<CameraBridge[K]>;
 	return useSyncExternalStore(
 		bridge?.subscribe ?? noopSubscribe,
-		bridge?.getReady ?? (() => false),
-		() => false,
+		read,
+		() => fallback,
 	);
+}
+
+export function useCameraReady(): boolean {
+	return useBridgeValue('getReady', false);
 }
 
 export function useCameraFit(): boolean {
-	const bridge = useCameraBridge();
-	return useSyncExternalStore(
-		bridge?.subscribe ?? noopSubscribe,
-		bridge?.getFit ?? (() => true),
-		() => true,
-	);
+	return useBridgeValue('getFit', true);
 }
 
 export function useCameraZoom(): number {
-	const bridge = useCameraBridge();
-	return useSyncExternalStore(
-		bridge?.subscribe ?? noopSubscribe,
-		bridge?.getZoom ?? (() => 1),
-		() => 1,
-	);
+	return useBridgeValue('getZoom', 1);
 }
 
 export function useCameraDragging(): boolean {
-	const bridge = useCameraBridge();
-	return useSyncExternalStore(
-		bridge?.subscribe ?? noopSubscribe,
-		bridge?.getDragging ?? (() => false),
-		() => false,
-	);
+	return useBridgeValue('getDragging', false);
 }
 
 export function useHudStore<TState extends object, TSelected = TState>(

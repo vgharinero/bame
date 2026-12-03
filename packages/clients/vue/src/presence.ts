@@ -1,14 +1,16 @@
-import { createPresenceStore } from '@bame/vanilla';
-import { type MaybeRefOrGetter, toValue, watch } from 'vue';
-import { bindStoreRef } from './bind.js';
+import {
+	createPresenceStore,
+	type PartialKeys,
+	type PresenceStoreOptions,
+} from '@bame/vanilla';
+import { type MaybeRefOrGetter, toValue } from 'vue';
+import { bindOptionsStore, type WithRefs } from './bind.js';
 import { useBame } from './provider.js';
 
-export interface UsePresenceOptions {
-	userId?: MaybeRefOrGetter<string | undefined>;
-	enabled?: MaybeRefOrGetter<boolean | undefined>;
-	heartbeatMs?: number;
-	playerIds?: MaybeRefOrGetter<readonly string[] | undefined>;
-}
+export type UsePresenceOptions = WithRefs<
+	PartialKeys<Omit<PresenceStoreOptions, 'scope'>, 'userId'>,
+	'userId' | 'enabled' | 'playerIds'
+>;
 
 /**
  * Publish heartbeat presence updates for the active user and return a reactive
@@ -27,12 +29,8 @@ export function usePresence(
 		playerIds: toValue(options.playerIds),
 	});
 
-	const store = createPresenceStore(bame, resolveOpts());
-	const snap = bindStoreRef(store);
-
-	watch(resolveOpts, (next) => {
-		store.update(next);
-	});
-
-	return snap;
+	return bindOptionsStore(
+		(next) => createPresenceStore(bame, next),
+		resolveOpts,
+	).snap;
 }

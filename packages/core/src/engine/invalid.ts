@@ -1,3 +1,4 @@
+import { omitUndefined } from '../store/json.js';
 import { type ErrorInput, errorResult } from './errors.js';
 
 const INVALID_SYMBOL = Symbol.for('@bame/core/invalid');
@@ -27,8 +28,7 @@ export const invalid = (input: ErrorInput): InvalidMove => {
 	return {
 		[INVALID_SYMBOL]: true,
 		reason: error,
-		...(code === undefined ? {} : { code }),
-		...(params === undefined ? {} : { params }),
+		...omitUndefined({ code, params }),
 	};
 };
 
@@ -48,7 +48,7 @@ export const keepTurn = (): TurnDirective => ({
 
 /**
  * End the current player's turn and optionally jump to a specific `nextPlayerId`
- * (e.g. for Catan snake-draft placement, UNO reverse/skip, or custom turn order).
+ * (e.g. for snake-draft placement, reversed or skipped turns, or custom turn order).
  * Can be called via `ctx.endTurn(nextPlayerId)` or returned via `return endTurn(nextPlayerId)`.
  */
 export const endTurn = (nextPlayerId?: string): TurnDirective => ({

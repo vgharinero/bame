@@ -1,4 +1,4 @@
-import type { Match } from '../engine/index.js';
+import { awaitingPlayers, type Match } from '../engine/index.js';
 
 export const WEBHOOK_TIMEOUT_MS = 5000;
 
@@ -18,14 +18,8 @@ export function getNewlyWaitingPlayers(
 	alreadyNotified?: ReadonlySet<string>,
 ): string[] {
 	if (event.match.status !== 'active') return [];
-	const before = new Set(
-		event.previousMatch.turn.waitingFor ?? [
-			event.previousMatch.turn.currentPlayerId,
-		],
-	);
-	const waiting = event.match.turn.waitingFor ?? [
-		event.match.turn.currentPlayerId,
-	];
+	const before = new Set(awaitingPlayers(event.previousMatch.turn));
+	const waiting = awaitingPlayers(event.match.turn);
 	return [...new Set(waiting)].filter(
 		(id) =>
 			id !== event.playerId && !before.has(id) && !alreadyNotified?.has(id),

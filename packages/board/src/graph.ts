@@ -1,6 +1,6 @@
 /**
  * 100% DOM-free territory and route graph primitives for board games
- * (e.g. Risk territories/continents, Brass canal/rail networks, Catan routes).
+ * (territory adjacency, regions, and route networks over nodes and edges).
  */
 
 export interface GraphNodeInput<TNode = unknown> {
@@ -69,6 +69,15 @@ export interface LongestTrailOptions<TNode = unknown, TEdge = unknown> {
 	nodeFilter?: (nodeId: string, data: TNode | undefined) => boolean;
 	/** Return `false` if a trail may enter `nodeId` as an endpoint but cannot continue through it. */
 	canPassThrough?: (nodeId: string, data: TNode | undefined) => boolean;
+	/**
+	 * Return `false` to forbid continuing from edge `from` onto edge `to` at
+	 * `nodeId` (e.g. a trail may only change edge type at certain nodes).
+	 */
+	canContinue?: (
+		nodeId: string,
+		from: GraphEdge<TEdge>,
+		to: GraphEdge<TEdge>,
+	) => boolean;
 	startNodes?: readonly string[];
 }
 
@@ -189,11 +198,7 @@ export class BoardGraph<TNode = unknown, TEdge = unknown> {
 		nodeId: string,
 		filter?: GraphFilter<TNode, TEdge>,
 	): GraphEdge<TEdge>[] {
-		if (!this.isNodeAllowed(nodeId, filter)) return [];
-		const list = this.outgoing.get(nodeId) ?? [];
-		return filter
-			? list.filter((edge) => this.isEdgeAllowed(edge, filter))
-			: [...list];
+		return this.allowedEdges(this.outgoing, nodeId, filter);
 	}
 
 	/** All edges touching `nodeId` regardless of direction (useful for weak connectivity). */
@@ -201,8 +206,16 @@ export class BoardGraph<TNode = unknown, TEdge = unknown> {
 		nodeId: string,
 		filter?: GraphFilter<TNode, TEdge>,
 	): GraphEdge<TEdge>[] {
+		return this.allowedEdges(this.touching, nodeId, filter);
+	}
+
+	private allowedEdges(
+		index: Map<string, GraphEdge<TEdge>[]>,
+		nodeId: string,
+		filter?: GraphFilter<TNode, TEdge>,
+	): GraphEdge<TEdge>[] {
 		if (!this.isNodeAllowed(nodeId, filter)) return [];
-		const list = this.touching.get(nodeId) ?? [];
+		const list = index.get(nodeId) ?? [];
 		return filter
 			? list.filter((edge) => this.isEdgeAllowed(edge, filter))
 			: [...list];
@@ -358,6 +371,117 @@ export function shortestPath<TNode, TEdge>(
 	);
 }
 
+/** Binary min-heap of `[priority, node]` pairs for Dijkstra. */
+class MinQueue {
+	private readonly items: [number, string][] = [];
+
+	push(priority: number, node: string): void {
+		const items = this.items;
+		items.push([priority, node]);
+		let i = items.length - 1;
+		while (i > 0) {
+			const up = (i - 1) >> 1;
+			if (items[up][0] <= items[i][0]) break;
+			[items[up], items[i]] = [items[i], items[up]];
+			i = up;
+		}
+	}
+
+	pop(): [number, string] | undefined {
+		const items = this.items;
+		const top = items[0];
+		const last = items.pop();
+		if (items.length > 0 && last) {
+			items[0] = last;
+			let i = 0;
+			for (;;) {
+				const left = 2 * i + 1;
+				const right = left + 1;
+				let min = i;
+				if (left < items.length && items[left][0] < items[min][0]) min = left;
+				if (right < items.length && items[right][0] < items[min][0])
+					min = right;
+				if (min === i) break;
+				[items[min], items[i]] = [items[i], items[min]];
+				i = min;
+			}
+		}
+		return top;
+	}
+}
+
+export interface ShortestDistancesOptions<TNode = unknown, TEdge = unknown>
+	extends WeightedPathOptions<TNode, TEdge> {
+	/**
+	 * Return `false` for nodes a path may reach but not continue through
+	 * (e.g. a vertex holding a rival building). Sources always expand.
+	 */
+	canPassThrough?: (nodeId: string, data: TNode | undefined) => boolean;
+	/** Stop as soon as this node is settled. */
+	target?: string;
+}
+
+export interface ShortestDistancesResult {
+	/** Cheapest known cost from the nearest source, per reached node. */
+	distance: Record<string, number>;
+	parent: Record<string, string | null>;
+	parentEdge: Record<string, string | null>;
+}
+
+/**
+ * Multi-source Dijkstra over non-negative edge costs: cost from the nearest
+ * source to every reachable node (e.g. "how many new roads to reach each
+ * vertex from my network" with own roads costing `0`).
+ */
+export function shortestDistances<TNode, TEdge>(
+	graph: BoardGraph<TNode, TEdge>,
+	sources: Iterable<string>,
+	options?: ShortestDistancesOptions<TNode, TEdge>,
+): ShortestDistancesResult {
+	const filter = options?.filter;
+	const distance: Record<string, number> = Object.create(null);
+	const parent: Record<string, string | null> = Object.create(null);
+	const parentEdge: Record<string, string | null> = Object.create(null);
+	const sourceSet = new Set<string>();
+	const queue = new MinQueue();
+	for (const source of sources) {
+		if (!graph.isNodeAllowed(source, filter) || sourceSet.has(source)) continue;
+		sourceSet.add(source);
+		distance[source] = 0;
+		parent[source] = null;
+		parentEdge[source] = null;
+		queue.push(0, source);
+	}
+	const settled = new Set<string>();
+	for (let entry = queue.pop(); entry; entry = queue.pop()) {
+		const [cost, node] = entry;
+		// Lazy deletion: skip stale queue entries.
+		if (settled.has(node) || cost > distance[node]) continue;
+		settled.add(node);
+		if (node === options?.target) break;
+		if (
+			!sourceSet.has(node) &&
+			options?.canPassThrough &&
+			!options.canPassThrough(node, graph.getNode(node))
+		)
+			continue;
+		for (const edge of graph.incidentEdges(node, filter)) {
+			const next = edgeEndpoint(edge, node);
+			if (settled.has(next)) continue;
+			const step = options?.weight ? options.weight(edge) : edge.weight;
+			if (!Number.isFinite(step) || step < 0)
+				throw new Error(`Invalid traversal cost: ${step}`);
+			if (cost + step < (distance[next] ?? Infinity)) {
+				distance[next] = cost + step;
+				parent[next] = node;
+				parentEdge[next] = edge.id;
+				queue.push(cost + step, next);
+			}
+		}
+	}
+	return { distance, parent, parentEdge };
+}
+
 /** Non-negative weighted shortest path using Dijkstra's algorithm. */
 export function weightedShortestPath<TNode, TEdge>(
 	graph: BoardGraph<TNode, TEdge>,
@@ -365,57 +489,12 @@ export function weightedShortestPath<TNode, TEdge>(
 	to: string,
 	options?: WeightedPathOptions<TNode, TEdge>,
 ): PathResult | null {
-	const filter = options?.filter;
-	if (!graph.isNodeAllowed(from, filter) || !graph.isNodeAllowed(to, filter)) {
-		return null;
-	}
-	if (from === to) {
-		return { nodes: [from], edges: [], distance: 0 };
-	}
-
-	const dist = new Map<string, number>([[from, 0]]);
-	const parent: Record<string, string | null> = Object.create(null);
-	const parentEdge: Record<string, string | null> = Object.create(null);
-	parent[from] = null;
-	parentEdge[from] = null;
-	const settled = new Set<string>();
-	const open = new Set<string>([from]);
-
-	while (open.size > 0) {
-		let bestNode: string | null = null;
-		let bestDist = Infinity;
-		for (const candidate of open) {
-			const d = dist.get(candidate) ?? Infinity;
-			if (d < bestDist) {
-				bestDist = d;
-				bestNode = candidate;
-			}
-		}
-		if (bestNode === null) break;
-		open.delete(bestNode);
-		settled.add(bestNode);
-		if (bestNode === to) {
-			return reconstructPath(to, parent, parentEdge, bestDist);
-		}
-
-		for (const edge of graph.incidentEdges(bestNode, filter)) {
-			const next = edgeEndpoint(edge, bestNode);
-			if (settled.has(next)) continue;
-			const cost = options?.weight ? options.weight(edge) : edge.weight;
-			if (!Number.isFinite(cost) || cost < 0) {
-				throw new Error(`Invalid traversal cost: ${cost}`);
-			}
-			const candidateDist = bestDist + cost;
-			if (candidateDist < (dist.get(next) ?? Infinity)) {
-				dist.set(next, candidateDist);
-				parent[next] = bestNode;
-				parentEdge[next] = edge.id;
-				open.add(next);
-			}
-		}
-	}
-
-	return null;
+	if (!graph.isNodeAllowed(to, options?.filter)) return null;
+	const result = shortestDistances(graph, [from], { ...options, target: to });
+	const distance = result.distance[to];
+	return distance === undefined
+		? null
+		: reconstructPath(to, result.parent, result.parentEdge, distance);
 }
 
 export function isConnected<TNode, TEdge>(
@@ -467,9 +546,9 @@ export function connectedComponents<TNode, TEdge>(
 }
 
 /**
- * Compute the longest simple-edge trail length (e.g. Catan longest road or
- * Brass continuous route), stopping continuation through nodes where
- * `canPassThrough(nodeId, data)` returns `false`.
+ * Compute the longest simple-edge trail length (each edge used at most once),
+ * stopping continuation through nodes where `canPassThrough(nodeId, data)`
+ * returns `false` and transitions where `canContinue` returns `false`.
  */
 export function longestTrail<TNode, TEdge>(
 	graph: BoardGraph<TNode, TEdge>,
@@ -490,16 +569,22 @@ export function longestTrail<TNode, TEdge>(
 
 	const used = new Set<string>();
 
-	const walk = (nodeId: string): number => {
+	const walk = (nodeId: string, arrivedVia?: GraphEdge<TEdge>): number => {
 		let best = 0;
 		for (const edge of graph.incidentEdges(nodeId, filter)) {
 			if (used.has(edge.id)) continue;
+			if (
+				arrivedVia &&
+				options?.canContinue &&
+				!options.canContinue(nodeId, arrivedVia, edge)
+			)
+				continue;
 			const next = edgeEndpoint(edge, nodeId);
 			used.add(edge.id);
 			const canContinue = options?.canPassThrough
 				? options.canPassThrough(next, graph.getNode(next))
 				: true;
-			best = Math.max(best, 1 + (canContinue ? walk(next) : 0));
+			best = Math.max(best, 1 + (canContinue ? walk(next, edge) : 0));
 			used.delete(edge.id);
 			if (best === totalAllowedEdges - used.size) break;
 		}

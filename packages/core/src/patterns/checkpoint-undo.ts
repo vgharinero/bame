@@ -7,6 +7,7 @@ import {
 	type TurnDirective,
 } from '../engine/invalid.js';
 import type { MoveContext, MoveMap } from '../engine/types.js';
+import { omitUndefined } from '../store/json.js';
 
 export interface CheckpointUndoState {
 	checkpoint?: string | null;
@@ -57,8 +58,7 @@ export function captureCheckpoint<TState extends object>(
 	if (options.turn !== undefined || options.playerId !== undefined) {
 		const envelope: CheckpointEnvelope = {
 			__bameCheckpoint: 1,
-			...(options.turn !== undefined ? { turn: options.turn } : {}),
-			...(options.playerId !== undefined ? { playerId: options.playerId } : {}),
+			...omitUndefined({ turn: options.turn, playerId: options.playerId }),
 			state: rest,
 		};
 		return JSON.stringify(envelope);

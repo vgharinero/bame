@@ -1,12 +1,13 @@
-import type { BameRuntime, TurnState } from '@bame/core';
 import {
 	type BotTurnContext,
+	type BotTurnOptions,
 	createBotTurnController,
 	createLocalSessionStore,
 	createPassAndPlayStore,
 	createResponseWindowStore,
 	deriveSessionRoster,
 	type LocalSessionOptions,
+	type PartialKeys,
 	type PassAndPlayOptions,
 	type ResponseWindowOptions,
 	resolveBotActor,
@@ -23,7 +24,12 @@ import {
 	toValue,
 	watch,
 } from 'vue';
-import { bindStoreRef } from './bind.js';
+import {
+	bindOptionsStore,
+	bindStoreRef,
+	snapshotRefs,
+	type WithRefs,
+} from './bind.js';
 import { useOptionalBame } from './provider.js';
 
 export type { BotTurnContext, SessionSeat };
@@ -115,27 +121,20 @@ export function useSessionRoster<
 	return computed(() => deriveSessionRoster<TSeat, TProfile>(toValue(seats)));
 }
 
-export interface UseBotTurnOptions<TView, TProfile = unknown> {
-	matchId: MaybeRefOrGetter<string | null>;
-	state: MaybeRefOrGetter<TView | null>;
-	turn?: MaybeRefOrGetter<TurnState | null | undefined>;
-	aiPlayers?: MaybeRefOrGetter<ReadonlySet<string> | undefined>;
-	actor?: MaybeRefOrGetter<string | undefined>;
-	enabled: MaybeRefOrGetter<boolean>;
-	delayMs?:
-		| number
-		| ((ctx: {
-				actor: string;
-				state: TView;
-				turn: TurnState | null;
-		  }) => number);
-	speedMultiplier?: MaybeRefOrGetter<number | undefined>;
-	profiles?: MaybeRefOrGetter<Readonly<Record<string, TProfile>> | undefined>;
-	bame?: BameRuntime;
-	runStep: (ctx: BotTurnContext<TView, TProfile>) => Promise<void>;
-	onError?: (error: unknown) => void;
+export type UseBotTurnOptions<TView, TProfile = unknown> = WithRefs<
+	PartialKeys<Omit<BotTurnOptions<TView, TProfile>, 'deps'>, 'bame'>,
+	| 'matchId'
+	| 'state'
+	| 'turn'
+	| 'aiPlayers'
+	| 'actor'
+	| 'enabled'
+	| 'speedMultiplier'
+	| 'profiles'
+> & {
+	/** Additional reactive values that should reschedule the pending bot turn. */
 	deps?: () => readonly unknown[];
-}
+};
 
 /**
  * Schedule and execute delayed bot turns for local or hosted AI players.
@@ -167,16 +166,13 @@ export function useBotTurn<TView, TProfile = unknown>(
 		deps: options.deps?.(),
 	});
 
-	const store = createBotTurnController<TView, TProfile>(resolveOpts());
-	const snap = bindStoreRef(store);
-
-	watch(resolveOpts, (next) => {
-		store.update(next);
-	});
+	const { store, snap } = bindOptionsStore(
+		createBotTurnController<TView, TProfile>,
+		resolveOpts,
+	);
 
 	return {
-		running: computed(() => snap.value.running),
-		error: computed(() => snap.value.error),
+		...snapshotRefs(snap),
 		clearError: store.clearError,
 	};
 }
@@ -194,11 +190,9 @@ export function useLocalSession<TSeat extends { id: string }>(
 	const snap = bindStoreRef(store);
 
 	return {
-		screen: computed(() => snap.value.screen),
+		...snapshotRefs(snap),
 		setScreen: store.setScreen,
-		seats: computed(() => snap.value.seats),
 		setSeats: store.setSeats,
-		activeSeat: computed(() => snap.value.activeSeat),
 		setActiveSeat: store.setActiveSeat,
 		startGame: store.startGame,
 		leaveToLobby: store.leaveToLobby,
@@ -208,11 +202,10 @@ export function useLocalSession<TSeat extends { id: string }>(
 	};
 }
 
-export interface UseResponseWindowOptions
-	extends Omit<ResponseWindowOptions, 'key' | 'active'> {
-	key: MaybeRefOrGetter<string | undefined>;
-	active: MaybeRefOrGetter<boolean>;
-}
+export type UseResponseWindowOptions = WithRefs<
+	ResponseWindowOptions,
+	'key' | 'active'
+>;
 
 /**
  * Track a keyed response window timer with automatic countdown and expiry callback.
@@ -226,26 +219,21 @@ export function useResponseWindow(options: UseResponseWindowOptions) {
 		onTimeout: options.onTimeout,
 	});
 
-	const store = createResponseWindowStore(resolveOpts());
-	const snap = bindStoreRef(store);
-
-	watch(resolveOpts, (next) => {
-		store.update(next);
-	});
+	const { store, snap } = bindOptionsStore(
+		createResponseWindowStore,
+		resolveOpts,
+	);
 
 	return {
-		deadline: computed(() => snap.value.deadline),
-		remainingMs: computed(() => snap.value.remainingMs),
-		expired: computed(() => snap.value.expired),
-		ready: computed(() => snap.value.ready),
+		...snapshotRefs(snap),
 		arm: store.arm,
 	};
 }
 
-export interface UsePassAndPlayGuardOptions {
-	currentPlayerId?: MaybeRefOrGetter<string | null | undefined>;
-	enabled?: MaybeRefOrGetter<boolean | undefined>;
-}
+export type UsePassAndPlayGuardOptions = WithRefs<
+	PassAndPlayOptions,
+	'currentPlayerId' | 'enabled'
+>;
 
 /**
  * Headless composable for hotseat pass-and-play turn privacy screens in Vue 3.
@@ -258,16 +246,10 @@ export function usePassAndPlayGuard(options: UsePassAndPlayGuardOptions = {}) {
 		enabled: options.enabled ? toValue(options.enabled) : undefined,
 	});
 
-	const store = createPassAndPlayStore(resolveOpts());
-	const snap = bindStoreRef(store);
-
-	watch(resolveOpts, (next) => {
-		store.update(next);
-	});
+	const { store, snap } = bindOptionsStore(createPassAndPlayStore, resolveOpts);
 
 	return {
-		isHidden: computed(() => snap.value.isHidden),
-		playerId: computed(() => snap.value.playerId),
+		...snapshotRefs(snap),
 		reveal: store.reveal,
 	};
 }

@@ -1,6 +1,6 @@
 # @bame/storage-firestore
 
-**Firebase Firestore transactional storage adapter for [Bame](../../README.md).**
+**Firebase Firestore transactional storage adapter for [Bame](../../../README.md).**
 
 Implements Bame's `Storage` interface (`lobbies`, `matches`, `profiles`) using Firestore transactions (`runTransaction`) to guarantee atomic optimistic concurrency (`expectedVersion` checks).
 
@@ -35,4 +35,4 @@ export const bame = createBame({
 
 ## License
 
-[MIT](../../LICENSE)
+[MIT](../../../LICENSE)

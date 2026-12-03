@@ -40,14 +40,14 @@ describe('@bame/core/patterns defineAction', () => {
 			aggression: number;
 		}
 
-		const defineGameAction = createActionDefiner<
-			TestCtx,
-			TestView,
-			TestRules,
-			TestBot,
-			'main' | 'combat',
-			{ display?: 'hidden' | 'after-hand' }
-		>();
+		const defineGameAction = createActionDefiner<{
+			context: TestCtx;
+			view: TestView;
+			rules: TestRules;
+			bot: TestBot;
+			phase: 'main' | 'combat';
+			extra: { display?: 'hidden' | 'after-hand' };
+		}>();
 
 		const gainAction = defineGameAction({
 			id: 'gain',
@@ -128,16 +128,11 @@ describe('@bame/core/patterns defineAction', () => {
 			},
 		});
 
-		const defineRiskAction = createActionDefiner<
-			unknown,
-			unknown,
-			unknown,
-			unknown,
-			'reinforce' | 'attack',
-			Record<never, never>,
-			'territory' | 'number',
-			'territory' | 'border'
-		>();
+		const defineRiskAction = createActionDefiner<{
+			phase: 'reinforce' | 'attack';
+			fieldKind: 'territory' | 'number';
+			boardTarget: 'territory' | 'border';
+		}>();
 
 		const deploy = defineRiskAction({
 			id: 'deploy',

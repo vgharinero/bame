@@ -1,6 +1,6 @@
 # @bame/server-vite
 
-**Vite dev and preview middleware adapter for [Bame](../../README.md).**
+**Vite dev and preview middleware adapter for [Bame](../../../README.md).**
 
 `@bame/server-vite` mounts a Bame Web Fetch handler at `/api/bame` (or a custom path) inside both Vite dev (`ssrLoadModule`) and `vite preview` (`runnerImport`), using [`createBameNodeHandler`](../node/README.md) with `trustProxy: true` by default.
 
@@ -44,4 +44,4 @@ Your server entry module exports `buildBameHandler()` returning `{ fetch(request
 
 ## License
 
-[MIT](../../LICENSE)
+[MIT](../../../LICENSE)

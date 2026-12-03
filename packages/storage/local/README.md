@@ -1,6 +1,6 @@
 # @bame/storage-local
 
-**Local JSON file storage adapter for [Bame](../../README.md).**
+**Local JSON file storage adapter for [Bame](../../../README.md).**
 
 `@bame/storage-local` persists lobbies, matches, and player profiles to a single local JSON file with atomic temp-file writes, PID lock recovery, and optimistic concurrency checks (`VersionConflictError`).
 
@@ -37,4 +37,4 @@ const bame = createBame({
 
 ## License
 
-[MIT](../../LICENSE)
+[MIT](../../../LICENSE)

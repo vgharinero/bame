@@ -11,10 +11,11 @@ import {
 	assertJson,
 	type Realtime,
 	type Storage,
+	type StorageOperation,
 	type SubscriptionOptions,
 	type Unsubscribe,
-	VersionConflictError,
 } from '../store/index.js';
+import { retryOnConflict } from './conflicts.js';
 import type { Profile } from './profiles.js';
 
 const JOIN_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -56,6 +57,12 @@ export interface Lobby<TConfig = unknown> {
 	createdAt: number;
 	updatedAt: number;
 }
+
+/** `true` when `userId` is a member of `lobby`. */
+export const isLobbyMember = (
+	lobby: Pick<Lobby, 'members'>,
+	userId: string | null | undefined,
+): boolean => userId != null && lobby.members.some((m) => m.userId === userId);
 
 /** Invitation metadata excludes configuration, readiness, timestamps, stats, and match state. */
 export interface LobbyPreview {
@@ -123,7 +130,35 @@ export const lobbyChannel = (lobbyId: string) =>
 export const matchPlayerChannel = (matchId: string, userId: string) =>
 	`match:${encodeURIComponent(matchId)}:player:${encodeURIComponent(userId)}`;
 
-const MAX_CAS_RETRIES = 5;
+/**
+ * Host a lobby as `players[0]`, seat everyone else, and start it: the whole
+ * table in one call (local hot-seat play, CLIs, smoke tests). Works with the
+ * in-process service and the network client alike.
+ */
+export async function startLobbyMatch<TStarted>(
+	lobbies: {
+		create(input: CreateLobbyInput): Promise<{ id: string }>;
+		join(input: JoinLobbyInput): Promise<unknown>;
+		start(input: StartLobbyInput): Promise<TStarted>;
+	},
+	input: {
+		game: string;
+		players: readonly string[];
+		config?: unknown;
+		seed?: string;
+	},
+): Promise<TStarted> {
+	const [host, ...guests] = input.players;
+	if (!host) throw new Error('At least one player is required');
+	const lobby = await lobbies.create({
+		userId: host,
+		game: input.game,
+		config: input.config,
+	});
+	for (const userId of guests)
+		await lobbies.join({ userId, lobbyId: lobby.id });
+	return lobbies.start({ userId: host, lobbyId: lobby.id, seed: input.seed });
+}
 
 export const createLobbiesService = (
 	// biome-ignore lint/suspicious/noExplicitAny: heterogeneous game registry
@@ -172,6 +207,75 @@ export const createLobbiesService = (
 		throw new BameError({
 			code: 'JOIN_CODE_UNAVAILABLE',
 			message: 'Failed to generate a unique lobby join code',
+		});
+	};
+
+	const load = async (lobbyId: string): Promise<Lobby> => {
+		const lobby = await storage.get<Lobby>('lobbies', lobbyId);
+		if (!lobby)
+			throw new BameError({
+				code: 'LOBBY_NOT_FOUND',
+				message: 'Lobby not found',
+			});
+		return lobby;
+	};
+
+	const loadAsHost = async (
+		input: { lobbyId: string; userId: string },
+		message?: string,
+	): Promise<Lobby> => {
+		const lobby = await load(input.lobbyId);
+		if (lobby.hostId !== input.userId)
+			throw new BameError({ code: 'LOBBY_HOST_REQUIRED', message });
+		return lobby;
+	};
+
+	/** Versioned write of `next` over `previous` (plus any extra operations), then broadcast. */
+	const save = async (
+		previous: Lobby,
+		next: Omit<Lobby, 'version' | 'updatedAt'>,
+		extra: StorageOperation[] = [],
+	): Promise<Lobby> => {
+		const updated: Lobby = {
+			...next,
+			version: previous.version + 1,
+			updatedAt: Date.now(),
+		};
+		await storage.commit([
+			{
+				type: 'update',
+				collection: 'lobbies',
+				doc: updated,
+				expectedVersion: previous.version,
+			},
+			...extra,
+		]);
+		await realtime.publish(lobbyChannel(updated.id), updated);
+		return updated;
+	};
+
+	const addMember = (
+		lobby: Lobby,
+		input: { userId: string; readyByDefault?: boolean },
+	): Promise<Lobby> | Lobby => {
+		if (lobby.status !== 'open')
+			throw new BameError({
+				code: 'LOBBY_CLOSED',
+				message: 'Lobby is no longer open',
+			});
+		if (isLobbyMember(lobby, input.userId)) return lobby;
+		if (lobby.members.length >= lobby.maxPlayers)
+			throw new BameError({ code: 'LOBBY_FULL', message: 'Lobby is full' });
+		return save(lobby, {
+			...lobby,
+			members: [
+				...lobby.members,
+				{
+					userId: input.userId,
+					ready: input.readyByDefault ?? true,
+					joinedAt: Date.now(),
+				},
+			],
 		});
 	};
 
@@ -257,7 +361,7 @@ export const createLobbiesService = (
 			if (!lobby) return null;
 
 			if (!lobby.isPublic) {
-				const isMember = lobby.members.some((m) => m.userId === userId);
+				const isMember = isLobbyMember(lobby, userId);
 				if (!isMember) {
 					throw new BameError({
 						code: 'FORBIDDEN',
@@ -278,264 +382,87 @@ export const createLobbiesService = (
 			return storage.find<Lobby>('lobbies', filter);
 		},
 
-		async join(input: JoinLobbyInput): Promise<Lobby> {
-			for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
-				const lobby = await storage.get<Lobby>('lobbies', input.lobbyId);
-				if (!lobby) {
-					throw new BameError({
-						code: 'LOBBY_NOT_FOUND',
-						message: 'Lobby not found',
-					});
-				}
-				if (!lobby.isPublic) {
+		join: (input: JoinLobbyInput): Promise<Lobby> =>
+			retryOnConflict(async () => {
+				const lobby = await load(input.lobbyId);
+				if (!lobby.isPublic)
 					throw new BameError({
 						code: 'JOIN_CODE_REQUIRED',
 						message: 'Private lobbies can only be joined with a join code',
 					});
-				}
-				if (lobby.status !== 'open') {
-					throw new BameError({
-						code: 'LOBBY_CLOSED',
-						message: 'Lobby is no longer open',
-					});
-				}
-				if (lobby.members.some((m) => m.userId === input.userId)) {
-					return lobby;
-				}
-				if (lobby.members.length >= lobby.maxPlayers) {
-					throw new BameError({ code: 'LOBBY_FULL', message: 'Lobby is full' });
-				}
+				return addMember(lobby, input);
+			}, 'Failed to join lobby due to concurrent updates'),
 
-				const now = Date.now();
-				const updated: Lobby = {
-					...lobby,
-					version: lobby.version + 1,
-					members: [
-						...lobby.members,
-						{
-							userId: input.userId,
-							ready: input.readyByDefault ?? true,
-							joinedAt: now,
-						},
-					],
-					updatedAt: now,
-				};
-
-				try {
-					await storage.update('lobbies', updated, lobby.version);
-					await realtime.publish(lobbyChannel(lobby.id), updated);
-					return updated;
-				} catch (err) {
-					if (
-						err instanceof VersionConflictError &&
-						attempt < MAX_CAS_RETRIES - 1
-					) {
-						continue;
-					}
-					throw err;
-				}
-			}
-			throw new BameError({
-				code: 'CONFLICT',
-				message: 'Failed to join lobby due to concurrent updates',
-			});
-		},
-
-		async joinByCode(input: JoinLobbyByCodeInput): Promise<Lobby> {
-			const normalizedCode = input.code.trim().toUpperCase();
-			for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
+		joinByCode: (input: JoinLobbyByCodeInput): Promise<Lobby> =>
+			retryOnConflict(async () => {
 				const matches = await storage.find<Lobby>('lobbies', {
-					code: normalizedCode,
+					code: input.code.trim().toUpperCase(),
 				});
 				if (matches.length > 1)
 					throw new BameError({
 						code: 'AMBIGUOUS_JOIN_CODE',
 						message: 'Ambiguous join code; recreate the lobby',
 					});
-				const lobby = matches[0];
-				if (!lobby) {
+				if (!matches[0])
 					throw new BameError({
 						code: 'LOBBY_NOT_FOUND',
 						message: 'Lobby not found for code',
 					});
-				}
-				if (lobby.status !== 'open') {
-					throw new BameError({
-						code: 'LOBBY_CLOSED',
-						message: 'Lobby is no longer open',
-					});
-				}
-				if (lobby.members.some((m) => m.userId === input.userId)) {
-					return lobby;
-				}
-				if (lobby.members.length >= lobby.maxPlayers) {
-					throw new BameError({ code: 'LOBBY_FULL', message: 'Lobby is full' });
-				}
+				return addMember(matches[0], input);
+			}, 'Failed to join lobby due to concurrent updates'),
 
-				const now = Date.now();
-				const updated: Lobby = {
-					...lobby,
-					version: lobby.version + 1,
-					members: [
-						...lobby.members,
-						{
-							userId: input.userId,
-							ready: input.readyByDefault ?? true,
-							joinedAt: now,
-						},
-					],
-					updatedAt: now,
-				};
-
-				try {
-					await storage.update('lobbies', updated, lobby.version);
-					await realtime.publish(lobbyChannel(lobby.id), updated);
-					return updated;
-				} catch (err) {
-					if (
-						err instanceof VersionConflictError &&
-						attempt < MAX_CAS_RETRIES - 1
-					) {
-						continue;
-					}
-					throw err;
-				}
-			}
-			throw new BameError({
-				code: 'CONFLICT',
-				message: 'Failed to join lobby due to concurrent updates',
-			});
-		},
-
-		async setReady(input: SetReadyInput): Promise<Lobby> {
-			for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
-				const lobby = await storage.get<Lobby>('lobbies', input.lobbyId);
-				if (!lobby) {
-					throw new BameError({
-						code: 'LOBBY_NOT_FOUND',
-						message: 'Lobby not found',
-					});
-				}
-				if (lobby.status !== 'open') {
+		setReady: (input: SetReadyInput): Promise<Lobby> =>
+			retryOnConflict(async () => {
+				const lobby = await load(input.lobbyId);
+				if (lobby.status !== 'open')
 					throw new BameError({
 						code: 'LOBBY_STARTED',
 						message: 'Cannot change ready state after lobby has started',
 					});
-				}
-				const memberIndex = lobby.members.findIndex(
-					(m) => m.userId === input.userId,
-				);
-				if (memberIndex === -1) {
+				if (!isLobbyMember(lobby, input.userId))
 					throw new BameError({
 						code: 'NOT_A_MEMBER',
 						message: 'You are not a member of this lobby',
 					});
-				}
-
-				const updatedMembers = lobby.members.map((m, idx) =>
-					idx === memberIndex ? { ...m, ready: input.ready } : m,
-				);
-
-				const updated: Lobby = {
+				return save(lobby, {
 					...lobby,
-					version: lobby.version + 1,
-					members: updatedMembers,
-					updatedAt: Date.now(),
-				};
+					members: lobby.members.map((m) =>
+						m.userId === input.userId ? { ...m, ready: input.ready } : m,
+					),
+				});
+			}, 'Failed to update ready state due to concurrent updates'),
 
-				try {
-					await storage.update('lobbies', updated, lobby.version);
-					await realtime.publish(lobbyChannel(lobby.id), updated);
-					return updated;
-				} catch (err) {
-					if (
-						err instanceof VersionConflictError &&
-						attempt < MAX_CAS_RETRIES - 1
-					) {
-						continue;
-					}
-					throw err;
-				}
-			}
-			throw new BameError({
-				code: 'CONFLICT',
-				message: 'Failed to update ready state due to concurrent updates',
-			});
-		},
-
-		async leave(input: LeaveLobbyInput): Promise<Lobby | null> {
-			for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
+		leave: (input: LeaveLobbyInput): Promise<Lobby | null> =>
+			retryOnConflict(async () => {
 				const lobby = await storage.get<Lobby>('lobbies', input.lobbyId);
-				if (!lobby) {
-					return null;
-				}
-
+				if (!lobby) return null;
 				const remaining = lobby.members.filter(
 					(m) => m.userId !== input.userId,
 				);
-				if (remaining.length === lobby.members.length) {
-					return lobby;
-				}
-
+				if (remaining.length === lobby.members.length) return lobby;
 				if (remaining.length === 0) {
-					try {
-						await storage.commit([
-							{
-								type: 'delete',
-								collection: 'lobbies',
-								id: lobby.id,
-								expectedVersion: lobby.version,
-							},
-						]);
-					} catch (error) {
-						if (
-							error instanceof VersionConflictError &&
-							attempt < MAX_CAS_RETRIES - 1
-						)
-							continue;
-						throw error;
-					}
+					await storage.commit([
+						{
+							type: 'delete',
+							collection: 'lobbies',
+							id: lobby.id,
+							expectedVersion: lobby.version,
+						},
+					]);
 					return null;
 				}
-
-				const nextHostId =
-					lobby.hostId === input.userId ? remaining[0].userId : lobby.hostId;
-
-				const updated: Lobby = {
+				return save(lobby, {
 					...lobby,
-					version: lobby.version + 1,
-					hostId: nextHostId,
+					hostId:
+						lobby.hostId === input.userId ? remaining[0].userId : lobby.hostId,
 					members: remaining,
-					updatedAt: Date.now(),
-				};
-
-				try {
-					await storage.update('lobbies', updated, lobby.version);
-					await realtime.publish(lobbyChannel(lobby.id), updated);
-					return updated;
-				} catch (err) {
-					if (
-						err instanceof VersionConflictError &&
-						attempt < MAX_CAS_RETRIES - 1
-					) {
-						continue;
-					}
-					throw err;
-				}
-			}
-			throw new BameError({
-				code: 'CONFLICT',
-				message: 'Failed to leave lobby due to concurrent updates',
-			});
-		},
+				});
+			}, 'Failed to leave lobby due to concurrent updates'),
 
 		/** Host-only eviction removes another waiting player from an open lobby. */
-		async kick(input: KickLobbyInput): Promise<Lobby> {
-			for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
-				const lobby = await storage.get<Lobby>('lobbies', input.lobbyId);
-				if (!lobby) throw new BameError({ code: 'LOBBY_NOT_FOUND' });
-				if (lobby.hostId !== input.userId)
-					throw new BameError({ code: 'LOBBY_HOST_REQUIRED' });
+		kick: (input: KickLobbyInput): Promise<Lobby> =>
+			retryOnConflict(async () => {
+				const lobby = await loadAsHost(input);
 				if (lobby.status === 'closed')
 					throw new BameError({ code: 'LOBBY_CLOSED' });
 				if (lobby.status !== 'open')
@@ -546,65 +473,21 @@ export const createLobbiesService = (
 					(m) => m.userId !== input.targetUserId,
 				);
 				if (remaining.length === lobby.members.length) return lobby;
-				const updated: Lobby = {
-					...lobby,
-					version: lobby.version + 1,
-					members: remaining,
-					updatedAt: Date.now(),
-				};
-				try {
-					await storage.update('lobbies', updated, lobby.version);
-				} catch (error) {
-					if (
-						error instanceof VersionConflictError &&
-						attempt < MAX_CAS_RETRIES - 1
-					)
-						continue;
-					throw error;
-				}
-				await realtime.publish(lobbyChannel(lobby.id), updated);
-				return updated;
-			}
-			throw new BameError({ code: 'CONFLICT' });
-		},
+				return save(lobby, { ...lobby, members: remaining });
+			}),
 
 		/** Close the room for every member; leaving alone still transfers ownership. */
-		async close(input: CloseLobbyInput): Promise<Lobby> {
-			for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
-				const lobby = await storage.get<Lobby>('lobbies', input.lobbyId);
-				if (!lobby) throw new BameError({ code: 'LOBBY_NOT_FOUND' });
-				if (lobby.hostId !== input.userId)
-					throw new BameError({ code: 'LOBBY_HOST_REQUIRED' });
+		close: (input: CloseLobbyInput): Promise<Lobby> =>
+			retryOnConflict(async () => {
+				const lobby = await loadAsHost(input);
 				if (lobby.status === 'closed') return lobby;
-				const updated: Lobby = {
-					...lobby,
-					status: 'closed',
-					version: lobby.version + 1,
-					updatedAt: Date.now(),
-				};
-				try {
-					await storage.update('lobbies', updated, lobby.version);
-				} catch (error) {
-					if (
-						error instanceof VersionConflictError &&
-						attempt < MAX_CAS_RETRIES - 1
-					)
-						continue;
-					throw error;
-				}
-				await realtime.publish(lobbyChannel(lobby.id), updated);
-				return updated;
-			}
-			throw new BameError({ code: 'CONFLICT' });
-		},
+				return save(lobby, { ...lobby, status: 'closed' });
+			}),
 
 		/** Reopen a completed round with the same members, readiness, code, and config. */
-		async rematch(input: RematchLobbyInput): Promise<Lobby> {
-			for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
-				const lobby = await storage.get<Lobby>('lobbies', input.lobbyId);
-				if (!lobby) throw new BameError({ code: 'LOBBY_NOT_FOUND' });
-				if (lobby.hostId !== input.userId)
-					throw new BameError({ code: 'LOBBY_HOST_REQUIRED' });
+		rematch: (input: RematchLobbyInput): Promise<Lobby> =>
+			retryOnConflict(async () => {
+				const lobby = await loadAsHost(input);
 				if (lobby.status === 'closed')
 					throw new BameError({ code: 'LOBBY_CLOSED' });
 				const previous = await storage.get<Match>('matches', input.matchId);
@@ -617,82 +500,39 @@ export const createLobbiesService = (
 				if (lobby.matchId !== input.matchId)
 					throw new BameError({ code: 'LOBBY_MATCH_MISMATCH' });
 				const { matchId: _completedMatchId, ...room } = lobby;
-				const updated: Lobby = {
-					...room,
-					status: 'open',
-					version: lobby.version + 1,
-					updatedAt: Date.now(),
-				};
-				try {
-					await storage.update('lobbies', updated, lobby.version);
-				} catch (error) {
-					if (
-						error instanceof VersionConflictError &&
-						attempt < MAX_CAS_RETRIES - 1
-					)
-						continue;
-					throw error;
-				}
-				await realtime.publish(lobbyChannel(lobby.id), updated);
-				return updated;
-			}
-			throw new BameError({ code: 'CONFLICT' });
-		},
+				return save(lobby, { ...room, status: 'open' });
+			}),
 
-		async start(input: StartLobbyInput): Promise<Match> {
-			for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
-				const lobby = await storage.get<Lobby>('lobbies', input.lobbyId);
-				if (!lobby) {
-					throw new BameError({
-						code: 'LOBBY_NOT_FOUND',
-						message: 'Lobby not found',
-					});
-				}
-
-				if (lobby.hostId !== input.userId)
-					throw new BameError({
-						code: 'LOBBY_HOST_REQUIRED',
-						message: 'Only the lobby host can start the match',
-					});
+		start: (input: StartLobbyInput): Promise<Match> =>
+			retryOnConflict(async () => {
+				const lobby = await loadAsHost(
+					input,
+					'Only the lobby host can start the match',
+				);
 				if (lobby.status === 'closed')
 					throw new BameError({ code: 'LOBBY_CLOSED' });
 				// Idempotent: if already started and match exists, return existing match
 				if (lobby.status === 'started' && lobby.matchId) {
-					const existingMatch = await storage.get<Match>(
-						'matches',
-						lobby.matchId,
-					);
-					if (existingMatch) {
-						return existingMatch;
-					}
+					const existing = await storage.get<Match>('matches', lobby.matchId);
+					if (existing) return existing;
 				}
-
-				if (lobby.hostId !== input.userId) {
-					throw new BameError({
-						code: 'LOBBY_HOST_REQUIRED',
-						message: 'Only the lobby host can start the match',
-					});
-				}
-				if (lobby.members.length < lobby.minPlayers) {
+				if (lobby.members.length < lobby.minPlayers)
 					throw new BameError({
 						code: 'NOT_ENOUGH_PLAYERS',
 						message: `Need at least ${lobby.minPlayers} players to start (currently ${lobby.members.length})`,
 						params: { min: lobby.minPlayers, current: lobby.members.length },
 					});
-				}
-				if (lobby.members.length > lobby.maxPlayers) {
+				if (lobby.members.length > lobby.maxPlayers)
 					throw new BameError({
 						code: 'TOO_MANY_PLAYERS',
 						message: `Lobby exceeds maximum players (${lobby.maxPlayers})`,
 						params: { max: lobby.maxPlayers, current: lobby.members.length },
 					});
-				}
-				if (!lobby.members.every((m) => m.ready)) {
+				if (!lobby.members.every((m) => m.ready))
 					throw new BameError({
 						code: 'PLAYERS_NOT_READY',
 						message: 'Not all players are ready',
 					});
-				}
 
 				const game = requireGame(lobby.game);
 				const matchId = (await storage.get<Match>('matches', lobby.id))
@@ -707,53 +547,19 @@ export const createLobbiesService = (
 						seed: input.seed,
 					},
 				);
-
 				match.lobbyId = lobby.id;
 
-				const updatedLobby: Lobby = {
-					...lobby,
-					version: lobby.version + 1,
-					status: 'started',
-					matchId: match.id,
-					updatedAt: Date.now(),
-				};
-
-				// CAS update lobby first so concurrent start calls cannot both succeed
-				try {
-					await storage.commit([
-						{
-							type: 'update',
-							collection: 'lobbies',
-							doc: updatedLobby,
-							expectedVersion: lobby.version,
-						},
-						{ type: 'create', collection: 'matches', doc: match },
-					]);
-				} catch (error) {
-					if (
-						error instanceof VersionConflictError &&
-						attempt < MAX_CAS_RETRIES - 1
-					)
-						continue;
-					throw error;
-				}
-
-				await realtime.publish(lobbyChannel(lobby.id), updatedLobby);
-				for (const player of match.players) {
-					const view = viewFor(game, match, player.id);
+				// The lobby CAS and match creation commit together, so concurrent starts cannot both succeed.
+				await save(lobby, { ...lobby, status: 'started', matchId: match.id }, [
+					{ type: 'create', collection: 'matches', doc: match },
+				]);
+				for (const player of match.players)
 					await realtime.publish(matchPlayerChannel(match.id, player.id), {
 						version: match.version,
-						view,
+						view: viewFor(game, match, player.id),
 					});
-				}
-
 				return match;
-			}
-			throw new BameError({
-				code: 'CONFLICT',
-				message: 'Concurrent lobby start',
-			});
-		},
+			}, 'Concurrent lobby start'),
 
 		subscribe(
 			lobbyId: string,

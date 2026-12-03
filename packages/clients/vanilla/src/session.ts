@@ -1,4 +1,4 @@
-import type { BameRuntime, TurnState } from '@bame/core';
+import { awaitingPlayers, type BameRuntime, type TurnState } from '@bame/core';
 import { createListenerSet, type ReadableStore } from './internal.js';
 
 export interface SessionSeat<TProfile = unknown> {
@@ -54,10 +54,7 @@ export function resolveBotActor(
 	aiPlayers: ReadonlySet<string>,
 ): string | undefined {
 	if (!turn || aiPlayers.size === 0) return undefined;
-	if (turn.waitingFor?.length) {
-		return turn.waitingFor.find((playerId) => aiPlayers.has(playerId));
-	}
-	return aiPlayers.has(turn.currentPlayerId) ? turn.currentPlayerId : undefined;
+	return awaitingPlayers(turn).find((playerId) => aiPlayers.has(playerId));
 }
 
 export interface BotTurnContext<TView, TProfile = unknown> {

@@ -1,3 +1,5 @@
+import { isMatchPlayer } from '../engine/runner.js';
+import { isLobbyMember } from './lobbies.js';
 import { requestScope } from './request-scope.js';
 import { BameTransportError } from './transport-error.js';
 
@@ -11,6 +13,7 @@ import type {
 	MoveMap,
 } from '../engine/index.js';
 import type { Unsubscribe, VersionedSnapshot } from '../store/index.js';
+import { omitUndefined } from '../store/index.js';
 import type { SubscriptionOptions } from '../store/types.js';
 import { bestEffort } from './errors.js';
 import {
@@ -110,6 +113,21 @@ export type RpcAction =
 export type AllowedOriginsOption =
 	| readonly string[]
 	| ((origin: string, request: Request) => boolean | Promise<boolean>);
+
+/**
+ * Credentialed CORS response headers for an origin already accepted by
+ * `isOriginPermitted`, for endpoints served beside the Bame handler.
+ */
+export function setCorsHeaders(headers: Headers, origin: string): void {
+	headers.set('Access-Control-Allow-Origin', origin);
+	headers.set('Vary', 'Origin');
+	headers.set('Access-Control-Allow-Credentials', 'true');
+	headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+	headers.set(
+		'Access-Control-Allow-Headers',
+		'Content-Type, Authorization, Accept',
+	);
+}
 
 export async function isOriginPermitted(
 	request: Request,
@@ -234,7 +252,7 @@ export const createBameHandler = (
 	) => {
 		const match = await bame.storage.get<Match>('matches', id);
 		if (!match) return fail(404, 'NOT_FOUND', 'Match not found');
-		if (user && match.players.some((p) => p.id === user)) return user;
+		if (isMatchPlayer(match, user)) return user;
 		if (await options.canSpectate?.({ request: req, userId: user, match }))
 			return null;
 		return fail(403, 'FORBIDDEN', 'Forbidden: match membership required');
@@ -256,14 +274,14 @@ export const createBameHandler = (
 		if (kind === 'match') {
 			const match = await bame.storage.get<Match>('matches', resource);
 			if (!match) return fail(404, 'NOT_FOUND', 'Match not found');
-			if (!match.players.some((p) => p.id === user))
+			if (!isMatchPlayer(match, user))
 				fail(403, 'FORBIDDEN', 'Forbidden: match membership required');
 			return user;
 		}
 		if (kind === 'lobby') {
 			const lobby = await bame.storage.get<Lobby>('lobbies', resource);
 			if (!lobby) return fail(404, 'NOT_FOUND', 'Lobby not found');
-			if (!lobby.members.some((m) => m.userId === user))
+			if (!isLobbyMember(lobby, user))
 				fail(403, 'FORBIDDEN', 'Forbidden: lobby membership required');
 			return user;
 		}
@@ -283,51 +301,19 @@ export const createBameHandler = (
 			if (action.method === 'get') {
 				const user = await identity(req, action.args[1], false);
 				const lobby = await bame.storage.get<Lobby>('lobbies', action.args[0]);
-				if (
-					lobby &&
-					!lobby.isPublic &&
-					!lobby.members.some((m) => m.userId === user)
-				)
+				if (lobby && !lobby.isPublic && !isLobbyMember(lobby, user))
 					fail(403, 'FORBIDDEN', 'Forbidden: private lobby');
 				return lobbyView(lobby);
 			}
 			const input = action.args[0];
 			const user = await identity(req, input.userId);
 			const trusted = { ...input, userId: user as string };
-			switch (action.method) {
-				case 'create':
-					return lobbyView(
-						await bame.lobbies.create(trusted as CreateLobbyInput),
-					);
-				case 'join':
-					return lobbyView(await bame.lobbies.join(trusted as JoinLobbyInput));
-				case 'joinByCode':
-					return lobbyView(
-						await bame.lobbies.joinByCode(trusted as JoinLobbyByCodeInput),
-					);
-				case 'setReady':
-					return lobbyView(
-						await bame.lobbies.setReady(trusted as SetReadyInput),
-					);
-				case 'leave':
-					return lobbyView(
-						await bame.lobbies.leave(trusted as LeaveLobbyInput),
-					);
-				case 'kick':
-					return lobbyView(await bame.lobbies.kick(trusted as KickLobbyInput));
-				case 'close':
-					return lobbyView(
-						await bame.lobbies.close(trusted as CloseLobbyInput),
-					);
-				case 'rematch':
-					return lobbyView(
-						await bame.lobbies.rematch(trusted as RematchLobbyInput),
-					);
-				case 'start': {
-					const match = await bame.lobbies.start(trusted as StartLobbyInput);
-					return bame.matches.get(match.id, user);
-				}
+			if (action.method === 'start') {
+				const match = await bame.lobbies.start(trusted as StartLobbyInput);
+				return bame.matches.get(match.id, user);
 			}
+			// Every other lobby write takes the trusted input and returns a snapshot.
+			return lobbyView(await bame.lobbies[action.method](trusted as never));
 		}
 		if (action.service === 'matches') {
 			if (action.method === 'get') {
@@ -428,9 +414,7 @@ export const createBameHandler = (
 							buildId: serverVersion.buildId,
 							version: serverVersion.version,
 							...(serverVersion.commit ? { commit: serverVersion.commit } : {}),
-							...(serverVersion.dirty !== undefined
-								? { dirty: serverVersion.dirty }
-								: {}),
+							...omitUndefined({ dirty: serverVersion.dirty }),
 							label: serverVersion.label,
 						}
 					: { buildId: null },
@@ -525,10 +509,7 @@ export const createBameHandler = (
 					if (lobby) {
 						const current = await bame.storage.get<Lobby>('lobbies', resource);
 						if (!current) return fail(404, 'NOT_FOUND', 'Lobby not found');
-						if (
-							!current.isPublic &&
-							!current.members.some((m) => m.userId === user)
-						)
+						if (!current.isPublic && !isLobbyMember(current, user))
 							fail(403, 'FORBIDDEN', 'Forbidden private lobby');
 						if (user) entry.presenceUserId = user;
 					}
@@ -781,17 +762,7 @@ export const createBameHandler = (
 			response.headers.set('X-Bame-Version', serverVersion.buildId);
 		}
 		if (origin) {
-			response.headers.set('Access-Control-Allow-Origin', origin);
-			response.headers.set('Vary', 'Origin');
-			response.headers.set('Access-Control-Allow-Credentials', 'true');
-			response.headers.set(
-				'Access-Control-Allow-Methods',
-				'GET, POST, OPTIONS',
-			);
-			response.headers.set(
-				'Access-Control-Allow-Headers',
-				'Content-Type, Authorization, Accept',
-			);
+			setCorsHeaders(response.headers, origin);
 			if (serverVersion) {
 				const exposed = response.headers.get('Access-Control-Expose-Headers');
 				if (!exposed) {
@@ -1165,12 +1136,24 @@ const createScopedBameClient = (
 			[...group.subs.values()].filter((s) =>
 				channel ? s.channel === channel : channelSet.has(s.channel),
 			);
-		const notifySubsError = (err: unknown, channel?: string) => {
-			for (const sub of matchingSubs(channel)) {
+		/** Report `err` to matching subscribers; `remove` drops them first (access ended). */
+		const notifySubsError = (
+			err: unknown,
+			channel?: string,
+			{ remove = false } = {},
+		) => {
+			const targets = matchingSubs(channel);
+			if (remove) for (const sub of targets) group.subs.delete(sub.id);
+			for (const sub of targets) {
 				try {
 					sub.subscription?.onError?.(err);
 				} catch {}
 			}
+		};
+		/** Fatal stream-level failure: drop every subscriber of this stream and stop it. */
+		const endStream = (err: unknown) => {
+			notifySubsError(err, undefined, { remove: true });
+			if (group.activeStream === activeStream) group.activeStream = undefined;
 		};
 
 		void (async () => {
@@ -1194,22 +1177,15 @@ const createScopedBameClient = (
 						const details = (await scope.run(() =>
 							response.json().catch(() => ({})),
 						)) as { error?: string; code?: string };
-						const err = new BameTransportError(
-							details?.error ?? 'Subscription denied',
-							undefined,
-							details?.code ?? httpCode(response.status),
-							undefined,
-							response.status,
+						endStream(
+							new BameTransportError(
+								details?.error ?? 'Subscription denied',
+								undefined,
+								details?.code ?? httpCode(response.status),
+								undefined,
+								response.status,
+							),
 						);
-						const targets = matchingSubs();
-						for (const sub of targets) group.subs.delete(sub.id);
-						for (const sub of targets) {
-							try {
-								sub.subscription?.onError?.(err);
-							} catch {}
-						}
-						if (group.activeStream === activeStream)
-							group.activeStream = undefined;
 						return;
 					}
 					if (!response.ok || !response.body) {
@@ -1246,32 +1222,20 @@ const createScopedBameClient = (
 										details.code,
 									)
 								: new Error(`Channel interrupted (${details.code})`);
-							for (const sub of matchingSubs(details.channel)) {
-								if (fatal) group.subs.delete(sub.id);
-								try {
-									sub.subscription?.onError?.(err);
-								} catch {}
-							}
+							notifySubsError(err, details.channel, { remove: fatal });
 							if (fatal) scheduleSync(group);
 							continue;
 						}
 						if (event.event === 'error') {
 							const details = JSON.parse(event.data) as { code: string };
 							if (fatalCodes.has(details.code)) {
-								const err = new BameTransportError(
-									'Subscription access ended',
-									undefined,
-									details.code,
+								endStream(
+									new BameTransportError(
+										'Subscription access ended',
+										undefined,
+										details.code,
+									),
 								);
-								const targets = matchingSubs();
-								for (const sub of targets) group.subs.delete(sub.id);
-								for (const sub of targets) {
-									try {
-										sub.subscription?.onError?.(err);
-									} catch {}
-								}
-								if (group.activeStream === activeStream)
-									group.activeStream = undefined;
 								return;
 							}
 							throw new Error('Stream interrupted');
@@ -1310,15 +1274,19 @@ const createScopedBameClient = (
 		return activeStream;
 	};
 
+	/** Stop a group's stream and forget the group. */
+	const disposeGroup = (group: ChannelGroup) => {
+		group.activeStream?.abort();
+		group.activeStream = undefined;
+		options.signal?.removeEventListener('abort', group.onClientAbort);
+		if (streamGroups.get(group.identityKey) === group)
+			streamGroups.delete(group.identityKey);
+	};
+
 	const syncGroup = (group: ChannelGroup) => {
 		group.syncScheduled = false;
 		if (options.signal?.aborted || group.subs.size === 0) {
-			group.activeStream?.abort();
-			group.activeStream = undefined;
-			options.signal?.removeEventListener('abort', group.onClientAbort);
-			if (streamGroups.get(group.identityKey) === group) {
-				streamGroups.delete(group.identityKey);
-			}
+			disposeGroup(group);
 			return;
 		}
 		const channels = [
@@ -1363,12 +1331,8 @@ const createScopedBameClient = (
 				subs: new Map(),
 				syncScheduled: false,
 				onClientAbort: () => {
-					created.activeStream?.abort();
-					created.activeStream = undefined;
+					disposeGroup(created);
 					created.subs.clear();
-					if (streamGroups.get(identityKey) === created) {
-						streamGroups.delete(identityKey);
-					}
 				},
 			};
 			options.signal?.addEventListener('abort', created.onClientAbort, {
@@ -1389,12 +1353,7 @@ const createScopedBameClient = (
 		return () => {
 			targetGroup.subs.delete(id);
 			if (targetGroup.subs.size === 0) {
-				targetGroup.activeStream?.abort();
-				targetGroup.activeStream = undefined;
-				options.signal?.removeEventListener('abort', targetGroup.onClientAbort);
-				if (streamGroups.get(identityKey) === targetGroup) {
-					streamGroups.delete(identityKey);
-				}
+				disposeGroup(targetGroup);
 				return;
 			}
 			scheduleSync(targetGroup);

@@ -1,4 +1,5 @@
 import type { BameRuntime, PresenceEntry, PresenceStatus } from '@bame/core';
+import { browserDocument, browserWindow, listen } from './browser.js';
 import { createListenerSet, type ReadableStore } from './internal.js';
 
 export interface PresenceStoreOptions {
@@ -129,14 +130,11 @@ export function createPresenceStore(
 				.report({ scope, userId, status: 'offline' })
 				.catch(() => {});
 		};
-		if (typeof document !== 'undefined') {
-			document.addEventListener('visibilitychange', onVisibility);
-		}
-		if (typeof window !== 'undefined') {
-			window.addEventListener('focus', onVisibility);
-			window.addEventListener('blur', onVisibility);
-			window.addEventListener('pagehide', onPageHide);
-		}
+		const listeners = [
+			listen(browserDocument(), 'visibilitychange', onVisibility),
+			listen(browserWindow(), ['focus', 'blur'], onVisibility),
+			listen(browserWindow(), 'pagehide', onPageHide),
+		];
 
 		const heartbeat = setInterval(() => {
 			pushStatus(currentWindowPresence());
@@ -163,14 +161,7 @@ export function createPresenceStore(
 			cancelled = true;
 			clearInterval(heartbeat);
 			unsub();
-			if (typeof document !== 'undefined') {
-				document.removeEventListener('visibilitychange', onVisibility);
-			}
-			if (typeof window !== 'undefined') {
-				window.removeEventListener('focus', onVisibility);
-				window.removeEventListener('blur', onVisibility);
-				window.removeEventListener('pagehide', onPageHide);
-			}
+			for (const stop of listeners) stop();
 			void presence
 				.report({ scope, userId, status: 'offline' })
 				.catch(() => {});

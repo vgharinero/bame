@@ -14,7 +14,9 @@ import {
 	type MoveCheck,
 	type MoveResult,
 	type MovesOf,
+	omitUndefined,
 	type StateOf,
+	startLobbyMatch,
 	type TurnState,
 	type Unsubscribe,
 	type ViewOf,
@@ -25,17 +27,13 @@ import {
 	createListenerSet,
 	isAbortError,
 	type ReadableStore,
+	randomUuid,
+	startPolling,
 	toErrorFailure,
 	withAbortSignal,
 } from './internal.js';
 
 const DEFAULT_SLOW_ACTING_MS = 350;
-
-function nextRequestId(): string | undefined {
-	return typeof globalThis.crypto?.randomUUID === 'function'
-		? globalThis.crypto.randomUUID()
-		: undefined;
-}
 
 export interface MatchStoreSnapshot<TView = unknown> {
 	matchId: string | null;
@@ -129,7 +127,7 @@ export function createMatchStore<
 	let generation = 0;
 	let activeFeed: MatchFeed<MatchView<TView>> | null = null;
 	let unsubRealtime: Unsubscribe | null = null;
-	let pollTimer: ReturnType<typeof setTimeout> | null = null;
+	let stopPolling: (() => void) | null = null;
 	let fetchController: AbortController | null = null;
 	let slowTimer: ReturnType<typeof setTimeout> | null = null;
 	let moveLease = false;
@@ -177,10 +175,8 @@ export function createMatchStore<
 	const clearSubscription = () => {
 		unsubRealtime?.();
 		unsubRealtime = null;
-		if (pollTimer) {
-			clearTimeout(pollTimer);
-			pollTimer = null;
-		}
+		stopPolling?.();
+		stopPolling = null;
 		fetchController?.abort();
 		fetchController = null;
 		clearSlowTimer();
@@ -271,20 +267,17 @@ export function createMatchStore<
 		void feed.refetch().catch(onFailure);
 
 		if (pollIntervalMs > 0) {
-			const schedulePoll = () => {
-				pollTimer = setTimeout(async () => {
-					if (!isCurrent()) return;
+			stopPolling = startPolling(
+				pollIntervalMs,
+				async () => {
 					try {
 						await feed.refetch();
 					} catch (err) {
-						if (isCurrent() && !view) {
-							onFailure(err);
-						}
+						if (isCurrent() && !view) onFailure(err);
 					}
-					if (isCurrent()) schedulePoll();
-				}, pollIntervalMs);
-			};
-			schedulePoll();
+				},
+				isCurrent,
+			);
 		}
 	};
 
@@ -418,8 +411,7 @@ export function createMatchStore<
 								matchId,
 								move: prop,
 								args,
-								...(expectedVersion !== undefined ? { expectedVersion } : {}),
-								...(nextRequestId() ? { requestId: nextRequestId() } : {}),
+								...omitUndefined({ expectedVersion, requestId: randomUuid() }),
 							}),
 						`Move "${prop}" failed`,
 					);
@@ -639,18 +631,10 @@ export function createLocalMatchStore<
 
 		startPromise = (async () => {
 			try {
-				const host = players[0];
-				const lobby = await bame.lobbies.create({
-					userId: host,
+				const started = (await startLobbyMatch(bame.lobbies, {
 					game: game.name,
+					players,
 					config: options.config,
-				});
-				for (const player of players.slice(1)) {
-					await bame.lobbies.join({ userId: player, lobbyId: lobby.id });
-				}
-				const started = (await bame.lobbies.start({
-					userId: host,
-					lobbyId: lobby.id,
 				})) as MatchView<ViewOf<TGame>>;
 				if (!disposed) {
 					const seat = autoSwitchSeat

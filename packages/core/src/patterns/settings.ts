@@ -1,3 +1,4 @@
+import { omitUndefined } from '../store/json.js';
 import type { Text } from './messages.js';
 import type {
 	InferSchemaInput,
@@ -86,6 +87,30 @@ export interface NumberFieldOptions {
 }
 
 /** Build a numeric field with synchronized schema bounds and UI metadata. */
+/** Issue for `n` outside `[min, max]` (either bound optional). */
+function boundsIssue(
+	n: number,
+	min: number | undefined,
+	max: number | undefined,
+	label: string,
+): { issues: StandardSchemaIssue[] } | undefined {
+	if (min !== undefined && n < min)
+		return { issues: [{ message: `Expected ${label} >= ${min}` }] };
+	if (max !== undefined && n > max)
+		return { issues: [{ message: `Expected ${label} <= ${max}` }] };
+	return undefined;
+}
+
+/** Prefix nested issues with the parent's path segment. */
+const nestIssues = (
+	issues: readonly StandardSchemaIssue[],
+	segment: PropertyKey,
+): StandardSchemaIssue[] =>
+	issues.map((issue) => ({
+		message: issue.message,
+		path: [segment, ...(issue.path ?? [])],
+	}));
+
 export function numberField({
 	min = 0,
 	max,
@@ -101,22 +126,14 @@ export function numberField({
 		if (integer && !Number.isSafeInteger(value)) {
 			return { issues: [{ message: 'Expected a safe integer' }] };
 		}
-		if (min !== undefined && value < min) {
-			return { issues: [{ message: `Expected value >= ${min}` }] };
-		}
-		if (max !== undefined && value > max) {
-			return { issues: [{ message: `Expected value <= ${max}` }] };
-		}
-		return { value };
+		return boundsIssue(value, min, max, 'value') ?? { value };
 	});
 
 	return {
 		type: 'number' as const,
-		...(min === undefined ? {} : { min }),
-		...(max === undefined ? {} : { max }),
+		...omitUndefined({ min, max }),
 		integer,
-		...(resolvedStep === undefined ? {} : { step: resolvedStep }),
-		...(unit === undefined ? {} : { unit }),
+		...omitUndefined({ step: resolvedStep, unit }),
 		schema,
 	};
 }
@@ -150,16 +167,13 @@ export function textField({
 		if (typeof value !== 'string') {
 			return { issues: [{ message: 'Expected a string' }] };
 		}
-		if (value.length < minLength) {
-			return {
-				issues: [{ message: `Expected length >= ${minLength}` }],
-			};
-		}
-		if (maxLength !== undefined && value.length > maxLength) {
-			return {
-				issues: [{ message: `Expected length <= ${maxLength}` }],
-			};
-		}
+		const lengthIssue = boundsIssue(
+			value.length,
+			minLength,
+			maxLength,
+			'length',
+		);
+		if (lengthIssue) return lengthIssue;
 		if (pattern && !pattern.test(value)) {
 			return { issues: [{ message: 'Value does not match required pattern' }] };
 		}
@@ -225,16 +239,13 @@ export function listField<
 		if (!Array.isArray(value)) {
 			return { issues: [{ message: 'Expected an array' }] };
 		}
-		if (value.length < minLength) {
-			return {
-				issues: [{ message: `Expected at least ${minLength} item(s)` }],
-			};
-		}
-		if (maxLength !== undefined && value.length > maxLength) {
-			return {
-				issues: [{ message: `Expected at most ${maxLength} item(s)` }],
-			};
-		}
+		const lengthIssue = boundsIssue(
+			value.length,
+			minLength,
+			maxLength,
+			'item count',
+		);
+		if (lengthIssue) return lengthIssue;
 		const output: TOutput[] = [];
 		const issues: StandardSchemaIssue[] = [];
 		for (let i = 0; i < value.length; i++) {
@@ -242,12 +253,7 @@ export function listField<
 			if (itemSchema) {
 				const parsed = safeParseSchema(itemSchema, item);
 				if (parsed.issues) {
-					for (const issue of parsed.issues) {
-						issues.push({
-							message: issue.message,
-							path: [i, ...(issue.path ?? [])],
-						});
-					}
+					issues.push(...nestIssues(parsed.issues, i));
 					continue;
 				}
 				output.push(parsed.value as TOutput);
@@ -365,12 +371,7 @@ export function defineSettings<const T extends Record<string, SettingInput>>(
 			}
 			const parsed = safeParseSchema(fieldSchema, rawValue);
 			if (parsed.issues) {
-				for (const issue of parsed.issues) {
-					issues.push({
-						message: issue.message,
-						path: [key, ...(issue.path ?? [])],
-					});
-				}
+				issues.push(...nestIssues(parsed.issues, key));
 				continue;
 			}
 			if (hasKey || parsed.value !== undefined) {
@@ -501,7 +502,7 @@ function describeFields(
 			...(note?.description !== undefined
 				? { description: note.description }
 				: {}),
-			...(note?.readOnly !== undefined ? { readOnly: note.readOnly } : {}),
+			...omitUndefined({ readOnly: note?.readOnly }),
 			value: Object.hasOwn(resolvedValues, id)
 				? (resolvedValues[id] ?? null)
 				: null,
@@ -545,10 +546,10 @@ export function describeConfiguration(
 				: {};
 			return {
 				id: module.id,
-				...(module.name !== undefined ? { name: module.name } : {}),
-				...(module.description !== undefined
-					? { description: module.description }
-					: {}),
+				...omitUndefined({
+					name: module.name,
+					description: module.description,
+				}),
 				fields,
 				values,
 			};

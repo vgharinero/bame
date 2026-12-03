@@ -1,6 +1,6 @@
 # @bame/storage-supabase
 
-**Supabase Postgres storage and Realtime pub/sub adapters for [Bame](../../README.md).**
+**Supabase Postgres storage and Realtime pub/sub adapters for [Bame](../../../README.md).**
 
 Provides optimistic concurrency control (`expectedVersion` checks) backed by Postgres and low-latency broadcast channels via Supabase Realtime.
 
@@ -84,4 +84,4 @@ export const { GET, POST } = createBameHandler(bame, {
 
 ## License
 
-[MIT](../../LICENSE)
+[MIT](../../../LICENSE)

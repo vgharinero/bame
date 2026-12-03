@@ -1,15 +1,16 @@
 import type { PresenceStatus } from '@bame/core';
-import { createPresenceStore } from '@bame/vanilla';
+import {
+	createPresenceStore,
+	type PartialKeys,
+	type PresenceStoreOptions,
+} from '@bame/vanilla';
 import { useBame } from './provider.js';
 import { useVanillaStore } from './use-store.js';
 
-export interface UsePresenceOptions {
-	userId?: string;
-	enabled?: boolean;
-	heartbeatMs?: number;
-	/** Optional roster IDs pre-populated as `'offline'` when absent from live presence. */
-	playerIds?: readonly string[];
-}
+export type UsePresenceOptions = PartialKeys<
+	Omit<PresenceStoreOptions, 'scope'>,
+	'userId'
+>;
 
 /**
  * Publish heartbeat presence updates for the active user and return a live

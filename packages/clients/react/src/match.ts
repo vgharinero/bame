@@ -10,16 +10,22 @@ import type {
 import {
 	type BoundMoves,
 	type ConnectionState,
+	type CreateLocalMatchStoreOptions,
+	type CreateMatchStoreOptions,
 	createLocalMatchStore,
 	createMatchesListStore,
 	createMatchStore,
 	createMoveActionStore,
+	type LocalMatchStoreSnapshot,
 	type MatchResultSummary,
+	type MatchStore,
+	type MatchStoreSnapshot,
 	type MoveActionResult,
 	type MoveActionStoreOptions,
+	type PartialKeys,
 	resolveMatchResult,
 } from '@bame/vanilla';
-import { useCallback, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useKeepAwake, useWakeLock } from './browser.js';
 import { useBame } from './provider.js';
 import { useVanillaStore } from './use-store.js';
@@ -28,6 +34,7 @@ export type {
 	BoundMoves,
 	ConnectionState,
 	MatchResultSummary,
+	MatchStore,
 	MoveActionResult,
 };
 export { resolveMatchResult };
@@ -41,14 +48,41 @@ function staleMatchResult(): MoveResult {
 	};
 }
 
-export interface UseMatchOptions {
-	userId?: string;
-	pollIntervalMs?: number | false;
-	slowActingMs?: number;
-	autoSwitchSeat?: boolean;
-	keepAwake?: boolean;
-	onUserIdChange?: (userId: string) => void;
+/**
+ * Match snapshot fields as a hook returns them. While the store still serves a
+ * previous match or seat (`stale`), every field reads as the neutral `pending`
+ * state so components never render another seat's view.
+ */
+function matchFields<TView>(
+	snapshot: MatchStoreSnapshot<TView>,
+	stale: boolean,
+	pending: { loading: boolean; connection: ConnectionState },
+) {
+	if (!stale) return snapshot;
+	return {
+		...snapshot,
+		view: null,
+		state: null,
+		turn: null,
+		status: null,
+		result: undefined,
+		isMyTurn: false,
+		isWaitingForMe: false,
+		acting: false,
+		slowActing: false,
+		error: null,
+		errorDetails: null,
+		...pending,
+	} satisfies MatchStoreSnapshot<TView>;
 }
+
+export type UseMatchOptions = PartialKeys<
+	Omit<CreateMatchStoreOptions, 'matchId'>,
+	'userId'
+> & {
+	/** Hold a screen wake lock while the match is active (default `true`). */
+	keepAwake?: boolean;
+};
 
 /**
  * Subscribe to a live match, track turn/connection status, and expose typed moves.
@@ -105,75 +139,47 @@ export const useMatch = <
 	);
 
 	const capturedMatchId = matchId ?? null;
-	const scopeMismatch =
+	const stale =
 		snapshot.userId !== userId || snapshot.matchId !== capturedMatchId;
-	const view = scopeMismatch ? null : snapshot.view;
 
-	const moves = useMemo(
-		() =>
-			new Proxy(
+	// Actions issued after the hook moved to another match/seat must not reach the old one.
+	const { moves, undo, forfeit } = useMemo(() => {
+		const guard =
+			<TArgs extends unknown[]>(
+				action: (...args: TArgs) => Promise<MoveResult>,
+			) =>
+			(...args: TArgs): Promise<MoveResult> => {
+				const current = store.getSnapshot();
+				return current.matchId !== capturedMatchId || current.userId !== userId
+					? Promise.resolve(staleMatchResult())
+					: action(...args);
+			};
+		const bound = store.moves as unknown as Record<
+			string,
+			(...args: unknown[]) => Promise<MoveResult>
+		>;
+		return {
+			moves: new Proxy(
 				{},
 				{
-					get: (_target, prop) => {
-						if (typeof prop !== 'string') return undefined;
-						return (...args: unknown[]) => {
-							const current = store.getSnapshot();
-							if (
-								current.matchId !== capturedMatchId ||
-								current.userId !== userId
-							) {
-								return Promise.resolve(staleMatchResult());
-							}
-							const fn = (
-								store.moves as unknown as Record<
-									string,
-									(...a: unknown[]) => Promise<MoveResult>
-								>
-							)[prop];
-							return fn(...args);
-						};
-					},
+					get: (_target, prop) =>
+						typeof prop === 'string'
+							? guard((...args: unknown[]) => bound[prop](...args))
+							: undefined,
 				},
 			) as BoundMoves<MovesOf<TGame>, ViewOf<TGame>>,
-		[store, capturedMatchId, userId],
-	);
-
-	const undo = useCallback(() => {
-		const current = store.getSnapshot();
-		if (current.matchId !== capturedMatchId || current.userId !== userId) {
-			return Promise.resolve(staleMatchResult());
-		}
-		return store.undo();
-	}, [store, capturedMatchId, userId]);
-
-	const forfeit = useCallback(() => {
-		const current = store.getSnapshot();
-		if (current.matchId !== capturedMatchId || current.userId !== userId) {
-			return Promise.resolve(staleMatchResult());
-		}
-		return store.forfeit();
+			undo: guard(() => store.undo()),
+			forfeit: guard(() => store.forfeit()),
+		};
 	}, [store, capturedMatchId, userId]);
 
 	return {
+		...matchFields(snapshot as MatchStoreSnapshot<ViewOf<TGame>>, stale, {
+			loading: Boolean(capturedMatchId),
+			connection: capturedMatchId ? 'connecting' : 'disconnected',
+		}),
 		matchId: capturedMatchId,
 		userId,
-		view,
-		state: (view?.state ?? null) as ViewOf<TGame> | null,
-		turn: view?.turn ?? null,
-		status: view?.status ?? null,
-		result: view?.result,
-		isMyTurn: scopeMismatch ? false : snapshot.isMyTurn,
-		isWaitingForMe: scopeMismatch ? false : snapshot.isWaitingForMe,
-		loading: scopeMismatch ? Boolean(capturedMatchId) : snapshot.loading,
-		acting: scopeMismatch ? false : snapshot.acting,
-		slowActing: scopeMismatch ? false : snapshot.slowActing,
-		error: scopeMismatch ? null : snapshot.error,
-		errorDetails: scopeMismatch ? null : snapshot.errorDetails,
-		connection: scopeMismatch
-			? capturedMatchId
-				? 'connecting'
-				: 'disconnected'
-			: snapshot.connection,
 		moves,
 		canMove: store.canMove,
 		checkMove: store.checkMove,
@@ -184,15 +190,10 @@ export const useMatch = <
 	};
 };
 
-export interface UseLocalMatchOptions<TConfig = unknown> {
-	players?: readonly string[];
-	config?: TConfig;
-	autoStart?: boolean;
-	autoSwitchSeat?: boolean;
-	pollIntervalMs?: number | false;
-	slowActingMs?: number;
-	onUserIdChange?: (userId: string) => void;
-}
+export type UseLocalMatchOptions<TConfig = unknown> = Omit<
+	CreateLocalMatchStoreOptions<TConfig>,
+	'userId'
+>;
 
 /**
  * Turnkey local match hook for singleplayer and hotseat multiplayer games.
@@ -231,26 +232,13 @@ export const useLocalMatch = <
 		[userId],
 	);
 
-	const scopeMismatch = snapshot.userId !== userId;
-	const view = scopeMismatch ? null : snapshot.view;
-
 	return {
-		matchId: snapshot.matchId,
+		...matchFields(
+			snapshot as LocalMatchStoreSnapshot<ViewOf<TGame>>,
+			snapshot.userId !== userId,
+			{ loading: true, connection: 'connecting' },
+		),
 		userId,
-		view,
-		state: (view?.state ?? null) as ViewOf<TGame> | null,
-		turn: view?.turn ?? null,
-		status: view?.status ?? null,
-		result: view?.result,
-		isMyTurn: scopeMismatch ? false : snapshot.isMyTurn,
-		isWaitingForMe: scopeMismatch ? false : snapshot.isWaitingForMe,
-		loading: scopeMismatch ? true : snapshot.loading,
-		starting: snapshot.starting,
-		acting: scopeMismatch ? false : snapshot.acting,
-		slowActing: scopeMismatch ? false : snapshot.slowActing,
-		error: scopeMismatch ? null : snapshot.error,
-		errorDetails: scopeMismatch ? null : snapshot.errorDetails,
-		connection: scopeMismatch ? 'connecting' : snapshot.connection,
 		moves: store.moves,
 		canMove: store.canMove,
 		checkMove: store.checkMove,
@@ -282,10 +270,7 @@ export const useMatchesList = (filter?: ListMatchesFilter) => {
 	);
 
 	return {
-		matches: snapshot.matches,
-		loading: snapshot.loading,
-		error: snapshot.error,
-		errorDetails: snapshot.errorDetails,
+		...snapshot,
 		refresh: store.refresh,
 	};
 };
@@ -306,10 +291,7 @@ export function useMoveAction(
 	);
 
 	return {
-		pending: snapshot.pending,
-		slowPending: snapshot.slowPending,
-		error: snapshot.error,
-		errorDetails: snapshot.errorDetails,
+		...snapshot,
 		clearError: store.clearError,
 		run: store.run,
 	};

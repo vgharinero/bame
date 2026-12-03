@@ -10,6 +10,7 @@ import {
 	type ZoomLimits,
 	zoomCamera,
 } from './camera.js';
+import { attachListeners } from './listeners.js';
 
 export type WheelZoomMode = 'always' | 'modifier' | false;
 
@@ -450,36 +451,26 @@ export function attachBoardGestures(
 		},
 	});
 
-	host.addEventListener('pointerdown', onPointerDown);
-	host.addEventListener('pointermove', onPointerMove);
-	host.addEventListener('pointerup', onPointerEnd);
-	host.addEventListener('pointercancel', onPointerEnd);
-	host.addEventListener('lostpointercapture', onPointerEnd);
-	host.addEventListener('pointerleave', onPointerLeave);
-	host.addEventListener('contextmenu', onContextMenu);
-	host.addEventListener('click', onClickCapture, true);
-	host.addEventListener('wheel', onWheel, { passive: false });
-	host.addEventListener('keydown', onKeyDown);
-	win?.addEventListener('pointermove', onPointerMove);
-	win?.addEventListener('pointerup', onPointerEnd);
-	win?.addEventListener('pointercancel', onPointerEnd);
+	const detachListeners = attachListeners([
+		[host, 'pointerdown', onPointerDown],
+		[host, 'pointermove', onPointerMove],
+		[host, 'pointerup', onPointerEnd],
+		[host, 'pointercancel', onPointerEnd],
+		[host, 'lostpointercapture', onPointerEnd],
+		[host, 'pointerleave', onPointerLeave],
+		[host, 'contextmenu', onContextMenu],
+		[host, 'click', onClickCapture, { capture: true }],
+		[host, 'wheel', onWheel, { passive: false }],
+		[host, 'keydown', onKeyDown],
+		[win, 'pointermove', onPointerMove],
+		[win, 'pointerup', onPointerEnd],
+		[win, 'pointercancel', onPointerEnd],
+	]);
 
 	return () => {
 		cancelSuppressTimer();
 		clearLongPressTimer();
 		clearLongPressResetTimer();
-		host.removeEventListener('pointerdown', onPointerDown);
-		host.removeEventListener('pointermove', onPointerMove);
-		host.removeEventListener('pointerup', onPointerEnd);
-		host.removeEventListener('pointercancel', onPointerEnd);
-		host.removeEventListener('lostpointercapture', onPointerEnd);
-		host.removeEventListener('pointerleave', onPointerLeave);
-		host.removeEventListener('contextmenu', onContextMenu);
-		host.removeEventListener('click', onClickCapture, true);
-		host.removeEventListener('wheel', onWheel);
-		host.removeEventListener('keydown', onKeyDown);
-		win?.removeEventListener('pointermove', onPointerMove);
-		win?.removeEventListener('pointerup', onPointerEnd);
-		win?.removeEventListener('pointercancel', onPointerEnd);
+		detachListeners();
 	};
 }

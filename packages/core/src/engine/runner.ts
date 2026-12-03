@@ -1,4 +1,4 @@
-import { assertJson, jsonClone } from '../store/json.js';
+import { assertJson, jsonClone, omitUndefined } from '../store/json.js';
 import { BameError, type ErrorResult, errorResult } from './errors.js';
 import {
 	endTurn as createEndTurnDirective,
@@ -37,6 +37,12 @@ export type ApplyMoveOutcome<TState = unknown, TConfig = unknown> =
 	| ErrorResult;
 
 const generateId = (): string => globalThis.crypto.randomUUID();
+
+/** `true` when `userId` holds a seat in `match`. */
+export const isMatchPlayer = (
+	match: Pick<Match, 'players'>,
+	userId: string | null | undefined,
+): boolean => userId != null && match.players.some((p) => p.id === userId);
 
 export const createMatch = <
 	TState,
@@ -116,6 +122,40 @@ export const createMatch = <
 	};
 };
 
+const ELIMINATED: ErrorResult = {
+	ok: false,
+	error: 'Player has been eliminated',
+	code: 'PLAYER_ELIMINATED',
+};
+
+/** Shared precondition for every match action: active match, seated (and, by default, not eliminated) actor. */
+function checkActor<TPlayer extends { id: string }>(
+	match: {
+		status: string;
+		players: TPlayer[];
+		turn: { eliminated?: string[] };
+	},
+	userId: string,
+	{ allowEliminated = false } = {},
+): ErrorResult | { ok: true; player: TPlayer } {
+	if (match.status !== 'active')
+		return {
+			ok: false,
+			error: 'Match is already finished',
+			code: 'MATCH_FINISHED',
+		};
+	const player = match.players.find((p) => p.id === userId);
+	if (!player)
+		return {
+			ok: false,
+			error: 'You are not a player in this match',
+			code: 'NOT_A_PLAYER',
+		};
+	if (!allowEliminated && match.turn.eliminated?.includes(userId))
+		return ELIMINATED;
+	return { ok: true, player };
+}
+
 export const applyMove = <
 	TState,
 	TMoves extends MoveMap<TState>,
@@ -130,30 +170,9 @@ export const applyMove = <
 	args: MoveArgs<TMoves[K]>,
 	now: number = Date.now(),
 ): ApplyMoveOutcome<TState, TConfig> => {
-	if (match.status !== 'active') {
-		return {
-			ok: false,
-			error: 'Match is already finished',
-			code: 'MATCH_FINISHED',
-		};
-	}
-
-	const player = match.players.find((p) => p.id === userId);
-	if (!player) {
-		return {
-			ok: false,
-			error: 'You are not a player in this match',
-			code: 'NOT_A_PLAYER',
-		};
-	}
-
-	if (match.turn.eliminated?.includes(userId)) {
-		return {
-			ok: false,
-			error: 'Player has been eliminated',
-			code: 'PLAYER_ELIMINATED',
-		};
-	}
+	const actor = checkActor(match, userId);
+	if (!actor.ok) return actor;
+	const { player } = actor;
 
 	if (
 		match.rulesVersion !== (game.rulesVersion ?? '1') ||
@@ -211,7 +230,7 @@ export const applyMove = <
 		: match.turn.movesMade + 1;
 
 	// If an out-of-turn player makes an allowed out-of-turn move (e.g. accepting a trade
-	// or discarding on a 7 in Catan), keep the turn on the current turn owner by default.
+	// or a forced discard), keep the turn on the current turn owner by default.
 	let shouldEndTurn = isOutOfTurn ? false : nextMovesMade >= movesPerTurn;
 	let explicitNextPlayerId: string | undefined;
 	let nextWaitingFor: string[] | undefined = match.turn.waitingFor
@@ -317,8 +336,7 @@ export const applyMove = <
 		return {
 			ok: false,
 			error: returned.reason,
-			...(returned.code === undefined ? {} : { code: returned.code }),
-			...(returned.params === undefined ? {} : { params: returned.params }),
+			...omitUndefined({ code: returned.code, params: returned.params }),
 		};
 	}
 
@@ -532,13 +550,7 @@ export const validateMove = <
 	moveName: K,
 	args: MoveArgs<TMoves[K]>,
 ): { ok: true } | ErrorResult => {
-	if (matchOrView.turn.eliminated?.includes(userId)) {
-		return {
-			ok: false,
-			error: 'Player has been eliminated',
-			code: 'PLAYER_ELIMINATED',
-		};
-	}
+	if (matchOrView.turn.eliminated?.includes(userId)) return ELIMINATED;
 	if ('rngState' in matchOrView) {
 		const outcome = applyMove(game, matchOrView, userId, moveName, args);
 		return outcome.ok ? { ok: true } : outcome;
@@ -663,12 +675,6 @@ export const undoMove = <
 	userId: string,
 	now: number = Date.now(),
 ): ApplyMoveOutcome<TState, TConfig> => {
-	if (match.status !== 'active')
-		return {
-			ok: false,
-			error: 'Finished matches are final',
-			code: 'MATCH_FINISHED',
-		};
 	if (!game.turn?.allowUndo) {
 		return {
 			ok: false,
@@ -676,13 +682,8 @@ export const undoMove = <
 			code: 'UNDO_DISABLED',
 		};
 	}
-	if (!match.players.some((p) => p.id === userId)) {
-		return {
-			ok: false,
-			error: 'You are not a player in this match',
-			code: 'NOT_A_PLAYER',
-		};
-	}
+	const actor = checkActor(match, userId, { allowEliminated: true });
+	if (!actor.ok) return actor;
 	if (match.history.length === 0) {
 		return { ok: false, error: 'No moves to undo', code: 'NOTHING_TO_UNDO' };
 	}
@@ -723,29 +724,9 @@ export const forfeitMatch = <
 	userId: string,
 	now: number = Date.now(),
 ): ApplyMoveOutcome<TState, TConfig> => {
-	if (match.status !== 'active') {
-		return {
-			ok: false,
-			error: 'Match is already finished',
-			code: 'MATCH_FINISHED',
-		};
-	}
-	if (!match.players.some((p) => p.id === userId)) {
-		return {
-			ok: false,
-			error: 'You are not a player in this match',
-			code: 'NOT_A_PLAYER',
-		};
-	}
-
+	const actor = checkActor(match, userId);
+	if (!actor.ok) return actor;
 	const eliminated = match.turn.eliminated ?? [];
-	if (eliminated.includes(userId)) {
-		return {
-			ok: false,
-			error: 'Player has been eliminated',
-			code: 'PLAYER_ELIMINATED',
-		};
-	}
 
 	const remainingOpponents = match.players.filter(
 		(p) => p.id !== userId && !eliminated.includes(p.id),

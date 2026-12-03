@@ -1,12 +1,13 @@
-import type { BameRuntime, TurnState } from '@bame/core';
 import {
 	type BotTurnContext,
+	type BotTurnOptions,
 	createBotTurnController,
 	createLocalSessionStore,
 	createPassAndPlayStore,
 	createResponseWindowStore,
 	deriveSessionRoster,
 	type LocalSessionOptions,
+	type PartialKeys,
 	type PassAndPlayOptions,
 	type ResponseWindowOptions,
 	resolveBotActor,
@@ -111,31 +112,10 @@ export function useSessionRoster<
 	return useMemo(() => deriveSessionRoster<TSeat, TProfile>(seats), [seats]);
 }
 
-export interface UseBotTurnOptions<TView, TProfile = unknown> {
-	matchId: string | null;
-	state: TView | null;
-	turn?: TurnState | null;
-	aiPlayers?: ReadonlySet<string>;
-	/** Explicit actor ID; defaults to `resolveBotActor(turn, aiPlayers)`. */
-	actor?: string;
-	enabled: boolean;
-	/** Base think delay in ms or resolver callback (default `400`). */
-	delayMs?:
-		| number
-		| ((ctx: {
-				actor: string;
-				state: TView;
-				turn: TurnState | null;
-		  }) => number);
-	/** Speed multiplier applied to numeric/resolved delays (default `1`). */
-	speedMultiplier?: number;
-	profiles?: Readonly<Record<string, TProfile>>;
-	bame?: BameRuntime;
-	runStep: (ctx: BotTurnContext<TView, TProfile>) => Promise<void>;
-	onError?: (error: unknown) => void;
-	/** Additional dependency values that should reschedule the pending bot turn. */
-	deps?: readonly unknown[];
-}
+export type UseBotTurnOptions<TView, TProfile = unknown> = PartialKeys<
+	BotTurnOptions<TView, TProfile>,
+	'bame'
+>;
 
 /**
  * Schedule and execute delayed bot turns for local or hosted AI players.
@@ -182,8 +162,7 @@ export function useBotTurn<TView, TProfile = unknown>(
 	);
 
 	return {
-		running: snapshot.running,
-		error: snapshot.error,
+		...snapshot,
 		clearError: store.clearError,
 	};
 }
@@ -203,11 +182,9 @@ export function useLocalSession<TSeat extends { id: string }>(
 	);
 
 	return {
-		screen: snapshot.screen,
+		...snapshot,
 		setScreen: store.setScreen,
-		seats: snapshot.seats,
 		setSeats: store.setSeats,
-		activeSeat: snapshot.activeSeat,
 		setActiveSeat: store.setActiveSeat,
 		startGame: store.startGame,
 		leaveToLobby: store.leaveToLobby,
@@ -237,10 +214,7 @@ export function useResponseWindow(options: UseResponseWindowOptions) {
 	);
 
 	return {
-		deadline: snapshot.deadline,
-		remainingMs: snapshot.remainingMs,
-		expired: snapshot.expired,
-		ready: snapshot.ready,
+		...snapshot,
 		arm: store.arm,
 	};
 }
@@ -259,8 +233,7 @@ export function usePassAndPlayGuard(options: UsePassAndPlayGuardOptions) {
 	);
 
 	return {
-		isHidden: snapshot.isHidden,
-		playerId: snapshot.playerId,
+		...snapshot,
 		reveal: store.reveal,
 	};
 }

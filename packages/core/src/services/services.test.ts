@@ -599,7 +599,7 @@ describe('createBame services (lobbies & matches)', () => {
 		});
 		expect(undoAfterFinish).toEqual({
 			ok: false,
-			error: 'Finished matches are final',
+			error: 'Match is already finished',
 			code: 'MATCH_FINISHED',
 		});
 	});

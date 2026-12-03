@@ -3,6 +3,7 @@ import {
 	createLeaderboardStore,
 	createProfileStore,
 	createProfilesStore,
+	type ProfilesStoreOptions,
 } from '@bame/vanilla';
 import { useBame, useOptionalBame } from './provider.js';
 import { useVanillaStore } from './use-store.js';
@@ -22,12 +23,7 @@ export const useProfile = (targetUserId?: string, gameName?: string) => {
 	);
 
 	return {
-		profile: snapshot.profile,
-		stats: snapshot.stats,
-		statsByGame: snapshot.statsByGame,
-		loading: snapshot.loading,
-		error: snapshot.error,
-		errorDetails: snapshot.errorDetails,
+		...snapshot,
 		updateProfile: store.updateProfile,
 	};
 };
@@ -44,18 +40,14 @@ export const useLeaderboard = () => {
 	);
 
 	return {
-		profiles: snapshot.profiles,
-		loading: snapshot.loading,
-		error: snapshot.error,
-		errorDetails: snapshot.errorDetails,
+		...snapshot,
 		refresh: store.refresh,
 	};
 };
 
-export interface UseProfilesOptions {
+export type UseProfilesOptions = Omit<ProfilesStoreOptions, 'runtime'> & {
 	runtime?: BameRuntime;
-	pollIntervalMs?: number | false;
-}
+};
 
 /**
  * Fetch and periodically poll public profile records for a list of user IDs.

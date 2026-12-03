@@ -549,3 +549,19 @@ describe('SeededRNG', () => {
 		});
 	});
 });
+
+describe('SeededRNG long streams', () => {
+	it('keeps a uint32 cursor and matches a reference Mulberry32 stream', () => {
+		const rng = new SeededRNG(0xffffffff);
+		let a = 0xffffffff | 0;
+		const reference = () => {
+			a = (a + 0x6d2b79f5) | 0;
+			let t = Math.imul(a ^ (a >>> 15), 1 | a);
+			t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+			return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+		};
+		for (let i = 0; i < 10_000; i++) expect(rng.next()).toBe(reference());
+		expect(rng.getState()).toBeLessThan(2 ** 32);
+		expect(rng.getState()).toBeGreaterThanOrEqual(0);
+	});
+});

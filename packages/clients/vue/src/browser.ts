@@ -13,7 +13,7 @@ import {
 	setKeepAwakePreference,
 } from '@bame/vanilla';
 import { computed, type MaybeRefOrGetter, toValue, watch } from 'vue';
-import { bindStoreRef } from './bind.js';
+import { bindStoreRef, snapshotRefs } from './bind.js';
 
 export {
 	copyToClipboard,
@@ -35,9 +35,8 @@ export function useClipboard(options: UseClipboardOptions = {}) {
 	const snap = bindStoreRef(store);
 
 	return {
+		...snapshotRefs(snap),
 		copy: store.copy,
-		copied: computed(() => snap.value.copied),
-		copying: computed(() => snap.value.copying),
 	};
 }
 
@@ -66,10 +65,9 @@ export function useKeepAwake() {
 	const snap = bindStoreRef(store);
 
 	return {
-		enabled: computed(() => snap.value.enabled),
+		...snapshotRefs(snap),
 		setEnabled: store.setEnabled,
 		toggle: () => store.setEnabled(!snap.value.enabled),
-		supported: computed(() => snap.value.supported),
 	};
 }
 
@@ -86,7 +84,6 @@ export function useWakeLock(enabled: MaybeRefOrGetter<boolean> = true) {
 	);
 
 	return {
-		supported: computed(() => snap.value.supported),
-		active: computed(() => snap.value.active),
+		...snapshotRefs(snap),
 	};
 }

@@ -86,11 +86,11 @@ export const guessNumber = defineGame({
 
 ### Turn Control & Advanced Board Game Features
 - **Default behavior:** After any valid move by the active player, the turn advances clockwise to the next player (`turn.number` increments).
-- **`keepTurn()` (`ctx.keepTurn()` or `return keepTurn()`)**: Keep the turn on the current player (for multi-action turns like Risk `reinforce` $\to$ `attack` $\to$ `fortify`, Catan building/trading, or singleplayer puzzles).
-- **`endTurn(nextPlayerId?)` (`ctx.endTurn(nextPlayerId)` or `return endTurn(nextPlayerId)`)**: Explicitly advance the turn, optionally jumping directly to `nextPlayerId` (unlocking Catan's snake-draft initial placement $1 \to 2 \to 3 \to 3 \to 2 \to 1$, UNO Reverse/Skip, and time-track turn orders).
+- **`keepTurn()` (`ctx.keepTurn()` or `return keepTurn()`)**: Keep the turn on the current player (for multi-action turns like `reinforce` $\to$ `attack` $\to$ `fortify`, build-and-trade turns, or singleplayer puzzles).
+- **`endTurn(nextPlayerId?)` (`ctx.endTurn(nextPlayerId)` or `return endTurn(nextPlayerId)`)**: Explicitly advance the turn, optionally jumping directly to `nextPlayerId` (unlocking snake-draft placement $1 \to 2 \to 3 \to 3 \to 2 \to 1$, reversed or skipped turns, and time-track turn orders).
 - **Out-of-Turn & Simultaneous Moves (`turn: { allowOutOfTurn }`)**:
   - `turn: { allowOutOfTurn: true }` — Any player can make any move at any time (simultaneous games like *Rock-Paper-Scissors*, *7 Wonders*, *Diplomacy*).
-  - `turn: { allowOutOfTurn: ['acceptTrade', 'discardCards'] }` — Specific moves can be called by non-active players during another player's turn (e.g. accepting a Catan market offer or discarding cards when a `7` is rolled), while keeping the turn on the active player!
+  - `turn: { allowOutOfTurn: ['acceptTrade', 'discardCards'] }` — Specific moves can be called by non-active players during another player's turn (e.g. accepting a market offer or discarding cards after a forced-discard event), while keeping the turn on the active player!
 - **In-Game Notifications (`ctx.notify`) & Multi-Day Async Play (`matches.list`, `hooks`)**:
   - Call `ctx.notify({ to: 'opponents', type: 'trade_offer', message: '...' })` inside any move to broadcast real-time notifications (`bame.matches.subscribeNotifications(userId, cb)`).
   - Query a returning player's active multi-day matches via `await bame.matches.list({ userId: 'alice', status: 'active' })`.

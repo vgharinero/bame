@@ -33,10 +33,12 @@ export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 6;
 export const FIT_CAMERA: Camera = { x: 0, y: 0, zoom: 1 };
 
+export function clamp(value: number, min: number, max: number): number {
+	return Math.max(min, Math.min(max, value));
+}
+
 function clampZoom(zoom: number, limits?: ZoomLimits): number {
-	const min = limits?.minZoom ?? MIN_ZOOM;
-	const max = limits?.maxZoom ?? MAX_ZOOM;
-	return Math.max(min, Math.min(max, zoom));
+	return clamp(zoom, limits?.minZoom ?? MIN_ZOOM, limits?.maxZoom ?? MAX_ZOOM);
 }
 
 /**
@@ -108,11 +110,8 @@ export function constrainCamera(
 		size / 2 + size / zoom / 2 - Math.min(size, size / zoom) * 0.2;
 	return {
 		zoom,
-		x: Math.max(-limit(bounds.width), Math.min(limit(bounds.width), camera.x)),
-		y: Math.max(
-			-limit(bounds.height),
-			Math.min(limit(bounds.height), camera.y),
-		),
+		x: clamp(camera.x, -limit(bounds.width), limit(bounds.width)),
+		y: clamp(camera.y, -limit(bounds.height), limit(bounds.height)),
 	};
 }
 

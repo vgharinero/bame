@@ -39,6 +39,25 @@ export function jsonClone<T>(value: T): T {
 	return value === undefined ? value : JSON.parse(JSON.stringify(value));
 }
 
+/**
+ * Code-unit string order for deterministic sorting. Unlike `localeCompare`,
+ * it gives the same result in every runtime and locale.
+ */
+export const compareStrings = (a: string, b: string): number =>
+	a < b ? -1 : a > b ? 1 : 0;
+
+/**
+ * Copy `value` without its `undefined` properties, so optional fields can be
+ * spread into JSON documents (which reject `undefined`) without a ternary each.
+ */
+export function omitUndefined<T extends object>(
+	value: T,
+): { [K in keyof T]?: Exclude<T[K], undefined> } {
+	return Object.fromEntries(
+		Object.entries(value).filter(([, v]) => v !== undefined),
+	) as { [K in keyof T]?: Exclude<T[K], undefined> };
+}
+
 export function canonicalJson(value: unknown): string {
 	assertJson(value);
 	const normalize = (item: unknown): unknown => {
@@ -47,7 +66,7 @@ export function canonicalJson(value: unknown): string {
 			return Object.fromEntries(
 				Object.entries(item)
 					.filter(([, v]) => v !== undefined)
-					.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+					.sort(([a], [b]) => compareStrings(a, b))
 					.map(([k, v]) => [k, normalize(v)]),
 			);
 		return item;

@@ -1,4 +1,5 @@
 import { BameError } from '../engine/errors.js';
+import { omitUndefined } from '../store/json.js';
 import type { Text } from './messages.js';
 import type { StandardSchema, StandardSchemaResult } from './schema.js';
 import { isValidIdentifier, safeParseSchema } from './schema.js';
@@ -66,11 +67,9 @@ function mergeConfiguredModule<TModule extends { id: string }>(
 	return {
 		...mod,
 		...configured,
-		...(mergedContributions !== undefined
-			? { contributions: mergedContributions }
-			: {}),
+		...omitUndefined({ contributions: mergedContributions }),
 		id: mod.id,
-		...(settings !== undefined ? { settings } : {}),
+		...omitUndefined({ settings }),
 	} as TModule;
 }
 
@@ -381,13 +380,19 @@ function buildRegistry<TItem extends CatalogItem>(
 		? (input as readonly TItem[])
 		: Object.values(input as Readonly<Record<string, TItem>>);
 	const out: Record<string, TItem> = {};
-	for (const item of items) {
-		if (!isValidIdentifier(item.id) || Object.hasOwn(out, item.id)) {
-			throw new Error(`Duplicate or invalid ${kind}: ${item.id}`);
-		}
-		out[item.id] = { ...item };
-	}
+	for (const item of items) addUnique(out, item, kind);
 	return out;
+}
+
+/** Insert a copy of `item`, rejecting invalid or already-registered ids. */
+function addUnique<TItem extends CatalogItem>(
+	entries: Record<string, TItem>,
+	item: TItem,
+	kind: string,
+): void {
+	if (!isValidIdentifier(item.id) || Object.hasOwn(entries, item.id))
+		throw new Error(`Duplicate or invalid ${kind}: ${item.id}`);
+	entries[item.id] = { ...item };
 }
 
 function applyOverrides<
@@ -525,15 +530,7 @@ export function compileCatalog<
 		for (const kind of Object.keys(typedRegistries)) {
 			const entries = registries[kind];
 			const additions = mod.contributions?.[kind] ?? [];
-			for (const definition of additions) {
-				if (
-					!isValidIdentifier(definition.id) ||
-					Object.hasOwn(entries, definition.id)
-				) {
-					throw new Error(`Duplicate or invalid ${kind}: ${definition.id}`);
-				}
-				entries[definition.id] = { ...definition };
-			}
+			for (const definition of additions) addUnique(entries, definition, kind);
 			for (const id of mod.remove?.[kind] ?? []) {
 				if (!Object.hasOwn(entries, id)) {
 					throw new Error(`Unknown removal: ${kind}:${id}`);
@@ -593,7 +590,7 @@ export function compileCatalog<
 	const catalog: CompiledCatalog<TRegistries, TRules, THook, TModule> = {
 		registries: typedRegistries,
 		defaults,
-		...(scenario !== undefined ? { scenario } : {}),
+		...omitUndefined({ scenario }),
 		modules,
 		hooks,
 		messages,

@@ -58,12 +58,19 @@ export function addResources<
 	delta: Readonly<Partial<Record<K, number>>>,
 ): TBalance | null {
 	if (!isValidResourceQuantities(delta)) return null;
+	return applyDelta(balance, delta, 1);
+}
+
+/** Copy `balance` with each numeric quantity of `delta` added `sign` times. */
+function applyDelta<TBalance extends Partial<Record<string, number>>>(
+	balance: Readonly<TBalance>,
+	delta: Readonly<Partial<Record<string, number>>>,
+	sign: 1 | -1,
+): TBalance {
 	const next = { ...balance } as Record<string, number>;
-	for (const [key, rawAmount] of Object.entries(delta)) {
-		if (typeof rawAmount === 'number') {
-			next[key] = (next[key] ?? 0) + rawAmount;
-		}
-	}
+	for (const [key, amount] of Object.entries(delta))
+		if (typeof amount === 'number')
+			next[key] = (next[key] ?? 0) + sign * amount;
 	return next as TBalance;
 }
 
@@ -81,13 +88,7 @@ export function spendResources<
 	if (!canAfford(balance, cost as Readonly<Partial<Record<K, number>>>)) {
 		return null;
 	}
-	const next = { ...balance } as Record<string, number>;
-	for (const [key, rawAmount] of Object.entries(cost)) {
-		if (typeof rawAmount === 'number' && rawAmount > 0) {
-			next[key] = (next[key] ?? 0) - rawAmount;
-		}
-	}
-	return next as TBalance;
+	return applyDelta(balance, cost, -1);
 }
 
 /**

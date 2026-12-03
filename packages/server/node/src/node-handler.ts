@@ -13,7 +13,22 @@ export interface BameNodeHandlerOptions {
 	trustProxy?: boolean;
 }
 
-/** Node/Connect bridge with bounded bodies, backpressure, and disconnect cleanup. */
+/** Copy bytes into a standalone `ArrayBuffer` (Node buffers may share a pool). */
+const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer =>
+	new Uint8Array(bytes).buffer;
+
+export interface BameNodeRequestOptions {
+	/** Connect-style fallthrough for requests outside `path`. */
+	next?: () => void;
+	/** Body already consumed by a framework parser; `req` is not read again. */
+	body?: Uint8Array;
+}
+
+/**
+ * Node/Connect bridge with bounded bodies, backpressure, and disconnect
+ * cleanup. The returned middleware also exposes `handle(req, res, { body })`
+ * for frameworks that parse the body themselves (e.g. Fastify).
+ */
 export function createBameNodeHandler(
 	fetch: (request: Request) => Response | Promise<Response>,
 	options: BameNodeHandlerOptions = {},
@@ -22,10 +37,10 @@ export function createBameNodeHandler(
 	const maxBodyBytes = options.maxBodyBytes ?? 65536;
 	if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1)
 		throw new Error('maxBodyBytes must be a positive safe integer');
-	return async (
+	const handle = async (
 		req: IncomingMessage,
 		res: ServerResponse,
-		next?: () => void,
+		{ next, body: parsedBody }: BameNodeRequestOptions = {},
 	): Promise<void> => {
 		const abort = new AbortController();
 		let streamError: unknown;
@@ -66,8 +81,13 @@ export function createBameNodeHandler(
 				);
 				req.resume();
 			};
-			let body: ArrayBuffer | undefined;
-			if (req.method === 'POST') {
+			let body: ArrayBuffer | undefined =
+				parsedBody && toArrayBuffer(parsedBody);
+			if (parsedBody && parsedBody.byteLength > maxBodyBytes) {
+				tooLarge();
+				return;
+			}
+			if (!parsedBody && req.method === 'POST') {
 				if (Number(req.headers['content-length']) > maxBodyBytes) {
 					tooLarge();
 					return;
@@ -84,7 +104,7 @@ export function createBameNodeHandler(
 					}
 					chunks.push(buffer);
 				}
-				body = new Uint8Array(Buffer.concat(chunks, size)).buffer;
+				body = toArrayBuffer(Buffer.concat(chunks, size));
 			}
 			const response = await fetch(
 				new Request(url, {
@@ -124,4 +144,9 @@ export function createBameNodeHandler(
 			req.removeListener('aborted', disconnect);
 		}
 	};
+	return Object.assign(
+		(req: IncomingMessage, res: ServerResponse, next?: () => void) =>
+			handle(req, res, { next }),
+		{ handle },
+	);
 }

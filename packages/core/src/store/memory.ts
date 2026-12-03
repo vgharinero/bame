@@ -1,3 +1,4 @@
+import { matchesWhere, withDocumentWrites } from './adapter.js';
 import { validateBatch } from './batch.js';
 import { jsonClone } from './json.js';
 import type {
@@ -45,7 +46,7 @@ export const memoryStorage = (
 			else collections[op.collection].set(op.doc.id, op.doc);
 		}
 	};
-	return {
+	return withDocumentWrites({
 		commit,
 		async get<T>(collection: CollectionName, id: string) {
 			return jsonClone(
@@ -54,27 +55,10 @@ export const memoryStorage = (
 		},
 		async find<T>(collection: CollectionName, where?: Partial<T>) {
 			return [...collections[collection].values()]
-				.filter(
-					(doc) =>
-						!where ||
-						Object.entries(where).every(
-							([k, v]) =>
-								v === undefined || (doc as Record<string, unknown>)[k] === v,
-						),
-				)
+				.filter((doc) => matchesWhere(doc, where))
 				.map((doc) => jsonClone(doc) as Doc<T>);
 		},
-		create: (collection, doc) => commit([{ type: 'create', collection, doc }]),
-		update: (collection, doc, expectedVersion) =>
-			commit([{ type: 'update', collection, doc, expectedVersion }]),
-		async delete(collection, id) {
-			const doc = collections[collection].get(id);
-			if (doc)
-				await commit([
-					{ type: 'delete', collection, id, expectedVersion: doc.version },
-				]);
-		},
-	};
+	});
 };
 
 /**

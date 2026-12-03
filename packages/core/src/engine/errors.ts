@@ -1,4 +1,4 @@
-import { assertJson } from '../store/json.js';
+import { assertJson, omitUndefined } from '../store/json.js';
 
 /** Language-independent error metadata, shared by rules, services and UI adapters. */
 export interface ErrorDetails {
@@ -23,7 +23,7 @@ export function errorResult(input: ErrorInput): ErrorResult {
 		ok: false,
 		error: input.message ?? input.code,
 		code: input.code,
-		...(input.params === undefined ? {} : { params: input.params }),
+		...omitUndefined({ params: input.params }),
 	};
 }
 

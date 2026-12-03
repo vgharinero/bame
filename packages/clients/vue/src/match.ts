@@ -8,6 +8,7 @@ import {
 	type BoundMoves,
 	type ConnectionState,
 	type CreateLocalMatchStoreOptions,
+	type CreateMatchStoreOptions,
 	createLocalMatchStore,
 	createMatchesListStore,
 	createMatchStore,
@@ -15,10 +16,16 @@ import {
 	type MatchResultSummary,
 	type MoveActionResult,
 	type MoveActionStoreOptions,
+	type PartialKeys,
 	resolveMatchResult,
 } from '@bame/vanilla';
 import { computed, type MaybeRefOrGetter, toValue, watch } from 'vue';
-import { bindStoreRef } from './bind.js';
+import {
+	bindOptionsStore,
+	bindStoreRef,
+	snapshotRefs,
+	type WithRefs,
+} from './bind.js';
 import { useKeepAwake, useWakeLock } from './browser.js';
 import { useBame } from './provider.js';
 
@@ -31,14 +38,13 @@ export type {
 };
 export { resolveMatchResult };
 
-export interface UseMatchOptions {
-	userId?: MaybeRefOrGetter<string | undefined>;
-	pollIntervalMs?: number | false;
-	slowActingMs?: number;
-	autoSwitchSeat?: boolean;
+export type UseMatchOptions = WithRefs<
+	PartialKeys<Omit<CreateMatchStoreOptions, 'matchId'>, 'userId'>,
+	'userId'
+> & {
+	/** Hold a screen wake lock while the match is active (default `true`). */
 	keepAwake?: boolean;
-	onUserIdChange?: (userId: string) => void;
-}
+};
 
 /**
  * Subscribe reactively to a live match view (`@bame/core`) in Vue 3.
@@ -80,21 +86,7 @@ export function useMatch<
 	);
 
 	return {
-		matchId: computed(() => snap.value.matchId),
-		userId: computed(() => snap.value.userId),
-		view: computed(() => snap.value.view),
-		state: computed(() => snap.value.state),
-		turn: computed(() => snap.value.turn),
-		status: computed(() => snap.value.status),
-		result: computed(() => snap.value.result),
-		isMyTurn: computed(() => snap.value.isMyTurn),
-		isWaitingForMe: computed(() => snap.value.isWaitingForMe),
-		loading: computed(() => snap.value.loading),
-		acting: computed(() => snap.value.acting),
-		slowActing: computed(() => snap.value.slowActing),
-		error: computed(() => snap.value.error),
-		errorDetails: computed(() => snap.value.errorDetails),
-		connection: computed(() => snap.value.connection),
+		...snapshotRefs(snap),
 		moves: store.moves,
 		canMove: store.canMove,
 		checkMove: store.checkMove,
@@ -132,22 +124,7 @@ export function useLocalMatch<
 	});
 
 	return {
-		matchId: computed(() => snap.value.matchId),
-		userId: computed(() => snap.value.userId),
-		view: computed(() => snap.value.view),
-		state: computed(() => snap.value.state),
-		turn: computed(() => snap.value.turn),
-		status: computed(() => snap.value.status),
-		result: computed(() => snap.value.result),
-		isMyTurn: computed(() => snap.value.isMyTurn),
-		isWaitingForMe: computed(() => snap.value.isWaitingForMe),
-		loading: computed(() => snap.value.loading),
-		starting: computed(() => snap.value.starting),
-		acting: computed(() => snap.value.acting),
-		slowActing: computed(() => snap.value.slowActing),
-		error: computed(() => snap.value.error),
-		errorDetails: computed(() => snap.value.errorDetails),
-		connection: computed(() => snap.value.connection),
+		...snapshotRefs(snap),
 		moves: store.moves,
 		canMove: store.canMove,
 		checkMove: store.checkMove,
@@ -172,18 +149,14 @@ export function useMatchesList(
 		...toValue(filter),
 	});
 
-	const store = createMatchesListStore(bame, resolveFilter());
-	const snap = bindStoreRef(store);
-
-	watch(resolveFilter, (next) => {
-		store.updateFilter(next);
-	});
+	const { store, snap } = bindOptionsStore(
+		(next) => createMatchesListStore(bame, next),
+		resolveFilter,
+		(target, next) => target.updateFilter(next),
+	);
 
 	return {
-		matches: computed(() => snap.value.matches),
-		loading: computed(() => snap.value.loading),
-		error: computed(() => snap.value.error),
-		errorDetails: computed(() => snap.value.errorDetails),
+		...snapshotRefs(snap),
 		refresh: store.refresh,
 	};
 }
@@ -205,10 +178,7 @@ export function useMoveAction(
 	);
 
 	return {
-		pending: computed(() => snap.value.pending),
-		slowPending: computed(() => snap.value.slowPending),
-		error: computed(() => snap.value.error),
-		errorDetails: computed(() => snap.value.errorDetails),
+		...snapshotRefs(snap),
 		clearError: store.clearError,
 		run: store.run,
 	};

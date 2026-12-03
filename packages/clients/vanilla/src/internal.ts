@@ -106,11 +106,13 @@ export function isAbortError(err: unknown): boolean {
 
 export type PersistStorageMode = 'local' | 'session' | false;
 
+/** A random UUID where `crypto.randomUUID` exists (secure contexts), else `undefined`. */
+export const randomUuid = (): string | undefined =>
+	globalThis.crypto?.randomUUID?.();
+
 function generateGuestId(): string {
 	const suffix =
-		typeof globalThis.crypto?.randomUUID === 'function'
-			? globalThis.crypto.randomUUID().slice(0, 8)
-			: Math.random().toString(36).slice(2, 10);
+		randomUuid()?.slice(0, 8) ?? Math.random().toString(36).slice(2, 10);
 	return `Guest-${suffix}`;
 }
 
@@ -148,4 +150,35 @@ export function writePersistedUserId(
 	} catch {
 		// Ignore storage access errors.
 	}
+}
+
+/**
+ * `T` with the `K` fields made optional, for framework bindings whose
+ * hooks fall back to context (e.g. the signed-in `userId` or the runtime).
+ */
+export type PartialKeys<T, K extends keyof T> = Omit<T, K> &
+	Partial<Pick<T, K>>;
+
+/**
+ * Run `tick` every `intervalMs` after the previous tick settles, while
+ * `isActive()` holds. Returns a stop function.
+ */
+export function startPolling(
+	intervalMs: number,
+	tick: () => Promise<void>,
+	isActive: () => boolean,
+): () => void {
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	const schedule = () => {
+		timer = setTimeout(async () => {
+			if (!isActive()) return;
+			await tick();
+			if (isActive()) schedule();
+		}, intervalMs);
+	};
+	schedule();
+	return () => {
+		if (timer) clearTimeout(timer);
+		timer = null;
+	};
 }

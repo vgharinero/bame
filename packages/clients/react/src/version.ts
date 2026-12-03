@@ -1,13 +1,9 @@
 import type { AppVersionInfo, BameVersionState } from '@bame/core';
-import { createAppVersionStore } from '@bame/vanilla';
+import { type AppVersionOptions, createAppVersionStore } from '@bame/vanilla';
 import { useOptionalBame } from './provider.js';
 import { useVanillaStore } from './use-store.js';
 
-export interface UseAppVersionOptions {
-	throttleMs?: number;
-	checkOnMount?: boolean;
-	checkOnFocus?: boolean;
-}
+export type UseAppVersionOptions = Omit<AppVersionOptions, 'appVersion'>;
 
 export interface UseAppVersionResult {
 	appVersion: AppVersionInfo | null;
@@ -44,11 +40,7 @@ export const useAppVersion = ({
 	);
 
 	return {
-		appVersion: snapshot.appVersion,
-		buildId: snapshot.buildId,
-		label: snapshot.label,
-		serverVersion: snapshot.serverVersion,
-		updateAvailable: snapshot.updateAvailable,
+		...snapshot,
 		checkForUpdate: store.checkForUpdate,
 		reload: store.reload,
 	};

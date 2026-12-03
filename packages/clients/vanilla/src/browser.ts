@@ -138,16 +138,43 @@ export function readStoredBoolean(key: string, defaultValue = true): boolean {
 	}
 }
 
-/** Write a boolean to `localStorage` as `'on' | 'off'`. */
-export function writeStoredBoolean(key: string, next: boolean): void {
+/**
+ * Write a boolean to `localStorage` as `'on' | 'off'`. Returns `false` when
+ * storage is unavailable or blocked, so callers can keep an in-memory value.
+ */
+export function writeStoredBoolean(key: string, next: boolean): boolean {
 	try {
-		if (typeof localStorage !== 'undefined') {
-			localStorage.setItem(key, next ? 'on' : 'off');
-		}
+		if (typeof localStorage === 'undefined') return false;
+		localStorage.setItem(key, next ? 'on' : 'off');
+		return true;
 	} catch {
-		// Keep in-memory callers working when storage is blocked.
+		return false;
 	}
 }
+
+/**
+ * Add `handler` for each of `events` on `target` and return the matching
+ * cleanup. A missing target (server rendering) makes both no-ops.
+ */
+export function listen<TEvent extends Event = Event>(
+	target: EventTarget | undefined,
+	events: string | readonly string[],
+	handler: (event: TEvent) => void,
+): () => void {
+	if (!target) return () => {};
+	const types = typeof events === 'string' ? [events] : events;
+	const listener = handler as EventListener;
+	for (const type of types) target.addEventListener(type, listener);
+	return () => {
+		for (const type of types) target.removeEventListener(type, listener);
+	};
+}
+
+/** `window` / `document` when running in a browser, `undefined` otherwise. */
+export const browserWindow = (): Window | undefined =>
+	typeof window === 'undefined' ? undefined : window;
+export const browserDocument = (): Document | undefined =>
+	typeof document === 'undefined' ? undefined : document;
 
 /** Subscribe to cross-tab `storage` updates for a boolean key. */
 export function subscribeStoredBoolean(
@@ -155,20 +182,16 @@ export function subscribeStoredBoolean(
 	defaultValue: boolean,
 	onChange: (next: boolean) => void,
 ): () => void {
-	if (typeof window === 'undefined') return () => {};
 	const decode = (raw: string | null) =>
 		defaultValue ? raw !== 'off' : raw === 'on';
-	const sync = (event: StorageEvent) => {
+	return listen<StorageEvent>(browserWindow(), 'storage', (event) => {
 		if (
 			typeof localStorage !== 'undefined' &&
 			event.storageArea === localStorage &&
 			(event.key === key || event.key === null)
-		) {
+		)
 			onChange(decode(event.newValue));
-		}
-	};
-	window.addEventListener('storage', sync);
-	return () => window.removeEventListener('storage', sync);
+	});
 }
 
 export interface StoredBooleanSnapshot {
@@ -265,27 +288,16 @@ export function isWakeLockSupported(): boolean {
 }
 
 export function readKeepAwakePreference(): boolean {
-	if (keepAwakeMemoryOverride !== null) return keepAwakeMemoryOverride;
-	if (typeof window === 'undefined') return true;
-	try {
-		return window.localStorage.getItem(KEEP_AWAKE_STORAGE_KEY) !== 'off';
-	} catch {
-		return true;
-	}
+	return (
+		keepAwakeMemoryOverride ?? readStoredBoolean(KEEP_AWAKE_STORAGE_KEY, true)
+	);
 }
 
 export function setKeepAwakePreference(enabled: boolean): void {
-	if (typeof window === 'undefined') {
-		keepAwakeMemoryOverride = enabled;
-		notifyKeepAwakeListeners();
-		return;
-	}
-	try {
-		window.localStorage.setItem(KEEP_AWAKE_STORAGE_KEY, enabled ? 'on' : 'off');
-		keepAwakeMemoryOverride = null;
-	} catch {
-		keepAwakeMemoryOverride = enabled;
-	}
+	// Blocked or missing storage keeps the choice in memory for this tab.
+	keepAwakeMemoryOverride = writeStoredBoolean(KEEP_AWAKE_STORAGE_KEY, enabled)
+		? null
+		: enabled;
 	notifyKeepAwakeListeners();
 }
 
@@ -305,21 +317,14 @@ export function createKeepAwakeStore(): ReadableStore<KeepAwakeSnapshot> & {
 	const sync = () => emitter.emit();
 	keepAwakeListeners.add(sync);
 
-	let removeStorageListener: (() => void) | undefined;
-	if (typeof window !== 'undefined') {
-		const onStorage = (event: StorageEvent) => {
-			if (
-				event.storageArea === window.localStorage &&
-				(event.key === KEEP_AWAKE_STORAGE_KEY || event.key === null)
-			) {
-				keepAwakeMemoryOverride = null;
-				emitter.emit();
-			}
-		};
-		window.addEventListener('storage', onStorage);
-		removeStorageListener = () =>
-			window.removeEventListener('storage', onStorage);
-	}
+	const removeStorageListener = subscribeStoredBoolean(
+		KEEP_AWAKE_STORAGE_KEY,
+		true,
+		() => {
+			keepAwakeMemoryOverride = null;
+			emitter.emit();
+		},
+	);
 
 	return {
 		getSnapshot: emitter.getSnapshot,
@@ -327,7 +332,7 @@ export function createKeepAwakeStore(): ReadableStore<KeepAwakeSnapshot> & {
 		setEnabled: setKeepAwakePreference,
 		destroy() {
 			keepAwakeListeners.delete(sync);
-			removeStorageListener?.();
+			removeStorageListener();
 			emitter.clear();
 		},
 	};
@@ -438,10 +443,14 @@ export function createWakeLockController(
 			}
 		};
 
-		document.addEventListener('visibilitychange', onVisibilityChange);
+		const stopListening = listen(
+			browserDocument(),
+			'visibilitychange',
+			onVisibilityChange,
+		);
 		cleanupBinding = () => {
 			bindingDisposed = true;
-			document.removeEventListener('visibilitychange', onVisibilityChange);
+			stopListening();
 		};
 		void acquire();
 	};

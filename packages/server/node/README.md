@@ -1,6 +1,6 @@
 # @bame/server-node
 
-**Node.js `http` / Connect bridge and standalone HTTP server adapter for [Bame](../../README.md).**
+**Node.js `http` / Connect bridge and standalone HTTP server adapter for [Bame](../../../README.md).**
 
 `@bame/server-node` hosts any Fetch-based [`createBameHandler`](../../core/README.md) in Node.js environments:
 1. **`createBameNodeHandler(fetch, options)`** — Bridges `http.IncomingMessage`/`ServerResponse` (Node `http`, Connect, Express) to Web Fetch `Request`/`Response` with bounded POST bodies, SSE backpressure, disconnect cleanup, and optional `trustProxy`.
@@ -56,4 +56,4 @@ Options:
 
 ## License
 
-[MIT](../../LICENSE)
+[MIT](../../../LICENSE)

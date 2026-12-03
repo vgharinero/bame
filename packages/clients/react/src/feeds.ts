@@ -23,8 +23,7 @@ export function useNoticeQueue<T>(options: UseNoticeQueueOptions = {}) {
 	);
 
 	return {
-		items: snapshot.items,
-		current: snapshot.current,
+		...snapshot,
 		push: store.push,
 		clear: store.clear,
 	};
@@ -44,7 +43,7 @@ export function useEventTicker<TEntry>(options: UseEventTickerOptions<TEntry>) {
 	);
 
 	return {
-		items: snapshot.items,
+		...snapshot,
 		pushEntries: store.pushEntries,
 		clear: store.clear,
 	};

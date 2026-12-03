@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import type { ErrorReporter } from '@bame/core';
+import { omitUndefined } from '@bame/core';
 
 export interface BameWsRequestFrame {
 	type: 'request';
@@ -323,21 +324,26 @@ export function createBameWebSocketFetch(
 	const pending = new Map<string, PendingExchange>();
 	const encoder = new TextEncoder();
 
+	/** Forget a settled exchange and detach its abort listener. */
+	const release = (id: string, entry: PendingExchange) => {
+		pending.delete(id);
+		if (entry.signal && entry.onAbort)
+			entry.signal.removeEventListener('abort', entry.onAbort);
+	};
+	/** Error an open response stream, or reject the not-yet-answered request. */
+	const fail = (entry: PendingExchange, error: unknown) => {
+		if (!entry.streamController) return entry.reject(error);
+		try {
+			entry.streamController.error(error);
+		} catch {
+			// Already closed.
+		}
+	};
+
 	const failAll = (reason: unknown) => {
 		for (const [id, entry] of pending.entries()) {
-			pending.delete(id);
-			if (entry.signal && entry.onAbort) {
-				entry.signal.removeEventListener('abort', entry.onAbort);
-			}
-			if (entry.streamController) {
-				try {
-					entry.streamController.error(reason);
-				} catch {
-					// Already closed.
-				}
-			} else {
-				entry.reject(reason);
-			}
+			release(id, entry);
+			fail(entry, reason);
 		}
 	};
 
@@ -352,10 +358,7 @@ export function createBameWebSocketFetch(
 		if (!entry) return;
 
 		if (frame.type === 'response') {
-			pending.delete(frame.id);
-			if (entry.signal && entry.onAbort) {
-				entry.signal.removeEventListener('abort', entry.onAbort);
-			}
+			release(frame.id, entry);
 			entry.resolve(
 				new Response(frame.body, {
 					status: frame.status,
@@ -371,7 +374,7 @@ export function createBameWebSocketFetch(
 					entry.streamController = controller;
 				},
 				cancel() {
-					pending.delete(frame.id);
+					release(frame.id, entry);
 					if (socket && socket.readyState === 1) {
 						socket.send(JSON.stringify({ type: 'abort', id: frame.id }));
 					}
@@ -392,10 +395,7 @@ export function createBameWebSocketFetch(
 		}
 
 		if (frame.type === 'stream-end') {
-			pending.delete(frame.id);
-			if (entry.signal && entry.onAbort) {
-				entry.signal.removeEventListener('abort', entry.onAbort);
-			}
+			release(frame.id, entry);
 			try {
 				entry.streamController?.close();
 			} catch {
@@ -405,20 +405,9 @@ export function createBameWebSocketFetch(
 		}
 
 		if (frame.type === 'stream-error') {
-			pending.delete(frame.id);
-			if (entry.signal && entry.onAbort) {
-				entry.signal.removeEventListener('abort', entry.onAbort);
-			}
+			release(frame.id, entry);
 			const err = new Error(frame.message);
-			if (entry.streamController) {
-				try {
-					entry.streamController.error(err);
-				} catch {
-					// Already closed.
-				}
-			} else {
-				entry.reject(err);
-			}
+			fail(entry, err);
 		}
 	};
 
@@ -496,7 +485,7 @@ export function createBameWebSocketFetch(
 
 			if (signal) {
 				const onAbort = () => {
-					pending.delete(id);
+					release(id, entry);
 					if (ws.readyState === 1) {
 						ws.send(JSON.stringify({ type: 'abort', id }));
 					}
@@ -504,15 +493,7 @@ export function createBameWebSocketFetch(
 						'The operation was aborted.',
 						'AbortError',
 					);
-					if (entry.streamController) {
-						try {
-							entry.streamController.error(abortErr);
-						} catch {
-							// Already closed.
-						}
-					} else {
-						reject(abortErr);
-					}
+					fail(entry, abortErr);
 				};
 				entry.onAbort = onAbort;
 				signal.addEventListener('abort', onAbort, { once: true });
@@ -526,7 +507,7 @@ export function createBameWebSocketFetch(
 				method: req.method,
 				url: `${parsed.pathname}${parsed.search}`,
 				headers,
-				...(body !== undefined ? { body } : {}),
+				...omitUndefined({ body }),
 			};
 			ws.send(JSON.stringify(frame));
 		});

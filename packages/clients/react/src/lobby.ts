@@ -1,11 +1,14 @@
 import type { Lobby } from '@bame/core';
 import {
+	type CreateLobbySessionStoreOptions,
 	type CreateLobbyStoreInput,
+	type CreateLobbyStoreOptions,
 	clearStoredLobbyId,
 	createLobbySessionStore,
 	createLobbyStore,
 	type LobbySessionCloseReason,
 	type LobbySessionView,
+	type PartialKeys,
 	readStoredLobbyId,
 	resumeLobby,
 	writeStoredLobbyId,
@@ -28,12 +31,10 @@ export type LobbySessionScreen = LobbySessionView;
 export type CreateLobbyHookInput<TConfig = unknown> =
 	CreateLobbyStoreInput<TConfig>;
 
-export interface UseLobbyOptions<TConfig = unknown> {
-	userId?: string;
-	subscribe?: boolean;
-	initialLobby?: Lobby<TConfig> | null;
-	pollIntervalMs?: number | false;
-}
+export type UseLobbyOptions<TConfig = unknown> = PartialKeys<
+	Omit<CreateLobbyStoreOptions<TConfig>, 'lobbyId'>,
+	'userId'
+>;
 
 /**
  * Subscribe to and mutate an online game lobby via `@bame/vanilla`.
@@ -67,16 +68,7 @@ export const useLobby = <TConfig = unknown>(
 	);
 
 	return {
-		lobby: snapshot.lobby,
-		lobbyId: snapshot.lobbyId,
-		matchId: snapshot.matchId,
-		isHost: snapshot.isHost,
-		isReady: snapshot.isReady,
-		canStart: snapshot.canStart,
-		loading: snapshot.loading,
-		acting: snapshot.acting,
-		error: snapshot.error,
-		errorDetails: snapshot.errorDetails,
+		...snapshot,
 		create: store.create as (
 			input: CreateLobbyHookInput<TConfig>,
 		) => Promise<Lobby<TConfig>>,
@@ -94,13 +86,10 @@ export const useLobby = <TConfig = unknown>(
 	};
 };
 
-export interface UseLobbySessionOptions {
-	userId?: string;
-	onClose?: (reason: LobbySessionCloseReason) => void;
-	onMatchEntered?: (matchId: string) => void;
-	initialScreen?: LobbySessionView;
-	pollIntervalMs?: number | false;
-}
+export type UseLobbySessionOptions = PartialKeys<
+	Omit<CreateLobbySessionStoreOptions, '_initialLobbyType'>,
+	'userId'
+>;
 
 /**
  * Manage waiting-room <-> active-match transitions for a joined online lobby.
@@ -136,12 +125,7 @@ export const useLobbySession = <TConfig = unknown>(
 	);
 
 	return {
-		lobby: snapshot.lobby,
-		view: snapshot.view,
-		canStart: snapshot.canStart,
-		acting: snapshot.acting,
-		error: snapshot.error,
-		errorDetails: snapshot.errorDetails,
+		...snapshot,
 		startMatch: store.startMatch,
 		leaveOrClose: store.leaveOrClose,
 		kickPlayer: store.kickPlayer,

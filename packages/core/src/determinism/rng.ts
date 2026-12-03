@@ -16,7 +16,9 @@ export class SeededRNG {
 	}
 
 	next(): number {
-		this.state += 0x6d2b79f5;
+		// Keep the counter a uint32: an unbounded float sum loses low bits after
+		// ~5M draws. Outputs are unchanged since every use below is mod 2^32.
+		this.state = (this.state + 0x6d2b79f5) >>> 0;
 		let t = this.state;
 		t = Math.imul(t ^ (t >>> 15), t | 1);
 		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);

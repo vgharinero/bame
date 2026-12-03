@@ -4,7 +4,6 @@ import type {
 	Point,
 	Projection,
 	ViewportSize,
-	ZoomLimits,
 } from './camera.js';
 import type { CameraBridge } from './camera-bridge.js';
 import { type FocusPointOptions, ViewportController } from './controller.js';
@@ -12,8 +11,9 @@ import { FrameLoop } from './frame-loop.js';
 import {
 	attachBoardGestures,
 	type BoardGestureHandle,
-	type WheelZoomMode,
+	type BoardGestureOptions,
 } from './gestures.js';
+import { attachListeners } from './listeners.js';
 
 export interface CanvasResizeInfo {
 	size: ViewportSize;
@@ -40,20 +40,33 @@ export interface CanvasCameraSnapshot {
 	size: ViewportSize;
 }
 
-export interface CanvasBoardControllerOptions {
+/** Gesture switches and callbacks forwarded verbatim to `attachBoardGestures`. */
+type ForwardedGestureOptions = Pick<
+	BoardGestureOptions,
+	| 'limits'
+	| 'pan'
+	| 'zoom'
+	| 'pinch'
+	| 'wheelZoom'
+	| 'keyboard'
+	| 'dragThresholdPx'
+	| 'longPressMs'
+	| 'shouldClaimPointerDown'
+	| 'onPointerDown'
+	| 'onPointerUp'
+	| 'onGestureStateChange'
+	| 'onTap'
+	| 'onHover'
+	| 'onLongPress'
+	| 'onContextMenu'
+>;
+
+export interface CanvasBoardControllerOptions extends ForwardedGestureOptions {
 	host: HTMLElement;
 	bounds: MapBounds;
 	canvases?: readonly HTMLCanvasElement[];
-	limits?: ZoomLimits;
 	initialCamera?: Camera;
 	cameraBridge?: CameraBridge;
-	pan?: boolean;
-	zoom?: boolean;
-	pinch?: boolean;
-	wheelZoom?: WheelZoomMode;
-	keyboard?: boolean;
-	dragThresholdPx?: number;
-	longPressMs?: number;
 	/** Optional host-owned reduced-motion source (e.g. an in-app setting) replacing the OS media query. */
 	motion?: {
 		isReduced: () => boolean;
@@ -71,14 +84,6 @@ export interface CanvasBoardControllerOptions {
 		reducedMotion: boolean;
 		hidden: boolean;
 	}) => void;
-	shouldClaimPointerDown?: (event: PointerEvent, localPoint: Point) => boolean;
-	onPointerDown?: (localPoint: Point, event: PointerEvent) => void;
-	onPointerUp?: (localPoint: Point, event: PointerEvent) => void;
-	onGestureStateChange?: (dragging: boolean) => void;
-	onTap?: (localPoint: Point, event: PointerEvent) => void;
-	onHover?: (localPoint: Point | null, event?: PointerEvent) => void;
-	onLongPress?: (localPoint: Point, event: PointerEvent) => void;
-	onContextMenu?: (localPoint: Point, event: MouseEvent) => void;
 	requestFrame?: (callback: FrameRequestCallback) => number;
 	cancelFrame?: (id: number) => void;
 }
@@ -110,6 +115,7 @@ export class CanvasBoardController {
 	private readonly canvases: readonly HTMLCanvasElement[];
 	private readonly doc: Document;
 	private readonly win: (Window & typeof globalThis) | null;
+	private detachDomListeners: () => void = () => {};
 	private cameraBridge?: CameraBridge;
 	private unregisterBridge?: () => void;
 	private detachGestures: () => void;
@@ -203,10 +209,12 @@ export class CanvasBoardController {
 			this.resize();
 			this.watchResolution();
 			this.watchMotion();
-			this.win?.addEventListener('scroll', this.resize, true);
-			this.win?.addEventListener('resize', this.resize);
-			this.doc.addEventListener('visibilitychange', this.onVisibilityChange);
-			this.doc.fonts?.addEventListener?.('loadingdone', this.onFontsLoaded);
+			this.detachDomListeners = attachListeners([
+				[this.win, 'scroll', this.resize, { capture: true }],
+				[this.win, 'resize', this.resize],
+				[this.doc, 'visibilitychange', this.onVisibilityChange],
+				[this.doc.fonts, 'loadingdone', this.onFontsLoaded],
+			]);
 			void this.doc.fonts?.ready?.then(() => {
 				if (!this.disposed) this.onFontsLoaded();
 			});
@@ -476,9 +484,6 @@ export class CanvasBoardController {
 		this.motionQuery?.removeEventListener?.('change', this.onMotionChange);
 		this.unsubscribeMotion?.();
 		this.unsubscribeMotion = undefined;
-		this.win?.removeEventListener('scroll', this.resize, true);
-		this.win?.removeEventListener('resize', this.resize);
-		this.doc.removeEventListener('visibilitychange', this.onVisibilityChange);
-		this.doc.fonts?.removeEventListener?.('loadingdone', this.onFontsLoaded);
+		this.detachDomListeners();
 	}
 }

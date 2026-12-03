@@ -184,6 +184,12 @@ importers:
         specifier: ^19.0.0
         version: 19.2.3
 
+  packages/bot:
+    dependencies:
+      '@bame/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/cli:
     dependencies:
       commander:
