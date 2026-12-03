@@ -28,6 +28,22 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
+		},
+		"./hex": {
+			"types": "./dist/hex.d.ts",
+			"default": "./dist/hex.js"
+		},
+		"./graph": {
+			"types": "./dist/graph.d.ts",
+			"default": "./dist/graph.js"
+		},
+		"./canvas": {
+			"types": "./dist/canvas.d.ts",
+			"default": "./dist/canvas.js"
+		},
+		"./react": {
+			"types": "./dist/react.d.ts",
+			"default": "./dist/react.js"
 		}
 	},
 	"files": [
@@ -41,6 +57,11 @@
 	},
 	"peerDependencies": {
 		"react": "^19.0.0"
+	},
+	"peerDependenciesMeta": {
+		"react": {
+			"optional": true
+		}
 	},
 	"devDependencies": {
 		"@types/react": "^19.0.0",

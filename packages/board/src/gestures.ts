@@ -20,6 +20,11 @@ interface Contact extends Point {
 	captured: boolean;
 }
 
+export interface BoardGestureHandle {
+	/** Initiate board panning from an external pointerdown (e.g. a HUD piece), preserving tap if released without dragging. */
+	beginExternalPan: (event: PointerEvent, onTap?: () => void) => void;
+}
+
 /** Compute next camera from two-touch pinch + pan contact delta. */
 export function applyPinchPanGesture(
 	bounds: MapBounds,
@@ -128,6 +133,10 @@ export interface BoardGestureOptions {
 	getBounds: () => MapBounds;
 	getProjection: () => Projection;
 	applyCamera: (next: Camera) => void;
+	/** Optional wheel-specific handler (e.g. animated zoom destination); defaults to `applyCamera`. */
+	applyWheelZoom?: (factor: number, localPoint: Point) => void;
+	/** Optional keyboard-specific handler; defaults to `applyCamera`. */
+	applyKeyboardAction?: (key: string, next: Camera) => void;
 	limits?: ZoomLimits;
 	pan?: boolean;
 	zoom?: boolean;
@@ -135,15 +144,24 @@ export interface BoardGestureOptions {
 	wheelZoom?: WheelZoomMode;
 	keyboard?: boolean;
 	dragThresholdPx?: number;
+	longPressMs?: number;
 	/** Return `false` if game logic (e.g. piece drag or tool mode) claims this press. */
 	shouldClaimPointerDown?: (event: PointerEvent, localPoint: Point) => boolean;
+	/** Invoked after `shouldClaimPointerDown` accepts the press. */
+	onPointerDown?: (localPoint: Point, event: PointerEvent) => void;
+	/** Invoked on `pointerup` for an active tracked contact. */
+	onPointerUp?: (localPoint: Point, event: PointerEvent) => void;
 	onGestureStateChange?: (dragging: boolean) => void;
 	onTap?: (localPoint: Point, event: PointerEvent) => void;
 	onHover?: (localPoint: Point | null, event?: PointerEvent) => void;
+	onLongPress?: (localPoint: Point, event: PointerEvent) => void;
+	onContextMenu?: (localPoint: Point, event: MouseEvent) => void;
+	onAttach?: (handle: BoardGestureHandle) => void;
 }
 
 /**
- * Attach normalized drag/pinch/wheel/keyboard navigation gestures to a host element.
+ * Attach normalized drag/pinch/wheel/keyboard/long-press/context-menu navigation
+ * gestures to a host element.
  */
 export function attachBoardGestures(
 	host: HTMLElement,
@@ -155,18 +173,37 @@ export function attachBoardGestures(
 	const wheelMode = zoomEnabled ? (options.wheelZoom ?? 'always') : false;
 	const keyboardEnabled = options.keyboard ?? true;
 	const threshold = options.dragThresholdPx ?? 6;
+	const longPressMs = options.longPressMs ?? 450;
 
 	const contacts = new Map<number, Contact>();
 	const seenEvents = new WeakSet<Event>();
 	const win = host.ownerDocument.defaultView;
 	let gesture = false;
 	let suppressClick = false;
+	let longPressFired = false;
 	let clearSuppressTimer: ReturnType<typeof setTimeout> | null = null;
+	let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+	let longPressResetTimer: ReturnType<typeof setTimeout> | null = null;
+	let externalPan: { pointerId: number; onTap?: () => void } | null = null;
 
 	const cancelSuppressTimer = () => {
 		if (clearSuppressTimer !== null) {
 			clearTimeout(clearSuppressTimer);
 			clearSuppressTimer = null;
+		}
+	};
+
+	const clearLongPressTimer = () => {
+		if (longPressTimer !== null) {
+			clearTimeout(longPressTimer);
+			longPressTimer = null;
+		}
+	};
+
+	const clearLongPressResetTimer = () => {
+		if (longPressResetTimer !== null) {
+			clearTimeout(longPressResetTimer);
+			longPressResetTimer = null;
 		}
 	};
 
@@ -202,15 +239,23 @@ export function attachBoardGestures(
 		};
 	};
 
-	const onPointerDown = (event: PointerEvent) => {
+	const startPointer = (event: PointerEvent, skipClaimCheck: boolean) => {
 		if (event.button !== 0) return;
 		const point = local(event);
-		if (options.shouldClaimPointerDown?.(event, point) === false) return;
+		if (
+			!skipClaimCheck &&
+			options.shouldClaimPointerDown?.(event, point) === false
+		) {
+			return;
+		}
 
 		cancelSuppressTimer();
+		clearLongPressTimer();
+		clearLongPressResetTimer();
 		if (!contacts.size) {
 			gesture = false;
 			suppressClick = false;
+			longPressFired = false;
 		}
 		contacts.set(event.pointerId, {
 			...point,
@@ -219,11 +264,28 @@ export function attachBoardGestures(
 			pointerType: event.pointerType,
 			captured: false,
 		});
+		options.onPointerDown?.(point, event);
 		if (contacts.size > 1 && panEnabled && pinchEnabled) {
 			gesture = true;
 			suppressClick = true;
 			captureAllContacts();
+		} else if (
+			contacts.size === 1 &&
+			event.pointerType !== 'mouse' &&
+			options.onLongPress
+		) {
+			longPressTimer = setTimeout(() => {
+				longPressTimer = null;
+				if (gesture || contacts.size !== 1) return;
+				longPressFired = true;
+				suppressClick = true;
+				options.onLongPress?.(point, event);
+			}, longPressMs);
 		}
+	};
+
+	const onPointerDown = (event: PointerEvent) => {
+		startPointer(event, false);
 	};
 
 	const onPointerMove = (event: PointerEvent) => {
@@ -246,6 +308,7 @@ export function attachBoardGestures(
 		) {
 			return;
 		}
+		clearLongPressTimer();
 		if (!gesture || contacts.size > 1) {
 			options.onGestureStateChange?.(true);
 		}
@@ -280,9 +343,30 @@ export function attachBoardGestures(
 		const contact = contacts.get(event.pointerId);
 		if (!contact) return;
 		contacts.delete(event.pointerId);
+		clearLongPressTimer();
+		const endPoint = local(event);
+		if (event.type === 'pointerup') {
+			options.onPointerUp?.(endPoint, event);
+		}
 
-		if (event.type === 'pointerup' && !gesture && !contacts.size) {
-			options.onTap?.(local(event), event);
+		const isExternal = externalPan?.pointerId === event.pointerId;
+		if (longPressFired) {
+			if (!contacts.size) {
+				clearLongPressResetTimer();
+				longPressResetTimer = setTimeout(() => {
+					longPressFired = false;
+					longPressResetTimer = null;
+				}, 100);
+			}
+		} else if (event.type === 'pointerup' && !gesture && !contacts.size) {
+			if (isExternal) {
+				externalPan?.onTap?.();
+			} else {
+				options.onTap?.(endPoint, event);
+			}
+		}
+		if (isExternal) {
+			externalPan = null;
 		}
 		if (event.type !== 'pointerup') {
 			gesture = true;
@@ -306,17 +390,29 @@ export function attachBoardGestures(
 		options.onHover?.(null);
 	};
 
+	const onContextMenu = (event: MouseEvent) => {
+		if (contacts.size > 0 || longPressFired) {
+			event.preventDefault();
+			return;
+		}
+		options.onContextMenu?.(local(event), event);
+	};
+
 	const onWheel = (event: WheelEvent) => {
 		if (!wheelMode) return;
 		if (wheelMode === 'modifier' && !event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
 		const point = local(event);
+		const rect = host.getBoundingClientRect();
+		const factor = wheelZoomFactor(event, rect.height || 600);
+		if (options.applyWheelZoom) {
+			options.applyWheelZoom(factor, point);
+			return;
+		}
 		const bounds = options.getBounds();
 		const camera = options.getCamera();
 		const projection = options.getProjection();
 		const anchor = anchorFromScreen(bounds, projection, point);
-		const rect = host.getBoundingClientRect();
-		const factor = wheelZoomFactor(event, rect.height || 600);
 		options.applyCamera(
 			zoomCamera(bounds, camera, factor, anchor, options.limits),
 		);
@@ -339,8 +435,20 @@ export function attachBoardGestures(
 		}
 		if (!zoomEnabled && next.zoom !== camera.zoom) return;
 		event.preventDefault();
-		options.applyCamera(next);
+		if (options.applyKeyboardAction) {
+			options.applyKeyboardAction(event.key, next);
+		} else {
+			options.applyCamera(next);
+		}
 	};
+
+	options.onAttach?.({
+		beginExternalPan: (event, onTap) => {
+			if (event.button !== 0) return;
+			externalPan = { pointerId: event.pointerId, onTap };
+			startPointer(event, true);
+		},
+	});
 
 	host.addEventListener('pointerdown', onPointerDown);
 	host.addEventListener('pointermove', onPointerMove);
@@ -348,6 +456,7 @@ export function attachBoardGestures(
 	host.addEventListener('pointercancel', onPointerEnd);
 	host.addEventListener('lostpointercapture', onPointerEnd);
 	host.addEventListener('pointerleave', onPointerLeave);
+	host.addEventListener('contextmenu', onContextMenu);
 	host.addEventListener('click', onClickCapture, true);
 	host.addEventListener('wheel', onWheel, { passive: false });
 	host.addEventListener('keydown', onKeyDown);
@@ -357,12 +466,15 @@ export function attachBoardGestures(
 
 	return () => {
 		cancelSuppressTimer();
+		clearLongPressTimer();
+		clearLongPressResetTimer();
 		host.removeEventListener('pointerdown', onPointerDown);
 		host.removeEventListener('pointermove', onPointerMove);
 		host.removeEventListener('pointerup', onPointerEnd);
 		host.removeEventListener('pointercancel', onPointerEnd);
 		host.removeEventListener('lostpointercapture', onPointerEnd);
 		host.removeEventListener('pointerleave', onPointerLeave);
+		host.removeEventListener('contextmenu', onContextMenu);
 		host.removeEventListener('click', onClickCapture, true);
 		host.removeEventListener('wheel', onWheel);
 		host.removeEventListener('keydown', onKeyDown);

@@ -22,11 +22,20 @@ export interface ViewportControllerOptions {
 	viewport?: ViewportSize;
 	limits?: ZoomLimits;
 	initialCamera?: Camera;
+	reducedMotion?: boolean;
+}
+
+export interface FocusPointOptions {
+	minZoom?: number;
+	animate?: boolean;
+	responseMs?: number;
+	/** Skip panning when the world point already lies within this CSS-pixel margin inside the viewport (and `minZoom` is met). */
+	onlyIfOutsideMarginPx?: number;
 }
 
 /**
  * Renderer-independent board camera controller owning fit-relative camera
- * state, CSS-pixel projection, constraints, and observer notifications.
+ * state, CSS-pixel projection, constraints, smooth animations, and observer notifications.
  */
 export class ViewportController {
 	private bounds: MapBounds;
@@ -34,6 +43,8 @@ export class ViewportController {
 	private limits?: ZoomLimits;
 	private camera: Camera;
 	private destination: Camera;
+	private reducedMotion: boolean;
+	private responseMs = 45;
 	private listeners = new Set<
 		(camera: Camera, projection: Projection) => void
 	>();
@@ -42,6 +53,7 @@ export class ViewportController {
 		this.bounds = { ...options.bounds };
 		this.viewport = options.viewport ?? { width: 800, height: 600 };
 		this.limits = options.limits;
+		this.reducedMotion = options.reducedMotion ?? false;
 		this.camera = constrainCamera(
 			this.bounds,
 			options.initialCamera ?? { ...FIT_CAMERA },
@@ -60,6 +72,27 @@ export class ViewportController {
 
 	isFit(): boolean {
 		return isFitCamera(this.bounds, this.camera);
+	}
+
+	isAnimating(): boolean {
+		return (
+			this.camera.x !== this.destination.x ||
+			this.camera.y !== this.destination.y ||
+			this.camera.zoom !== this.destination.zoom
+		);
+	}
+
+	getReducedMotion(): boolean {
+		return this.reducedMotion;
+	}
+
+	setReducedMotion(reduced: boolean): void {
+		if (this.reducedMotion === reduced) return;
+		this.reducedMotion = reduced;
+		if (reduced && this.isAnimating()) {
+			this.camera = this.destination;
+			this.emit();
+		}
 	}
 
 	getBounds(): MapBounds {
@@ -106,6 +139,16 @@ export class ViewportController {
 	/** Update animation target without snapping the current visible camera. */
 	setDestination(next: Camera): void {
 		this.destination = constrainCamera(this.bounds, next, this.limits);
+		if (this.reducedMotion && this.isAnimating()) {
+			this.camera = this.destination;
+			this.emit();
+		}
+	}
+
+	/** Update animation target with response tuning; snaps immediately under reduced motion. */
+	animateTo(next: Camera, responseMs = 45): void {
+		this.responseMs = responseMs;
+		this.setDestination(next);
 	}
 
 	/** Replace current visible camera during animation steps without canceling destination. */
@@ -116,6 +159,10 @@ export class ViewportController {
 
 	fit(): void {
 		this.setCamera({ ...FIT_CAMERA });
+	}
+
+	animateFit(responseMs = 80): void {
+		this.animateTo({ ...FIT_CAMERA }, responseMs);
 	}
 
 	pan(dxScreen: number, dyScreen: number): void {
@@ -139,6 +186,32 @@ export class ViewportController {
 		);
 	}
 
+	zoomBy(factor: number, screenPoint?: Point): void {
+		if (screenPoint) {
+			this.zoomAt(factor, screenPoint);
+			return;
+		}
+		this.setCamera(
+			zoomCamera(
+				this.bounds,
+				this.camera,
+				factor,
+				{ x: this.camera.x, y: this.camera.y },
+				this.limits,
+			),
+		);
+	}
+
+	animateZoomBy(factor: number, screenPoint?: Point, responseMs = 45): void {
+		const anchor = screenPoint
+			? anchorFromScreen(this.bounds, this.getProjection(), screenPoint)
+			: { x: this.destination.x, y: this.destination.y };
+		this.animateTo(
+			zoomCamera(this.bounds, this.destination, factor, anchor, this.limits),
+			responseMs,
+		);
+	}
+
 	wheelZoom(factor: number, screenPoint: Point): void {
 		const anchor = anchorFromScreen(
 			this.bounds,
@@ -157,13 +230,78 @@ export class ViewportController {
 		this.emit();
 	}
 
-	stepAnimation(elapsedMs: number, responseMs = 45): boolean {
-		if (this.camera === this.destination) return false;
+	animateWheelZoom(factor: number, screenPoint: Point, responseMs = 45): void {
+		const anchor = anchorFromScreen(
+			this.bounds,
+			this.getProjection(),
+			screenPoint,
+		);
+		this.animateTo(
+			wheelZoomCamera(
+				this.bounds,
+				this.camera,
+				this.destination,
+				factor,
+				anchor,
+				this.limits,
+			),
+			responseMs,
+		);
+	}
+
+	focusWorldPoint(point: Point, options?: FocusPointOptions): void {
+		const minZoomMet =
+			options?.minZoom === undefined ||
+			this.destination.zoom >= options.minZoom;
+		if (options?.onlyIfOutsideMarginPx !== undefined && minZoomMet) {
+			const projection = this.getProjection();
+			if (projection.scale > 0) {
+				const screen = worldToScreen(projection, point);
+				const margin = Math.max(0, options.onlyIfOutsideMarginPx);
+				if (
+					screen.x >= margin &&
+					screen.y >= margin &&
+					screen.x <= this.viewport.width - margin &&
+					screen.y <= this.viewport.height - margin
+				) {
+					return;
+				}
+			}
+		}
+		const targetCamera = constrainCamera(
+			this.bounds,
+			{
+				x: point.x - this.bounds.x - this.bounds.width / 2,
+				y: point.y - this.bounds.y - this.bounds.height / 2,
+				zoom:
+					options?.minZoom !== undefined
+						? Math.max(this.destination.zoom, options.minZoom)
+						: this.destination.zoom,
+			},
+			this.limits,
+		);
+		if (options?.animate === false) {
+			this.setCamera(targetCamera);
+		} else {
+			this.animateTo(targetCamera, options?.responseMs ?? 80);
+		}
+	}
+
+	stepAnimation(elapsedMs: number, responseMs?: number): boolean {
+		if (!this.isAnimating()) {
+			this.camera = this.destination;
+			return false;
+		}
+		if (this.reducedMotion) {
+			this.camera = this.destination;
+			this.emit();
+			return false;
+		}
 		const next = approachCamera(
 			this.camera,
 			this.destination,
 			elapsedMs,
-			responseMs,
+			responseMs ?? this.responseMs,
 		);
 		const error = Math.max(
 			(Math.abs(next.x - this.destination.x) * this.destination.zoom) /
@@ -174,7 +312,7 @@ export class ViewportController {
 		);
 		this.camera = error < 0.00001 ? this.destination : next;
 		this.emit();
-		return this.camera !== this.destination;
+		return this.isAnimating();
 	}
 
 	screenToWorld(point: Point): Point {

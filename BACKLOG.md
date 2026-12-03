@@ -5,23 +5,30 @@ Independent workstreams ready to pick up **one topic per fresh agent/run**. Each
 ---
 
 ## Track 1: `@bame/devtools` (+ Rework Midgatan Sandbox)
-**Goal:** Build a game-agnostic, cleanly architected devtools/sandbox package replacing Midgatan's coupled ~5,145-line bespoke sandbox (`877` engine + `4,268` UI + `578` CSS).
+**Goal:** Build a game-agnostic, dev-only devtools/sandbox package replacing Midgatan's coupled ~5,145-line bespoke sandbox (`877` engine + `4,268` UI + `578` CSS), split cleanly into **Phase 1A (headless logic + Midgatan teardown)** and **Phase 1B (`<bame-devtools>` Shadow-DOM shell)**.
 
 - **Reference in `clans-of-midgatan`:**
   - Engine sandbox: `src/game/engine/sandbox/{game.ts,moves.ts,setup.ts,reset.ts,view.ts,types.ts,settings.ts}` and module hooks in `src/game/modules/{extended,seafarers}/sandbox/*`
   - UI & previews: `src/components/session/SandboxMatchSession.tsx`, `src/components/sandbox/{SandboxTools.tsx,OnlinePreviewTool.tsx,DicePreviewTool.tsx,HudPreviewTool.tsx,DialogsPreviewTool.tsx,CardsPreviewTool.tsx,PhasePreviewTool.tsx,StealPreviewTool.tsx}`
-- **Deliverables (`packages/devtools`):**
+- **Deliverables — Phase 1A (`@bame/devtools` headless core + Midgatan cleanup):**
   1. **Headless engine wrapper (`createSandboxGame(game, plugin)`):**
      - Injects a generic `sandbox` state slice (`paused`, `controlledPlayerId`), pause-aware `checkMove`, and generic moves (`sandbox:pause`, `sandbox:controlSeat`, `sandbox:takeTurn`, `sandbox:step`, `sandbox:edit(id, payload)`, `sandbox:configure`).
      - Clean plugin interface (`quickStart`, `onReset(ctx, reason)`, schema-driven `actions[]`, `applyViewOverrides`) instead of hardcoded game moves/settings.
+     - Actions declare a `behavior` hint: `'stay-open'` | `'pick-on-board'` (`continuous?: boolean`) | `'collapse-preview'` | `'timeline'` | `'override'`.
   2. **Deterministic replay, snapshots & state diff (missing in Midgatan):**
-     - Move-log / seed time-travel scrubber (`Setup -> Move #N`), state-diff inspector, and JSON scenario snapshot import/export so any game (Risk, Monopoly, Cascadia, Brass) can jump straight to mid/late-game repros.
-  3. **React inspector shell (`@bame/devtools/react`):**
-     - Floating draggable/pinnable/collapsible `<DevtoolsPanel>` + single `DevtoolsProvider` override/busy registry (eliminating multi-prop `*Preview` and `*Busy` plumbing in `MatchArena`).
-     - Built-in generic tabs: **Timeline/Diff** (replay + snapshots), **Table** (seat switch, `takeTurn`, AI pause + `Step AI`), **Actions & Rules** (schema-driven form renderer for plugin actions + live rules), **Network/Presence** (from `OnlinePreviewTool`: simulated reconnect/saving/error + per-seat `online`/`away`/`offline`), and an optional **Scenarios** slot + timeline seek slider for game-registered preview fixtures.
-  4. **Midgatan sandbox rework (follow-up or second phase of this track):**
-     - Strip Midgatan's 5 `*Preview` override props out of `MatchArena.tsx` / `SandboxMatchSession.tsx`, replace `src/game/engine/sandbox/*` and `src/components/sandbox/SandboxTools.tsx` with `@bame/devtools`, keeping only Catan fixtures (`HudPreviewTool`, `DialogsPreviewTool`, `StealPreviewTool`, etc.) registered as game plugins/scenarios.
-- **Guardrails:** Keep `@bame/devtools` optional/dev-only (zero runtime cost in production builds); never bake Catan concepts (`resources`, `awards`, `dice`, `robber`) into `@bame/devtools`.
+     - Move-log / seed time-travel store (`Setup -> Move #N`), state-diff helper, and JSON scenario snapshot import/export so any game (Risk, Monopoly, Cascadia, Brass) can jump cleanly to mid/late-game repros.
+  3. **Unified devtools UI state store (`createDevtoolsStore`):**
+     - Manages `panelMode` (`'minimized' | 'open' | 'picking' | 'scrubbing'`), `corner` (`'bottom-left' | 'bottom-right' | 'top-left' | 'top-right'`), `activeTool` (for board-pick actions), `overrides` map (`OnlinePreviewTool` state logic, error toggles, per-seat presence), `timeline` (`playing`, `timeMs`, `durationMs`), and a single `busy` flag (auto-pausing bots during picking/previewing/scrubbing).
+  4. **Midgatan cleanup:**
+     - Remove Midgatan's old `src/components/sandbox/*` drawer/preview UI and obsolete UI tests, strip the 5 `*Preview` / `*Busy` props from `MatchArena.tsx` and `SandboxMatchSession.tsx`, and migrate `src/game/engine/sandbox/*` onto `@bame/devtools`'s plugin API.
+- **Deliverables — Phase 1B (`@bame/devtools/element` Next.js-style Shadow-DOM Web Component):**
+  1. **Zero-framework `<bame-devtools>` custom element (Shadow DOM):**
+     - Works in React, Vue, Svelte, and Vanilla/Canvas games with zero CSS leakage or React/Tailwind dependencies.
+     - **Minimalist developer aesthetic (~200 lines scoped CSS):** Crisp Next.js Dev Indicator style—a small corner pill (`Bame · 2 active` / `Paused`) draggable/snappable to any of the 4 screen corners (persisted in `localStorage`), dark neutral surface (`1px` subtle border, monospace IDs/JSON, native controls/range slider).
+  2. **Unified 4-mode interaction UX:**
+     - Clicking the corner chip opens a compact corner-anchored panel with tabs: **Table** (seats, `takeTurn`, AI pause/`Step 1`), **Actions & Rules** (auto-generated inputs + preset chips from `defineSandboxAction` / `defineSettings`), **Timeline/Diff** (move scrubber + JSON snapshots), **Network** (simulated reconnect/errors/per-seat presence), and **`<slot name="scenarios">`** (escape hatch for game-rendered visual preview galleries in the app's own CSS).
+     - `pick-on-board` tools collapse the panel into a tiny corner pill (`"Click board: <label> [Done]"`); `collapse-preview` hides the drawer while inspecting modals/banners; `timeline` collapses into a slim 1-line playback scrub bar; minimized chip shows an active-overrides badge with 1-click Reset.
+- **Guardrails:** Keep `@bame/devtools` optional/dev-only (zero runtime cost in production builds); never bake React/Vue or Catan concepts (`resources`, `awards`, `dice`, `robber`) into `@bame/devtools`.
 
 ---
 
@@ -41,36 +48,38 @@ Independent workstreams ready to pick up **one topic per fresh agent/run**. Each
 
 ---
 
-## Track 3: `@bame/core` Authoring, Modular Rules & Checkpoint Undo
+## Track 3: `@bame/core` Authoring, Modular Rules & Checkpoint Undo *(Completed)*
 **Goal:** Extract Midgatan's generic rule-authoring and expansion composition infrastructure into `@bame/core` (or `@bame/core/patterns`) so every new multi-variant board game doesn't reinvent settings schemas, module wiring, or hidden-info undo.
 
+- **Status:** Completed in `@bame/core/patterns` (`schema.ts`, `settings.ts`, `modules.ts`, `checkpoint-undo.ts`, `actions.ts`, `messages.ts`) and adopted in `clans-of-midgatan`.
 - **Reference in `clans-of-midgatan`:**
   - `src/game/engine/configuration/{author.ts,resolve.ts,definitions.ts}` (`setting`, `numberField`, `defineSettings`, `mergeConfiguration`, `describeConfiguration`, `applyDefinitionOverrides`)
   - `src/game/engine/extensions/{compose.ts,validate.ts}` (`configureModules` topological sort + cycle/conflict checks, `compileCatalog` registry + message namespace merging)
   - `src/game/engine/actions/action.ts` (`defineAction` unifying Valibot schema, `available`/`canPerform`/`execute`/`ai`, and UI interaction metadata)
   - `src/game/engine/undo.ts` (JSON checkpoint snapshot undo)
   - `src/game/engine/adapter.ts` (`createAdapter` rule-kit cache keyed by `(config, playerCount)`) & `src/game/presentation/text.ts` (serializable `MessageReference` translation resolver)
-- **Deliverables (`packages/core`):**
-  1. Declarative settings builder (`defineSettings` / `describeConfiguration`) uniting Valibot schema validation, defaults, `'setup' | 'live'` scope, and introspectable UI field metadata (`min`, `max`, `step`, `unit`, `visibleWhen`, `options`).
-  2. Generic expansion/variant composer (`configureModules` + `compileCatalog`) handling module dependencies, incompatibilities, and catalog overrides.
-  3. Opt-in checkpoint snapshot undo helper (safe when hidden draws/RNG make deterministic replay undo leaky).
-  4. Optional `defineAction` + typed interaction descriptor pattern in `@bame/core/patterns` (and `MessageReference` resolver if clean and zero-dependency).
+- **Deliverables (`packages/core/src/patterns`):**
+  1. [x] Declarative settings builder (`defineSettings` / `describeConfiguration` + `setting`, `numberField`, `booleanField`, `textField`, `choiceField`, `listField`) uniting Standard Schema validation (Valibot, Zod, ArkType, or built-in), defaults, `'setup' | 'live'` scope, and introspectable UI field metadata (`min`, `max`, `step`, `unit`, `visibleWhen`, `options`).
+  2. [x] Generic expansion/variant composer (`configureModules` + `compileCatalog`) handling module dependencies, incompatibilities, and catalog overrides.
+  3. [x] Opt-in checkpoint snapshot undo helper (`withCheckpointUndo`, `captureCheckpoint`, `restoreCheckpoint`, `clearCheckpoint`, `hasCheckpoint`, `stripCheckpoint`).
+  4. [x] Optional `defineAction` / `createActionDefiner` + domain-parameterizable `ActionInteraction` descriptor pattern (`next` follow-ups) and zero-dependency `MessageReference` resolver (`resolveMessage`, `createMessageResolver`).
 - **Guardrails:** Preserve `@bame/core`'s zero-framework dependency footprint and keep `defineGame` simple/unopinionated — expose these as opt-in helpers/subpath imports (e.g. `@bame/core/patterns`) rather than forcing boilerplate on small games like `lights-out` or `tic-tac-toe`.
 
 ---
 
-## Track 4: `@bame/board` Spatial Topologies & Canvas Runtime
+## Track 4: `@bame/board` Spatial Topologies & Canvas Runtime *(Completed)*
 **Goal:** Expand `@bame/board` from pure camera/gestures into a reusable spatial-board & Canvas2D runtime kit covering hex grids (Cascadia, Catan), territory/route graphs (Risk, Brass: Birmingham), and smooth canvas/React integration.
 
+- **Status:** Completed across `@bame/board/hex`, `@bame/board/graph`, `@bame/board/canvas`, and `@bame/board/react`, and adopted in `clans-of-midgatan`.
 - **Reference in `clans-of-midgatan`:**
   - `src/game/engine/board/topology.ts` (axial pointy-top hex math + `getTopology` vertex/edge/hex adjacency with bounded LRU + `WeakMap` cache)
   - `src/components/board/{frame-loop.ts,text-cache.ts,vector-icons.ts,table-controls.tsx,board-controller.ts,BoardFloatingMenu.tsx}`
   - `src/app/map-pins.ts` (scoped `localStorage` pin store pairing with `@bame/board`'s `projectAnnotations`)
 - **Deliverables (`packages/board`):**
-  1. **`@bame/board/hex`:** Framework-free pointy/flat-top axial hex math (`hexCenter`, `neighbor`, `cornerOf`, vertex/edge keys, cached topology graph).
-  2. **`@bame/board/graph` *(new)*:** Lightweight territory/network graph primitives (adjacency, BFS/shortest-path, connected components, edge-ownership filtering for Risk continents & Brass canal/rail routes).
-  3. **Canvas2D runtime helpers:** `FrameLoop` (coalescing RAF scheduler), `TextCache` (zoom-resilient glyph sprite cache), `VectorIcons` (`Path2D` SVG primitive compiler), and `map-pins` scoped store for `projectAnnotations`.
-  4. **Controller & HUD bridge:** `TableControls` external camera store (zero React re-renders during pan/zoom) + DPR/`ResizeObserver`/multi-pointer input state machine from `board-controller.ts` (completing `@bame/board/src/controller.ts`).
+  1. [x] **`@bame/board/hex`:** DOM-free pointy/flat-top axial hex math (`{ q, r }` and `'q,r'` coords, `hexCenter`, `pixelToHex`, `neighbor`, `onBoardNeighbors`, `cornerOf`, `hexCorners`, `hexBounds`, vertex/edge keys, stateless `buildHexTopology` + `createHexTopologyCache`).
+  2. [x] **`@bame/board/graph`:** DOM-free territory/network graph primitives (`createBoardGraph`, `subgraph`, `bfs`, `shortestPath`, `weightedShortestPath`, `isConnected`, `connectedComponents`, `longestTrail` for Risk continents, Brass canal/rail routes, and Catan roads).
+  3. [x] **Canvas2D runtime & annotations (`@bame/board/canvas`):** `FrameLoop` (coalescing RAF scheduler), `TextCache` (bounded LRU glyph sprite cache with alignment/baseline), `VectorIcons` (`Path2D` SVG/descriptor compiler), `createAnnotationStore` (scoped `localStorage`/custom store for `BoardAnnotation`), `createBoardTargetInteraction` (delayed hover, touch two-tap preview, keyboard focus), and `positionBoardTooltip`.
+  4. [x] **Controller, HUD bridge & React bindings (`@bame/board/canvas`, `@bame/board/react`):** `CameraBridge` + `createHudStore` external stores (zero React re-renders during pan/zoom), `CanvasBoardController` (DPR/`ResizeObserver`/fonts/visibility/reduced-motion/multi-pointer runtime), and optional `@bame/board/react` hooks (`CameraBridgeProvider`, `useCamera*`, `useHudStore`, `useAnnotations`, `<MapViewport>`).
 - **Guardrails:** Keep hex/graph math 100% DOM-free so server/engine simulation and `@bame/bot` can import them cleanly; keep React-specific canvas/menu wrappers optional or in `@bame/board/react`.
 
 ---

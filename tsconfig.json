@@ -9,7 +9,11 @@
 			"@bame/core/patterns": ["./packages/core/src/patterns/index.ts"],
 			"@bame/core/testing": ["./packages/core/src/testing.ts"],
 			"@bame/core/version": ["./packages/core/src/version.ts"],
-			"@bame/board": ["./packages/board/src/index.tsx"]
+			"@bame/board": ["./packages/board/src/index.tsx"],
+			"@bame/board/hex": ["./packages/board/src/hex.ts"],
+			"@bame/board/graph": ["./packages/board/src/graph.ts"],
+			"@bame/board/canvas": ["./packages/board/src/canvas.ts"],
+			"@bame/board/react": ["./packages/board/src/react.tsx"]
 		}
 	},
 	"include": ["packages/**/src/**/*.ts", "packages/**/src/**/*.tsx"],
