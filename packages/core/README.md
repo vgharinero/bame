@@ -262,7 +262,21 @@ Or pass `appVersion` explicitly to `createBameHandler(bame, { appVersion, ... })
 
 ---
 
-## 5. Writing a Custom Storage or Realtime Adapter
+## 5. Optional Authoring & Composition Patterns (`@bame/core/patterns`)
+
+For multi-variant or hidden-information board games, `@bame/core/patterns` provides zero-dependency, opt-in helpers that leave `defineGame` minimal:
+
+- **Standard Schema & validation** (`StandardSchema`, `createStandardSchema`, `parseSchema`, `safeParseSchema`, `isValidSchema`, `isValidIdentifier`): Works synchronously with Valibot v1, Zod, ArkType, or built-in validators.
+- **Declarative settings & UI metadata** (`defineSettings`, `describeConfiguration`, `setting`, `numberField`, `booleanField`, `textField`, `choiceField`, `listField`): Unites defaults, `'setup' | 'live'` scope, validation (`parse`, `parsePartial`, `resolve`), and JSON-serializable field metadata (`min`, `max`, `step`, `unit`, `visibleWhen`, `options`).
+- **Modular expansion composition** (`configureModules`, `compileCatalog`): Resolves module `dependencies` in topological order, checks cycles and `incompatibleWith`, validates module `settings`, applies `contributions`, `remove`, `patches`, `overrides`, `defaults`, `messages`, `hooks`, and freezes the compiled catalog.
+- **Typed action definitions** (`defineAction`, `createActionDefiner`, `parseActionPayload`, `safeParseActionPayload`, `resolveActionInteraction`): Infers payload input/output types across `execute`, `canPerform`, and `ai` from `schema` with domain-parameterizable `ActionInteraction` descriptors (`'board' | 'confirm' | 'custom' | 'fields'`).
+- **Checkpoint snapshot undo** (`withCheckpointUndo`, `captureCheckpoint`, `restoreCheckpoint`, `clearCheckpoint`, `hasCheckpoint`, `stripCheckpoint`): Hidden-information-safe alternative to replay undo that captures pre-move JSON snapshots only for `reversible` moves and clears them on irreversible moves or turn handoffs.
+- **Serializable `MessageReference` formatting** (`resolveMessage`, `createMessageResolver`, `toMessageReference`, `isMessageReference`): Zero-dependency recursive interpolation for nested message references, arrays, and `{ playerId }` tokens.
+- **Board-game primitives**: Seeded deck helpers (`createDeck`, `drawCards`, `discardCards`), atomic resource ledgers (`canAfford`, `addResources`, `spendResources`, `transferResources`), and bounded event logs (`appendBoundedLog`, `diffBoundedLog`).
+
+---
+
+## 6. Writing a Custom Storage or Realtime Adapter
 
 Implement the 5-method `Storage` interface for collections `'lobbies' | 'matches' | 'profiles'`:
 
