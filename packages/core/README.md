@@ -91,6 +91,7 @@ export const guessNumber = defineGame({
 - **Out-of-Turn & Simultaneous Moves (`turn: { allowOutOfTurn }`)**:
   - `turn: { allowOutOfTurn: true }` — Any player can make any move at any time (simultaneous games like *Rock-Paper-Scissors*, *7 Wonders*, *Diplomacy*).
   - `turn: { allowOutOfTurn: ['acceptTrade', 'discardCards'] }` — Specific moves can be called by non-active players during another player's turn (e.g. accepting a market offer or discarding cards after a forced-discard event), while keeping the turn on the active player!
+- **Free moves (`turn: { freeMoves: ['sandboxEdit'] }`)**: Listed moves (editor commands, annotations) may be called out of turn, never count toward `movesPerTurn` and never end the turn unless they return an explicit `endTurn()`.
 - **In-Game Notifications (`ctx.notify`) & Multi-Day Async Play (`matches.list`, `hooks`)**:
   - Call `ctx.notify({ to: 'opponents', type: 'trade_offer', message: '...' })` inside any move to broadcast real-time notifications (`bame.matches.subscribeNotifications(userId, cb)`).
   - Query a returning player's active multi-day matches via `await bame.matches.list({ userId: 'alice', status: 'active' })`.
@@ -111,6 +112,20 @@ Failed move results carry `{ ok: false, error, code, params }`. `validateArgs` a
 `getErrorDetails(error)` reads `{ code, params }` from either exceptions or results.
 Render the code in the UI using your own copy; an optional `message` supplies a
 fallback. Existing string errors and the `error` string field remain supported.
+
+### Extending a finished game (`extendGame`) & restoring raw matches (`restoreMatch`)
+
+`extendGame(game, extension)` layers extra state (`setup`), moves (added or wrapping the base ones), `validateArgs`/`checkMove`/`endIf` middleware (`next` = base), `beforeMove`/`afterMove` hooks, view transforms (`view.before`/`view.after`) and merged turn options onto any game. The result is a normal `Game` named `${base}-${extension.name}`; sandboxes, tutorials and puzzle modes are built on it.
+
+```ts
+const tutorial = extendGame(risk, {
+	name: 'tutorial',
+	checkMove: (view, move, args, next) =>
+		move === 'attack' && args[0] !== 'alaska' ? 'denied' : next(view, move, args),
+});
+```
+
+`restoreMatch(game, { players, config, seed, rngState, state, turn, ... })` rebuilds a `Match` from raw data without replaying history; later moves stay deterministic.
 
 ---
 
@@ -137,6 +152,25 @@ console.log('secret' in aliceView.state); // false
 match.move('alice', 'guess', secret);
 console.log(match.status); // 'finished'
 console.log(match.result); // { winner: 'alice' }
+```
+
+`checkReplayConsistency(game, match)` replays the history twice and reports the first step where the runs diverge (e.g. a `Math.random()` inside a move): `{ ok: false, step, diff }`.
+
+### Replay, time travel, snapshots & scenarios (`@bame/core/replay`)
+
+```ts
+import { createTimeline, forkMatch, exportSnapshot, importSnapshot, diffState, defineScenario, runScenario } from '@bame/core/replay';
+
+const timeline = createTimeline(game, match);    // checkpointed, read-only scrubbing
+timeline.at(120); timeline.diff(119, 120);       // `timeline.broken` lists steps that no longer replay
+const branch = forkMatch(game, match, 120);      // pure; persisting it is up to you
+
+const json = exportSnapshot(game, match, { label: 'bug #142' });   // log + raw state
+const { match: restored, via } = importSnapshot(game, json);       // 'replay', or 'state' when rules changed
+
+const opening = defineScenario(game, { id: 'opening', label: 'Opening', players: ['p1', 'p2'],
+	script: [['p1', 'place', 4], ['place', 0]] });                  // player defaults to whoever is awaited
+const m = runScenario(opening, { seed: 'bug-142' });              // throws ScenarioError with the step index
 ```
 
 ---
@@ -267,7 +301,7 @@ Or pass `appVersion` explicitly to `createBameHandler(bame, { appVersion, ... })
 For multi-variant or hidden-information board games, `@bame/core/patterns` provides zero-dependency, opt-in helpers that leave `defineGame` minimal:
 
 - **Standard Schema & validation** (`StandardSchema`, `createStandardSchema`, `parseSchema`, `safeParseSchema`, `isValidSchema`, `isValidIdentifier`): Works synchronously with Valibot v1, Zod, ArkType, or built-in validators.
-- **Declarative settings & UI metadata** (`defineSettings`, `describeConfiguration`, `setting`, `numberField`, `booleanField`, `textField`, `choiceField`, `listField`): Unites defaults, `'setup' | 'live'` scope, validation (`parse`, `parsePartial`, `resolve`), and JSON-serializable field metadata (`min`, `max`, `step`, `unit`, `visibleWhen`, `options`).
+- **Declarative settings & UI metadata** (`defineSettings`, `describeConfiguration`, `setting`, `numberField`, `booleanField`, `textField`, `choiceField`, `listField`, `targetField`, `applyLiveSettings`): Unites defaults, `'setup' | 'live'` scope, validation (`parse`, `parsePartial`, `resolve`), and JSON-serializable field metadata (`min`, `max`, `step`, `unit`, `visibleWhen`, `options`, `target`). `targetField(kind)` declares a board-picked id (`kind` is game-defined); `applyLiveSettings(bundle, current, patch)` validates a mid-match patch atomically and rejects changes to non-`live` settings.
 - **Modular expansion composition** (`configureModules`, `compileCatalog`): Resolves module `dependencies` in topological order, checks cycles and `incompatibleWith`, validates module `settings`, applies `contributions`, `remove`, `patches`, `overrides`, `defaults`, `messages`, `hooks`, and freezes the compiled catalog.
 - **Typed action definitions** (`defineAction`, `createActionDefiner`, `parseActionPayload`, `safeParseActionPayload`, `resolveActionInteraction`): Infers payload input/output types across `execute`, `canPerform`, and `ai` from `schema` with domain-parameterizable `ActionInteraction` descriptors (`'board' | 'confirm' | 'custom' | 'fields'`).
 - **Checkpoint snapshot undo** (`withCheckpointUndo`, `captureCheckpoint`, `restoreCheckpoint`, `clearCheckpoint`, `hasCheckpoint`, `stripCheckpoint`): Hidden-information-safe alternative to replay undo that captures pre-move JSON snapshots only for `reversible` moves and clears them on irreversible moves or turn handoffs.

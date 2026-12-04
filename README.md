@@ -10,7 +10,7 @@ Define your game's state, moves, secret views, and win conditions using pure Typ
 
 - **Pure, Readable Game Logic:** Write `setup`, `moves`, `view`, and `endIf` as regular top-level TypeScript functions and pass them to `defineGame({ ... })`.
 - **Zero Dependencies in `@bame/core`:** Works anywhere standard Web APIs exist—Browsers, Node.js, Next.js App Router, Cloudflare Workers, Bun, and Deno.
-- **Pay Only for What You Use:** Install only `@bame/core` and bring your own UI/storage, or pick from official **client/runtime adapters** (`@bame/console`, `@bame/react`, `@bame/vue`, `@bame/vanilla`, `@bame/board`, `@bame/bot`), **Storage adapters** (`@bame/storage-local`, `@bame/storage-sqlite`, `@bame/storage-redis`, `@bame/storage-supabase`, `@bame/storage-firestore`), and **Server adapters** (`@bame/server-node`, `@bame/server-vite`, `@bame/server-fastify`, `@bame/server-ws`).
+- **Pay Only for What You Use:** Install only `@bame/core` and bring your own UI/storage, or pick from official **client/runtime adapters** (`@bame/console`, `@bame/react`, `@bame/vue`, `@bame/vanilla`, `@bame/board`, `@bame/bot`, `@bame/sandbox`, `@bame/devtools`), **Storage adapters** (`@bame/storage-local`, `@bame/storage-sqlite`, `@bame/storage-redis`, `@bame/storage-supabase`, `@bame/storage-firestore`), and **Server adapters** (`@bame/server-node`, `@bame/server-vite`, `@bame/server-fastify`, `@bame/server-ws`).
 - **True Hidden Information & Anti-Cheat:** Run an authoritative server in one line with `createBameHandler(bame)` or `listenBameServer(bame)` so secret cards, hidden moves, and the RNG seed never leave the server.
 - **All 6 Combinations Supported Out of the Box:**
   - **Singleplayer** (`players: 1`)
@@ -44,6 +44,8 @@ pnpm add @bame/react      # Headless React Provider, hooks & control-flow primit
 pnpm add @bame/vue        # Headless Vue 3 composables
 pnpm add @bame/board      # Optional pan, zoom, and fit-to-bounds board viewport primitives
 pnpm add @bame/bot        # Optional bot personalities, utility AI, and MCTS/Expectimax search
+pnpm add @bame/sandbox    # Optional sandbox / editor mode for any game (extendGame-based)
+pnpm add -D @bame/devtools # Dev-only devtools UI state and network simulation
 
 # Optional Storage & Realtime adapters
 pnpm add @bame/storage-local      # Local JSON file persistence
@@ -111,6 +113,8 @@ packages/
   cli/                    -> @bame/cli                (bame init <name> --template console | react)
   board/                  -> @bame/board              (Pan/zoom camera, controller, gestures & MapViewport)
   bot/                    -> @bame/bot                (Personalities, utility AI, step runner & lookahead search)
+  sandbox/                -> @bame/sandbox            (Sandbox wrapper: editor actions, pause/step, seats, plugins)
+  devtools/               -> @bame/devtools           (Dev-only devtools store & network simulation)
   clients/
     vanilla/              -> @bame/vanilla            (Framework-agnostic reactive match/lobby/profile stores)
     react/                -> @bame/react              (Headless BameProvider & React hooks)
@@ -135,6 +139,8 @@ packages/
 | [`@bame/cli`](./packages/cli) | Project scaffolder (`bame init <name> --template console \| react`) | [README](./packages/cli/README.md) |
 | [`@bame/board`](./packages/board) | Optional pan, zoom, and fit-to-bounds viewport math, gestures, and `<MapViewport>` | [README](./packages/board/README.md) |
 | [`@bame/bot`](./packages/bot) | Bot toolkit (`resolveBotContext`, `botActions`, `runBotStep`, `createCoreModel`, `flatMonteCarlo`, `expectimax`, `mcts`) | [README](./packages/bot/README.md) |
+| [`@bame/sandbox`](./packages/sandbox) | Game-agnostic sandbox (`createSandboxGame`, `defineSandboxPlugin`, `defineSandboxAction`, `composeSandboxPlugins`, `listSandboxActions`) | [README](./packages/sandbox/README.md) |
+| [`@bame/devtools`](./packages/devtools) | Dev-only devtools state (`createDevtoolsStore`) and network simulation (`withNetworkSimulation`) | [README](./packages/devtools/README.md) |
 | [`@bame/vanilla`](./packages/clients/vanilla) | Framework-agnostic reactive client stores (`createMatchStore`, `createLocalMatchStore`, `createLobbyStore`, `createLobbySessionStore`) | [README](./packages/clients/vanilla/README.md) |
 | [`@bame/react`](./packages/clients/react) | Headless React hooks (`BameProvider`, `useLocalMatch`, `useMatch`, `useLobby`, `useLobbySession`, `useProfiles`) | [README](./packages/clients/react/README.md) |
 | [`@bame/vue`](./packages/clients/vue) | Headless Vue 3 composables (`provideBame`, `useMatch`, `useLocalMatch`, `useLobby`, `useLobbySession`, `useProfile`) | [README](./packages/clients/vue/README.md) |

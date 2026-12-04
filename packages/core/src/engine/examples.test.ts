@@ -5,7 +5,7 @@ import { lightsOut } from '../../../../examples/lights-out/src/game';
 import { nim } from '../../../../examples/nim/src/game';
 import { rockPaperScissors } from '../../../../examples/rock-paper-scissors/src/game';
 import { ticTacToe } from '../../../../examples/tic-tac-toe/src/game';
-import { simulate } from '../testing';
+import { simulate } from '../testing/index.js';
 
 describe('playable example game definitions', () => {
 	it('guess-number: singleplayer secret number with higher/lower hints', () => {

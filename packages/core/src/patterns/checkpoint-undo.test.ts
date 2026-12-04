@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defineGame } from '../engine/define-game.js';
 import type { MoveContext } from '../engine/types.js';
-import { simulate } from '../testing.js';
+import { simulate } from '../testing/index.js';
 import {
 	captureCheckpoint,
 	clearCheckpoint,

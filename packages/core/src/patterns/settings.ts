@@ -1,3 +1,4 @@
+import type { ErrorDetails } from '../engine/errors.js';
 import { omitUndefined } from '../store/json.js';
 import type { Text } from './messages.js';
 import type {
@@ -32,6 +33,7 @@ export type SettingFieldType =
 	| 'text'
 	| 'choice'
 	| 'list'
+	| 'target'
 	| (string & {});
 
 export type SettingUnit = 'percent' | 'multiplier' | (string & {});
@@ -61,6 +63,10 @@ export interface SettingFieldMetadata {
 	options?: readonly string[];
 	optionLabels?: Record<string, Text>;
 	optionDescriptions?: Record<string, Text>;
+	/** Game-defined board target kind for `type: 'target'` fields (e.g. `'territory'`, `'hex'`). */
+	target?: string;
+	/** `type: 'target'` fields: the value is a list of target IDs. */
+	multiple?: boolean;
 	meta?: Record<string, unknown>;
 }
 
@@ -279,6 +285,74 @@ export function listField<
 	return {
 		type: 'list' as const,
 		schema,
+	};
+}
+
+export interface TargetFieldOptions {
+	/** Accept a non-empty list of distinct target IDs instead of a single ID. */
+	multiple?: boolean;
+}
+
+/**
+ * Build a board-target field: the value is a target ID string (or a list with
+ * `multiple`). `kind` is game-defined (`'territory'`, `'hex'`, `'space'`, ...)
+ * and never interpreted by bame; UIs use it to offer board picking.
+ */
+export function targetField(kind: string): {
+	type: 'target';
+	target: string;
+	schema: StandardSchema<string, string>;
+};
+export function targetField(
+	kind: string,
+	options: TargetFieldOptions & { multiple: true },
+): {
+	type: 'target';
+	target: string;
+	multiple: true;
+	schema: StandardSchema<string[], string[]>;
+};
+export function targetField(
+	kind: string,
+	options?: TargetFieldOptions,
+): {
+	type: 'target';
+	target: string;
+	multiple?: boolean;
+	schema: StandardSchema<string | string[], string | string[]>;
+};
+export function targetField(kind: string, options: TargetFieldOptions = {}) {
+	if (!isValidIdentifier(kind))
+		throw new Error(`Invalid target kind: ${String(kind)}`);
+	const isId = (value: unknown): value is string =>
+		isValidIdentifier(value) && value.trim() === value;
+	if (!options.multiple) {
+		return {
+			type: 'target' as const,
+			target: kind,
+			schema: createStandardSchema<string, string>((value) =>
+				isId(value)
+					? { value }
+					: { issues: [{ message: `Expected a ${kind} id` }] },
+			),
+		};
+	}
+	return {
+		type: 'target' as const,
+		target: kind,
+		multiple: true as const,
+		schema: createStandardSchema<string[], string[]>((value) => {
+			if (!Array.isArray(value) || value.length === 0)
+				return { issues: [{ message: `Expected a list of ${kind} ids` }] };
+			for (let i = 0; i < value.length; i++)
+				if (!isId(value[i]))
+					return {
+						issues: [{ message: `Expected a ${kind} id`, path: [i] }],
+					};
+			if (new Set(value).size !== value.length)
+				return { issues: [{ message: 'Duplicate list entry' }] };
+			return { value: [...value] };
+		}),
 	};
 }
 
@@ -560,4 +634,65 @@ export function describeConfiguration(
 		settings: describedSettings,
 		modules,
 	};
+}
+
+export type ApplyLiveSettingsResult<TValues> =
+	| { ok: true; value: TValues }
+	| { ok: false; error: ErrorDetails & { message?: string } };
+
+/**
+ * Validate a mid-match settings patch and merge it onto `current`, atomically:
+ * unknown keys and invalid values reject the whole patch (`INVALID_CONFIG`);
+ * changing a field that is not `scope: 'live'` rejects it with
+ * `SETTING_REQUIRES_NEW_MATCH` (re-sending an unchanged setup value is allowed).
+ */
+export function applyLiveSettings<
+	TValues extends Record<string, unknown>,
+	TInputs extends Record<string, unknown>,
+>(
+	bundle: SettingsBundle<TValues, TInputs>,
+	current: TValues,
+	patch: unknown,
+): ApplyLiveSettingsResult<TValues> {
+	const parsed = bundle.safeParsePartial(patch);
+	if (parsed.issues) {
+		const first = parsed.issues[0];
+		return {
+			ok: false,
+			error: {
+				code: 'INVALID_CONFIG',
+				message: first?.message ?? 'Invalid settings',
+				params: {
+					issues: parsed.issues.map((issue) => ({
+						message: issue.message,
+						...(issue.path
+							? {
+									path: issue.path.map((segment) =>
+										typeof segment === 'object' &&
+										segment !== null &&
+										'key' in segment
+											? String(segment.key)
+											: String(segment),
+									),
+								}
+							: {}),
+					})),
+				},
+			},
+		};
+	}
+	const changes = parsed.value as Record<string, unknown>;
+	for (const [key, value] of Object.entries(changes)) {
+		if (bundle.fields[key]?.scope === 'live') continue;
+		if (JSON.stringify(value) === JSON.stringify(current[key])) continue;
+		return {
+			ok: false,
+			error: {
+				code: 'SETTING_REQUIRES_NEW_MATCH',
+				message: `Setting requires a new match: ${key}`,
+				params: { key },
+			},
+		};
+	}
+	return { ok: true, value: { ...current, ...changes } };
 }

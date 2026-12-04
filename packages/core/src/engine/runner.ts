@@ -196,7 +196,8 @@ export const applyMove = <
 
 	const isOutOfTurn = match.turn.currentPlayerId !== userId;
 	const isWaitingOnUser = Boolean(match.turn.waitingFor?.includes(userId));
-	if (isOutOfTurn && !isWaitingOnUser) {
+	const isFreeMove = Boolean(game.turn?.freeMoves?.includes(moveName));
+	if (isOutOfTurn && !isWaitingOnUser && !isFreeMove) {
 		const allow = game.turn?.allowOutOfTurn;
 		const isAllowed =
 			allow === true || (Array.isArray(allow) && allow.includes(moveName));
@@ -225,13 +226,15 @@ export const applyMove = <
 	);
 
 	const movesPerTurn = game.turn?.movesPerTurn ?? 1;
-	const nextMovesMade = isOutOfTurn
-		? match.turn.movesMade
-		: match.turn.movesMade + 1;
+	// Free moves and out-of-turn moves do not consume one of the turn owner's moves.
+	const countsAsTurnMove = !isOutOfTurn && !isFreeMove;
+	const nextMovesMade = countsAsTurnMove
+		? match.turn.movesMade + 1
+		: match.turn.movesMade;
 
 	// If an out-of-turn player makes an allowed out-of-turn move (e.g. accepting a trade
 	// or a forced discard), keep the turn on the current turn owner by default.
-	let shouldEndTurn = isOutOfTurn ? false : nextMovesMade >= movesPerTurn;
+	let shouldEndTurn = countsAsTurnMove ? nextMovesMade >= movesPerTurn : false;
 	let explicitNextPlayerId: string | undefined;
 	let nextWaitingFor: string[] | undefined = match.turn.waitingFor
 		? [...match.turn.waitingFor]

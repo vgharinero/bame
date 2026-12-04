@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { simulate } from '../testing';
+import { simulate } from '../testing/index.js';
 import {
 	applyMove,
 	createMatch,
