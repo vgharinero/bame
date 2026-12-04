@@ -358,3 +358,20 @@ it('resolves https URLs on encrypted sockets and still honors trustProxy overrid
 	});
 	expect(seen[1]).toBe('http://proxy.local/api/bame');
 });
+
+it('falls through when Connect mounts it as a sub-app (`fn.handle(req, res, next)`)', async () => {
+	const middleware = createBameNodeHandler(async () => new Response('api'));
+	// Connect (Vite, Express) treats a function with a `.handle` method as a
+	// sub-app and calls `handle(req, res, next)` with a bare `next`.
+	const server = http.createServer((req, res) =>
+		middleware.handle(req, res, () => res.end('next')),
+	);
+	servers.push(server);
+	server.listen(0, '127.0.0.1');
+	await once(server, 'listening');
+	const base = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+	expect(await (await fetch(`${base}/index.html`)).text()).toBe('next');
+	expect(
+		await (await fetch(`${base}/api/bame`, { method: 'POST' })).text(),
+	).toBe('api');
+});

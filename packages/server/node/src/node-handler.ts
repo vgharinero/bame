@@ -40,8 +40,14 @@ export function createBameNodeHandler(
 	const handle = async (
 		req: IncomingMessage,
 		res: ServerResponse,
-		{ next, body: parsedBody }: BameNodeRequestOptions = {},
+		requestOptions: BameNodeRequestOptions | (() => void) = {},
 	): Promise<void> => {
+		// Connect mounts anything with a `.handle` function as a sub-app and calls
+		// `fn.handle(req, res, next)`, so a bare `next` must fall through too.
+		const { next, body: parsedBody } =
+			typeof requestOptions === 'function'
+				? { next: requestOptions, body: undefined }
+				: requestOptions;
 		const abort = new AbortController();
 		let streamError: unknown;
 		const disconnect = () => {

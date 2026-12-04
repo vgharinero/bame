@@ -1,4 +1,4 @@
-import type { ErrorResult } from '../engine/errors.js';
+import { BameError, type ErrorResult } from '../engine/errors.js';
 import {
 	applyMove,
 	awaitingPlayers,
@@ -11,6 +11,7 @@ import {
 	type MatchView,
 	type MoveArgs,
 	type MoveMap,
+	restoreMatch,
 	undoMove,
 	viewFor,
 } from '../engine/index.js';
@@ -110,6 +111,11 @@ export type MoveResult<TView = unknown> =
 			duplicate: boolean;
 	  }
 	| ErrorResult;
+export interface MatchesServiceOptions {
+	/** Enables `load`/`getFull` (dev tooling only; never on servers). */
+	allowMatchLoad?: boolean;
+}
+
 export const createMatchesService = (
 	// biome-ignore lint/suspicious/noExplicitAny: heterogeneous registry
 	games: Map<string, Game<any, any, any, any>>,
@@ -117,7 +123,15 @@ export const createMatchesService = (
 	realtime: Realtime,
 	hooks?: BameHooks,
 	onError?: ErrorReporter,
+	options: MatchesServiceOptions = {},
 ) => {
+	const requireLoad = () => {
+		if (!options.allowMatchLoad)
+			throw new BameError({
+				code: 'MATCH_LOAD_DISABLED',
+				message: 'Match loading is disabled (createBame({ allowMatchLoad }))',
+			});
+	};
 	const requireGame = (name: string) => {
 		const game = games.get(name);
 		if (!game) throw new Error(`Unknown game ${name}`);
@@ -414,6 +428,80 @@ export const createMatchesService = (
 				options,
 			);
 		},
+		/**
+		 * Dev tooling: the stored `Match` with its seed and full history.
+		 * Requires `allowMatchLoad`; throws `MATCH_LOAD_DISABLED` otherwise.
+		 */
+		async getFull<TState = unknown, TConfig = unknown>(
+			matchId: string,
+		): Promise<Match<TState, TConfig> | null> {
+			requireLoad();
+			const match = await storage.get<Match<TState, TConfig>>(
+				'matches',
+				matchId,
+			);
+			return match ? structuredClone(match) : null;
+		},
+
+		/**
+		 * Dev tooling: store a whole `Match` (create or overwrite by `id`) and
+		 * publish every seat's view, as after a move. Validated like
+		 * `restoreMatch`; the stored version is bumped above the existing one
+		 * so subscribers accept it. Requires `allowMatchLoad`.
+		 */
+		async load(match: Match): Promise<void> {
+			requireLoad();
+			const game = requireGame(match.game);
+			const restored = restoreMatch(game, {
+				id: match.id,
+				...(match.lobbyId ? { lobbyId: match.lobbyId } : {}),
+				players: match.players,
+				config: match.config,
+				seed: match.seed,
+				rngState: match.rngState,
+				state: match.state,
+				turn: match.turn,
+				status: match.status,
+				...(match.result ? { result: match.result } : {}),
+				history: match.history,
+				createdAt: match.createdAt,
+			});
+			const { doc, views } = await retryOnConflict(async () => {
+				const existing = await storage.get<Match>('matches', restored.id);
+				const doc: Match = {
+					...restored,
+					version: Math.max(match.version, (existing?.version ?? 0) + 1),
+				};
+				// Projection is checked before commit, as for moves.
+				const views = doc.players.map((player) => ({
+					player,
+					view: viewFor(game, doc, player.id),
+				}));
+				for (const { view } of views) assertJson(view, 'view');
+				await storage.commit([
+					existing
+						? {
+								type: 'update',
+								collection: 'matches',
+								doc,
+								expectedVersion: existing.version,
+							}
+						: { type: 'create', collection: 'matches', doc },
+				]);
+				return { doc, views };
+			});
+			for (const { player, view } of views)
+				await bestEffort(
+					() =>
+						realtime.publish(matchPlayerChannel(doc.id, player.id), {
+							version: doc.version,
+							view,
+						}),
+					{ matchId: doc.id, operation: 'match.publish' },
+					onError,
+				);
+		},
+
 		subscribeNotifications<TData = unknown>(
 			userId: string,
 			callback: (notification: GameNotification<TData>) => void | Promise<void>,

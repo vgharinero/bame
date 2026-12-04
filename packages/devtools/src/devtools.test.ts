@@ -54,7 +54,10 @@ describe('createDevtoolsStore', () => {
 			busy: true,
 		});
 		store.scrub(99, 40);
-		expect(store.getSnapshot().timeline).toEqual({ index: 40, length: 40 });
+		expect(store.getSnapshot().timeline).toMatchObject({
+			index: 40,
+			length: 40,
+		});
 		store.returnToLive();
 		expect(store.getSnapshot()).toMatchObject({
 			panelMode: 'open',
@@ -66,6 +69,89 @@ describe('createDevtoolsStore', () => {
 			panelMode: 'minimized',
 			activeTool: null,
 		});
+	});
+
+	it('starts in the default corner until one is persisted', () => {
+		const storage = memoryStorage();
+		const store = createDevtoolsStore({
+			storage,
+			defaultCorner: 'bottom-left',
+		});
+		expect(store.getSnapshot().corner).toBe('bottom-left');
+		store.setCorner('top-right');
+		expect(
+			createDevtoolsStore({
+				storage,
+				defaultCorner: 'bottom-left',
+			}).getSnapshot().corner,
+		).toBe('top-right');
+	});
+
+	it('persists the selected tab and playback speed', () => {
+		const storage = memoryStorage();
+		const store = createDevtoolsStore({ storage });
+		expect(store.getSnapshot().panelTab).toBe('table');
+		expect(store.getSnapshot().timeline.speedMs).toBe(500);
+		store.setTab('timeline');
+		store.setSpeed(5);
+		expect(store.getSnapshot().timeline.speedMs).toBe(16);
+		store.setSpeed(250);
+		expect(() => store.setTab('nope' as never)).toThrow(/Unknown devtools tab/);
+		const again = createDevtoolsStore({ storage });
+		expect(again.getSnapshot()).toMatchObject({
+			panelTab: 'timeline',
+			timeline: { speedMs: 250 },
+		});
+		const broken = createDevtoolsStore({
+			storage: memoryStorage({
+				'bame.devtools': JSON.stringify({ panelTab: 'x', speedMs: 'fast' }),
+			}),
+		});
+		expect(broken.getSnapshot()).toMatchObject({
+			panelTab: 'table',
+			timeline: { speedMs: 500 },
+		});
+	});
+
+	it('plays back only while scrubbing and stops when leaving it', () => {
+		const store = createDevtoolsStore();
+		store.play();
+		expect(store.getSnapshot().timeline.playing).toBe(false);
+		store.scrub(2, 5);
+		store.play();
+		expect(store.getSnapshot().timeline.playing).toBe(true);
+		store.scrub(3, 5);
+		expect(store.getSnapshot().timeline.playing).toBe(true);
+		store.pause();
+		expect(store.getSnapshot().timeline.playing).toBe(false);
+		store.play();
+		store.scrub(5, 5);
+		expect(store.getSnapshot().timeline).toMatchObject({
+			index: 5,
+			playing: false,
+		});
+		store.play();
+		store.returnToLive();
+		expect(store.getSnapshot().timeline).toMatchObject({
+			index: null,
+			playing: false,
+		});
+		store.scrub(1, 5);
+		store.play();
+		store.minimize();
+		expect(store.getSnapshot().timeline.playing).toBe(false);
+	});
+
+	it('keeps a scrub preview only while scrubbing', () => {
+		const store = createDevtoolsStore();
+		const view = { id: 'm', version: 3 };
+		store.setPreview(view);
+		expect(store.getSnapshot().timeline.preview).toBeNull();
+		store.scrub(1, 4);
+		store.setPreview(view);
+		expect(store.getSnapshot().timeline.preview).toBe(view);
+		store.returnToLive();
+		expect(store.getSnapshot().timeline.preview).toBeNull();
 	});
 
 	it('derives busy from multiple independent sources', () => {
@@ -108,7 +194,7 @@ describe('createDevtoolsStore', () => {
 		const storage = memoryStorage();
 		const store = createDevtoolsStore({ storage, key: 'dt' });
 		store.setCorner('top-left');
-		expect(JSON.parse(storage.data.get('dt') ?? '')).toEqual({
+		expect(JSON.parse(storage.data.get('dt') ?? '')).toMatchObject({
 			corner: 'top-left',
 		});
 		expect(

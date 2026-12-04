@@ -14,6 +14,8 @@
 			"@bame/bot/search": ["./packages/bot/src/search/index.ts"],
 			"@bame/sandbox": ["./packages/sandbox/src/index.ts"],
 			"@bame/devtools": ["./packages/devtools/src/index.ts"],
+			"@bame/devtools/element": ["./packages/devtools/src/element/index.ts"],
+			"@bame/devtools/react": ["./packages/devtools/src/react.ts"],
 			"@bame/console": ["./packages/clients/console/src/index.ts"],
 			"@bame/core": ["./packages/core/src/index.ts"],
 			"@bame/core/testing": ["./packages/core/src/testing/index.ts"],

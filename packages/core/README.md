@@ -173,6 +173,8 @@ const opening = defineScenario(game, { id: 'opening', label: 'Opening', players:
 const m = runScenario(opening, { seed: 'bug-142' });              // throws ScenarioError with the step index
 ```
 
+To put a fork, an imported snapshot or a scenario back into a running local runtime, create it with `createBame({ games, allowMatchLoad: true })`: `bame.matches.getFull(id)` returns the raw match and `bame.matches.load(match)` validates it, replaces (or creates) the match under its id with a newer version and notifies subscribers. Never enable it on a server.
+
 ---
 
 ## 3. Run Locally with Lobbies, Matches & Profiles (`createBame`)

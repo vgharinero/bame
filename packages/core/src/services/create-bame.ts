@@ -22,6 +22,12 @@ export interface CreateBameOptions {
 	 */
 	hooks?: BameHooks;
 	onError?: ErrorReporter;
+	/**
+	 * Enables `matches.load(match)` / `matches.getFull(id)` for dev tooling
+	 * (devtools timelines, scenarios, fork/import). Never enable on servers:
+	 * it exposes seeds and full histories and lets callers overwrite matches.
+	 */
+	allowMatchLoad?: boolean;
 }
 
 export const createBame = (options: CreateBameOptions) => {
@@ -62,6 +68,7 @@ export const createBame = (options: CreateBameOptions) => {
 			realtime,
 			options.hooks,
 			options.onError,
+			{ allowMatchLoad: options.allowMatchLoad },
 		),
 	};
 };
@@ -83,7 +90,9 @@ export interface BameRuntime {
 			| import('../engine/types.js').Match
 		>;
 	};
-	matches: BameInstance['matches'];
+	/** `load`/`getFull` are local dev tooling only (`allowMatchLoad`). */
+	matches: Omit<BameInstance['matches'], 'load' | 'getFull'> &
+		Partial<Pick<BameInstance['matches'], 'load' | 'getFull'>>;
 	profiles: Pick<
 		BameInstance['profiles'],
 		'ensure' | 'get' | 'list' | 'update' | 'subscribe'
