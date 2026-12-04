@@ -6,6 +6,7 @@ import {
 	type Game,
 	type GameResult,
 	getErrorDetails,
+	isTurnAllowed,
 	type ListMatchesFilter,
 	MatchFeed,
 	type MatchStatus,
@@ -17,6 +18,7 @@ import {
 	omitUndefined,
 	type StateOf,
 	startLobbyMatch,
+	type TurnOptions,
 	type TurnState,
 	type Unsubscribe,
 	type ViewOf,
@@ -432,15 +434,12 @@ export function createMatchStore<
 		) {
 			return 'denied';
 		}
-		const outOfTurn = view.turn.currentPlayerId !== currentUserId;
 		if (
-			outOfTurn &&
-			!view.turn.waitingFor?.includes(currentUserId) &&
-			game.turn?.allowOutOfTurn !== true &&
-			!(
-				Array.isArray(game.turn?.allowOutOfTurn) &&
-				game.turn.allowOutOfTurn.includes(moveName)
-			)
+			!isTurnAllowed(game.turn as TurnOptions<string> | undefined, moveName, {
+				state: view.state,
+				playerId: currentUserId,
+				turn: view.turn,
+			})
 		) {
 			return 'denied';
 		}

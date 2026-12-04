@@ -53,15 +53,17 @@ Simulated failures reject with `BameTransportError` codes `NETWORK_SIMULATED_FAI
 A custom element (Shadow DOM, [lit-html](https://lit.dev/docs/libraries/standalone-templates/)) that renders a draggable pill and a panel. It talks to your game only through a **host** and the store, so it works with any framework or none:
 
 ```ts
+import { runtimeHistory } from '@bame/devtools';
 import { mountDevtools, type DevtoolsHost } from '@bame/devtools/element';
 
+// `sandbox.edit` may return a bame move result as is ({ ok, code, error }).
 const host: DevtoolsHost = {
   label: 'local',
   view: { get: () => view, subscribe: onViewChange, playerId: () => me, setPlayerId: switchSeat },
   sandbox: { game: sandboxGame, edit: (id, payload) => sandboxEdit(id, payload) }, // Actions, Rules
-  history: { game: sandboxGame, getMatch, loadMatch },                              // Timeline
+  history: runtimeHistory(sandboxGame, runtime.matches, matchId),                   // Timeline; runtime from createBame({ allowMatchLoad: true })
   network: true,                                  // Network: the runtime is wrapped with withNetworkSimulation
-  scenarios: (players) => myScenarios(players),   // Scenarios: defineScenario fixtures for these seats
+  scenarios: (players) => myScenarios(players),   // Scenarios: defineScenario(...) results for these seats
   translate: (label) => t(label),
 };
 const devtools = mountDevtools({ store: ui, host });
@@ -75,7 +77,7 @@ While scrubbing, the store's `timeline.preview` holds the projected view of the 
 
 ## React (`@bame/devtools/react`)
 
-`useDevtools` does the wiring above for a React match (React is an optional peer dependency):
+`useDevtools` does the wiring above for a React match (React is an optional peer dependency). Capabilities (`sandbox`, `history`, `scenarios`, `translate`) have the same shapes as in `DevtoolsHost`:
 
 ```tsx
 import { useDevtools } from '@bame/devtools/react';
@@ -85,7 +87,7 @@ const dev = useDevtools(import.meta.env.DEV && {
   load: () => import('@bame/devtools/element'),     // lazy: production bundles never load it
   view, viewer: [userId, setUserId], seats,
   sandbox: { game: sandboxGame, edit: moves.sandboxEdit },
-  history: { game: sandboxGame, matchId, runtime },  // runtime from createBame({ allowMatchLoad: true })
+  history: matchId ? runtimeHistory(sandboxGame, runtime.matches, matchId) : undefined,
   network: true,
   slots: { scenarios: <MyPreviews /> },
 });

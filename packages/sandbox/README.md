@@ -75,7 +75,7 @@ Every edit goes through a single transport move. It is a **free move** (`turn.fr
 
 Validation runs in `validateArgs`/`checkMove` (clients) **and** again in the move (server-authoritative): editor rights → action lookup (only enabled plugins) → strict payload validation → `available(view)` → `canPerform(view, payload)`. Then: undo policy → every enabled plugin's `beforeEdit` → `execute` (an `invalid(...)` aborts with no state change) → `afterEdit` → `keepTurn()` unless the action returned a directive.
 
-`available` and `canPerform` receive the caller's **sandbox view** (base view + plugin `view` hooks + the `sandbox` slice).
+`available` and `canPerform` receive the caller's **sandbox view** (base view + plugin `view` hooks + the `sandbox` slice) as a `SandboxActionView`: `playerId`, `players`, `state`, `turn` and `status`, without storage metadata, so the same check runs inside the move.
 
 ### Payload fields
 
@@ -90,7 +90,7 @@ interface SandboxCoreState {
 	editors: string[] | 'all';  // default 'all'
 	stepBudget: number;         // default 0
 	plugins: string[];          // enabled plugin ids, fixed at setup
-	// + plugin option values, flat (e.g. state.sandbox.freeBuild)
+	options: Record<string, unknown>; // enabled plugins' option values (e.g. state.sandbox.options.freeBuild)
 }
 ```
 
@@ -117,7 +117,7 @@ Error codes: `SANDBOX_PAUSED`, `SANDBOX_FORBIDDEN`, `SANDBOX_UNKNOWN_ACTION`, `S
 defineSandboxPlugin({
 	id,                // unique; stored in state.sandbox.plugins when enabled
 	when,              // ({ config, players }) => boolean, evaluated once in setup
-	options,           // defineSettings(...) runtime toggles, stored flat on state.sandbox
+	options,           // defineSettings(...) runtime toggles, stored on state.sandbox.options (keys unique across plugins)
 	setup,             // quick start; may turn options on
 	actions,           // defineSandboxAction(...)[]
 	beforeEdit, afterEdit, afterMove,
@@ -126,7 +126,7 @@ defineSandboxPlugin({
 	view,              // { before(state), after(view, ctx) }
 	endIf,             // 'normal' | 'never' | (ctx, next) => result
 	configure,         // implementation of sandbox:configure (at most one plugin)
-	allowOutOfTurn,    // (sandbox, move) => boolean: runtime out-of-turn relaxation
+	allowOutOfTurn,    // (sandbox, move) => boolean: runtime out-of-turn relaxation (becomes the game's turn.allowOutOfTurn policy)
 });
 ```
 

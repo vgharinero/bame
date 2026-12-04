@@ -1,6 +1,5 @@
 import {
 	applyMove,
-	awaitingPlayers,
 	createMatch,
 	type Game,
 	type Match,
@@ -10,11 +9,14 @@ import {
 import type { Text } from '../patterns/messages.js';
 
 /**
- * One scripted move: `[playerId, move, ...args]`, or `[move, ...args]` to act
- * as the first player the match is waiting on. Sandbox edits are just moves
+ * One scripted move: `[playerId, move, ...args]`. Sandbox edits are just moves
  * (`['p1', 'sandboxEdit', 'risk:set-armies', { ... }]`).
  */
-export type ScenarioStep = readonly [string, ...unknown[]];
+export type ScenarioStep = readonly [
+	playerId: string,
+	move: string,
+	...args: unknown[],
+];
 
 export interface ScenarioDefinition<TConfig = unknown> {
 	id: string;
@@ -85,11 +87,13 @@ export function runScenario<
 		now,
 	});
 	const seats = new Set(scenario.players);
-	scenario.script.forEach((entry, index) => {
-		const [first, ...rest] = entry;
-		const explicit = seats.has(first);
-		const playerId = explicit ? first : awaitingPlayers(match.turn)[0];
-		const [move, ...args] = explicit ? rest : [first, ...rest];
+	scenario.script.forEach(([playerId, move, ...args], index) => {
+		if (!seats.has(playerId))
+			throw new ScenarioError(
+				scenario.id,
+				index,
+				`Unknown player "${playerId}"`,
+			);
 		if (typeof move !== 'string')
 			throw new ScenarioError(scenario.id, index, 'Missing move name');
 		const outcome = applyMove(

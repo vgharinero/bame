@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BameError, createMatch, defineGame } from '../engine';
+import { applyMove, BameError, createMatch, defineGame } from '../engine';
 import { forkMatch } from '../replay';
 import { createBame } from './create-bame';
 
@@ -70,6 +70,32 @@ describe('matches.load / matches.getFull', () => {
 		expect(
 			await bame.matches.move({ userId: 'b', matchId, move: 'add', args: [1] }),
 		).toMatchObject({ ok: true });
+	});
+
+	it('stores a longer history (higher natural version) as the next version', async () => {
+		const { bame, matchId } = await started();
+		const full = await bame.matches.getFull(matchId);
+		if (!full) throw new Error('missing');
+		// e.g. a scenario: many scripted moves into a fresh match.
+		let longer = createMatch(game, {
+			id: matchId,
+			players: ['a', 'b'],
+			seed: 's',
+		});
+		for (const [player, n] of [
+			['a', 1],
+			['b', 2],
+			['a', 3],
+		] as const) {
+			const outcome = applyMove(game, longer, player, 'add', [n]);
+			if (!outcome.ok) throw new Error(outcome.error);
+			longer = outcome.match;
+		}
+		expect(longer.version).toBeGreaterThan(full.version + 1);
+		await bame.matches.load(longer);
+		const stored = await bame.matches.getFull(matchId);
+		expect(stored?.version).toBe(full.version + 1);
+		expect(stored?.state).toEqual({ count: 6 });
 	});
 
 	it('creates matches that do not exist yet', async () => {

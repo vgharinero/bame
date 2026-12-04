@@ -138,18 +138,14 @@ async function fixture(
 						loadMatch,
 					},
 					scenarios: (players: readonly string[]) => [
-						{
+						defineScenario(game, {
 							id: 'big',
 							label: 'Big count',
-							scenario: defineScenario(game, {
-								id: 'big',
-								label: 'Big count',
-								players: [...players],
-								script: [
-									[players[0], 'sandboxEdit', 'counter:set', { count: 42 }],
-								],
-							}),
-						},
+							players: [...players],
+							script: [
+								[players[0], 'sandboxEdit', 'counter:set', { count: 42 }],
+							],
+						}),
 					],
 				}
 			: {}),
@@ -600,5 +596,10 @@ describe('<bame-devtools>', () => {
 		);
 		expect(host.view.get()?.state).toMatchObject({ count: 42 });
 		expect($('.notice').textContent?.trim()).toBe('Loaded “Big count”');
+		store.setTab('table');
+		await flush();
+		store.setTab('scenarios');
+		await flush();
+		expect($('.notice')).toBeNull();
 	});
 });

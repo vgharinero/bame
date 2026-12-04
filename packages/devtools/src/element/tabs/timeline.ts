@@ -1,4 +1,4 @@
-import { exportSnapshot, forkMatch, importSnapshot } from '@bame/core/replay';
+import { exportSnapshot, importSnapshot } from '@bame/core/replay';
 import { checkReplayConsistency } from '@bame/core/testing';
 import { html, nothing } from 'lit-html';
 import type { TabContext } from '../context.js';
@@ -53,7 +53,7 @@ export function fork(ctx: TabContext, step: number) {
 	const loaded = ctx.timeline;
 	if (!history || !loaded) return;
 	ctx.run('fork', async () => {
-		await history.loadMatch(forkMatch(history.game, loaded.match, step));
+		await history.loadMatch(loaded.timeline.fork(step));
 		ctx.ui.selected = null;
 		ctx.ui.notice = `Forked at #${step}`;
 		ctx.store.returnToLive();

@@ -127,7 +127,7 @@ export function builtinActions(runtime: BuiltinRuntime): SandboxAction[] {
 				const parsed = schema && safeParseSchema(schema, value);
 				if (!parsed || parsed.issues)
 					return ctx.invalid({ code: SANDBOX_ERROR_CODES.invalidPayload });
-				(ctx.state.sandbox as Record<string, unknown>)[key] = parsed.value;
+				ctx.state.sandbox.options[key] = parsed.value;
 			},
 		}),
 		defineSandboxAction({

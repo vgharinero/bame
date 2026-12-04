@@ -1,4 +1,6 @@
 import {
+	applyRecords,
+	createMatch,
 	defaultRandomProvider,
 	type Game,
 	type GameResult,
@@ -6,7 +8,6 @@ import {
 	type MatchStatus,
 	type MoveMap,
 	type MoveRecord,
-	replayMatch,
 	restoreMatch,
 	type TurnState,
 } from '../engine/index.js';
@@ -33,6 +34,8 @@ export interface MatchSnapshot<TState = unknown, TConfig = unknown> {
 	players: string[];
 	config: TConfig;
 	seed: string;
+	/** The match's creation time (replays start from it). Absent in older snapshots. */
+	createdAt?: number;
 	history: MoveRecord[];
 	state: TState;
 	turn: TurnState;
@@ -60,6 +63,7 @@ export function exportSnapshot<TState, TConfig>(
 		players: match.players.map((p) => p.id),
 		config: match.config,
 		seed: match.seed,
+		createdAt: match.createdAt,
 		history: match.history,
 		state: match.state,
 		turn: match.turn,
@@ -109,6 +113,7 @@ export function importSnapshot<
 		);
 	const now = options.now ?? Date.now();
 	const id = options.id ?? globalThis.crypto.randomUUID();
+	const createdAt = snapshot.createdAt ?? snapshot.meta?.createdAt ?? now;
 
 	let error: string;
 	const rulesVersion = game.rulesVersion ?? '1';
@@ -119,35 +124,21 @@ export function importSnapshot<
 		error = `Rules version changed (${snapshot.rulesVersion} → ${rulesVersion})`;
 	else {
 		try {
-			const log: Match<TState, TConfig> = {
+			const start = createMatch(game, {
 				id,
-				rulesVersion,
-				randomProviderId: providerId,
-				game: game.name,
-				version: 1,
-				status: 'active',
-				players: snapshot.players.map((p, index) => ({ id: p, index })),
+				players: snapshot.players,
 				config: snapshot.config,
-				state: snapshot.state,
-				turn: snapshot.turn,
-				rngState: 0,
 				seed: snapshot.seed,
-				history: snapshot.history,
-				createdAt: snapshot.meta?.createdAt ?? now,
-				updatedAt: now,
-			};
-			const replayed = replayMatch(game, log);
+				now: createdAt,
+			});
+			const replayed = applyRecords(game, start, snapshot.history);
 			const diverged =
 				diffState(replayed.state, snapshot.state).length > 0 ||
 				diffState(replayed.turn, snapshot.turn).length > 0 ||
 				replayed.status !== snapshot.status;
 			if (!diverged)
 				return {
-					match: {
-						...replayed,
-						history: jsonClone(snapshot.history),
-						updatedAt: now,
-					},
+					match: { ...replayed, updatedAt: now },
 					via: 'replay',
 				};
 			error = 'Replay diverged from the recorded state';
@@ -167,7 +158,7 @@ export function importSnapshot<
 		status: snapshot.status,
 		result: snapshot.result,
 		history: snapshot.history,
-		createdAt: snapshot.meta?.createdAt,
+		createdAt,
 		now,
 	});
 	return { match, via: 'state', error };

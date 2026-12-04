@@ -172,6 +172,18 @@ describe('forkMatch', () => {
 		const next = applyMove(walk(), fork, fork.turn.currentPlayerId, 'roll', []);
 		expect(next.ok).toBe(true);
 	});
+
+	it('forks what the timeline shows, dropping moves that no longer apply', () => {
+		const match = playWalk(10);
+		const stricter = walk('1', 3);
+		const timeline = createTimeline(stricter, match);
+		const fork = forkMatch(stricter, match, 6);
+		expect(fork.state).toEqual(timeline.state(6));
+		expect(fork.history).toHaveLength(
+			6 - timeline.broken.filter((b) => b.step <= 6).length,
+		);
+		expect(replayMatch(stricter, fork).state).toEqual(fork.state);
+	});
 });
 
 describe('snapshots', () => {
@@ -195,6 +207,7 @@ describe('snapshots', () => {
 		expect(imported.match.state).toEqual(match.state);
 		expect(imported.match.history).toEqual(match.history);
 		expect(imported.match.rngState).toBe(match.rngState);
+		expect(imported.match.createdAt).toBe(match.createdAt);
 	});
 
 	it('falls back to raw state after a rules version change', () => {
@@ -248,14 +261,14 @@ describe('snapshots', () => {
 });
 
 describe('scenarios', () => {
-	it('runs scripts with explicit and implicit players', () => {
+	it('runs scripts move by move', () => {
 		const scenario = defineScenario(ticTacToe, {
 			id: 'corner',
 			label: 'Corner opening',
 			players: ['x', 'o'],
 			script: [
 				['x', 'place', 0],
-				['place', 4],
+				['o', 'place', 4],
 				['x', 'place', 8],
 			],
 		});
@@ -279,7 +292,11 @@ describe('scenarios', () => {
 			id: 'rolls',
 			label: { key: 'scenario.rolls' },
 			players: ['a', 'b'],
-			script: [['roll'], ['roll'], ['roll']],
+			script: [
+				['a', 'roll'],
+				['b', 'roll'],
+				['a', 'roll'],
+			],
 		});
 		const a = runScenario(scenario, { seed: 'bug-142', now: 1, id: 'm' });
 		const b = runScenario(scenario, { seed: 'bug-142', now: 1, id: 'm' });
@@ -287,6 +304,16 @@ describe('scenarios', () => {
 		expect(runScenario(scenario, { seed: 'other' }).state.rolls).not.toEqual(
 			createMatch(walk(), { players: ['a', 'b'] }).state.rolls,
 		);
+	});
+
+	it('rejects unknown players', () => {
+		const scenario = defineScenario(ticTacToe, {
+			id: 'typo',
+			label: 'Typo',
+			players: ['x', 'o'],
+			script: [['place', 'x', 0] as never],
+		});
+		expect(() => runScenario(scenario)).toThrow(/step 0: Unknown player/);
 	});
 
 	it('reports the failing step index', () => {

@@ -468,9 +468,10 @@ export const createMatchesService = (
 			});
 			const { doc, views } = await retryOnConflict(async () => {
 				const existing = await storage.get<Match>('matches', restored.id);
+				// Storage versions advance by exactly one; the loaded match's own version is irrelevant.
 				const doc: Match = {
 					...restored,
-					version: Math.max(match.version, (existing?.version ?? 0) + 1),
+					version: (existing?.version ?? 0) + 1,
 				};
 				// Projection is checked before commit, as for moves.
 				const views = doc.players.map((player) => ({

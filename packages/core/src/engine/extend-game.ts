@@ -5,6 +5,7 @@ import {
 	isTurnDirective,
 	type TurnDirective,
 } from './invalid.js';
+import { allowsOutOfTurn } from './turn.js';
 import type {
 	EndIfContext,
 	Game,
@@ -114,7 +115,8 @@ export interface GameExtension<
 	) => GameResult | undefined;
 	/**
 	 * Merged with the base turn options: `freeMoves` and array `allowOutOfTurn`
-	 * lists are unioned; scalar options (and boolean `allowOutOfTurn`) override.
+	 * lists are unioned, a function `allowOutOfTurn` is OR-ed with the base
+	 * policy; scalar options (and boolean `allowOutOfTurn`) override.
 	 */
 	turn?: TurnOptions<string>;
 }
@@ -160,6 +162,9 @@ export function mergeTurnOptions(
 	const b = ext.allowOutOfTurn;
 	if (typeof b === 'boolean') merged.allowOutOfTurn = b;
 	else if (a === true) merged.allowOutOfTurn = true;
+	else if (typeof a === 'function' || typeof b === 'function')
+		merged.allowOutOfTurn = (move, ctx) =>
+			allowsOutOfTurn(a, move, ctx) || allowsOutOfTurn(b, move, ctx);
 	else merged.allowOutOfTurn = unionList(Array.isArray(a) ? a : undefined, b);
 	if (merged.allowOutOfTurn === undefined) delete merged.allowOutOfTurn;
 	return merged;

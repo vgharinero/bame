@@ -1,7 +1,7 @@
 import { runScenario } from '@bame/core/replay';
 import { html, nothing } from 'lit-html';
 import type { TabContext } from '../context.js';
-import type { DevtoolsScenario } from '../host.js';
+import type { AnyScenario } from '../host.js';
 import { errorLine, notice } from './shared.js';
 
 export function scenariosTab(ctx: TabContext, hasSlot: boolean) {
@@ -9,11 +9,11 @@ export function scenariosTab(ctx: TabContext, hasSlot: boolean) {
 	const history = host.history;
 	const list =
 		view && host.scenarios ? host.scenarios(view.players.map((p) => p.id)) : [];
-	const load = (entry: DevtoolsScenario) =>
-		ctx.run(`scenario:${entry.id}`, async () => {
+	const load = (scenario: AnyScenario) =>
+		ctx.run(`scenario:${scenario.id}`, async () => {
 			if (!history || !view) return;
-			await history.loadMatch(runScenario(entry.scenario, { id: view.id }));
-			ctx.ui.notice = `Loaded “${entry.label}”`;
+			await history.loadMatch(runScenario(scenario, { id: view.id }));
+			ctx.ui.notice = `Loaded “${ctx.t(scenario.label)}”`;
 		});
 	return html`${
 		list.length
@@ -22,7 +22,7 @@ export function scenariosTab(ctx: TabContext, hasSlot: boolean) {
 					${list.map(
 						(entry) =>
 							html`<div class="row">
-								<span>${entry.label}</span>
+								<span>${ctx.t(entry.label)}</span>
 								<span class="spacer"></span>
 								<button
 									type="button"

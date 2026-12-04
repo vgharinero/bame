@@ -1,4 +1,4 @@
-import type { Match, MatchView } from '@bame/core';
+import type { MatchView } from '@bame/core';
 import {
 	createElement,
 	Fragment,
@@ -14,22 +14,12 @@ import { createPortal } from 'react-dom';
 // Types only: the element is loaded lazily through `options.load`.
 import type * as ElementModule from './element/index.js';
 import type {
-	AnyGame,
 	DevPick,
 	DevtoolsHost,
 	DevtoolsSeat,
-	EditOutcome,
 	MountedDevtools,
 } from './element/index.js';
 import type { DevtoolsSnapshot, DevtoolsStore } from './store.js';
-
-/** Result of a `sandboxEdit` move (`ok`, or a code/error). */
-type EditResult = {
-	ok: boolean;
-	code?: string;
-	error?: string;
-	params?: Record<string, unknown>;
-};
 
 export interface UseDevtoolsOptions {
 	store: DevtoolsStore;
@@ -40,22 +30,9 @@ export interface UseDevtoolsOptions {
 	/** Rendered seat and its setter (the "View" column). */
 	viewer: readonly [string | null, ((id: string) => void)?];
 	seats?: Readonly<Record<string, DevtoolsSeat>>;
-	/** Sandbox capability: a `createSandboxGame` game and its `sandboxEdit` move. */
-	sandbox?: {
-		game: object;
-		edit(id: string, payload?: unknown): Promise<EditResult>;
-	};
-	/** History capability: a runtime created with `allowMatchLoad`. */
-	history?: {
-		game: AnyGame;
-		matchId: string | null;
-		runtime: {
-			matches: {
-				getFull?(matchId: string): Promise<Match | null>;
-				load?(match: Match): Promise<void>;
-			};
-		};
-	};
+	/** Capabilities, as in `DevtoolsHost` (`runtimeHistory` builds `history` for a local runtime). */
+	sandbox?: DevtoolsHost['sandbox'];
+	history?: DevtoolsHost['history'];
 	/** The runtime is wrapped with `withNetworkSimulation(runtime, store)`. */
 	network?: boolean;
 	scenarios?: DevtoolsHost['scenarios'];
@@ -88,16 +65,6 @@ const modules = new WeakMap<object, typeof ElementModule>();
 const noopSubscribe = () => () => {};
 const noop = () => {};
 
-function toOutcome(result: EditResult): EditOutcome {
-	return result.ok
-		? { ok: true }
-		: {
-				ok: false,
-				code: result.code ?? result.error ?? 'ERROR',
-				...(result.params ? { params: result.params } : {}),
-			};
-}
-
 /** Host that always reads the latest options, so one host serves a whole match. */
 function createHost(
 	current: () => UseDevtoolsOptions,
@@ -106,7 +73,6 @@ function createHost(
 ): DevtoolsHost {
 	const options = current();
 	const { history, sandbox } = options;
-	const matches = history?.runtime.matches;
 	return {
 		label: options.label,
 		view: {
@@ -123,23 +89,18 @@ function createHost(
 			? {
 					sandbox: {
 						game: sandbox.game,
-						edit: async (id, payload) =>
-							toOutcome(await (current().sandbox ?? sandbox).edit(id, payload)),
+						edit: (id, payload) =>
+							(current().sandbox ?? sandbox).edit(id, payload),
 					},
 				}
 			: {}),
-		...(history && matches?.getFull && matches.load
+		...(history
 			? {
 					history: {
 						game: history.game,
-						async getMatch() {
-							const id = current().history?.matchId;
-							return id ? ((await matches.getFull?.(id)) ?? null) : null;
-						},
+						getMatch: () => (current().history ?? history).getMatch(),
 						async loadMatch(match) {
-							const id = current().history?.matchId;
-							if (!id) throw new Error('No match to replace');
-							await matches.load?.({ ...match, id });
+							await (current().history ?? history).loadMatch(match);
 							onLoad();
 						},
 					},

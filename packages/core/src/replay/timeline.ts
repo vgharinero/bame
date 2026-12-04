@@ -1,11 +1,9 @@
 import {
-	applyMove,
-	createMatch,
+	applyRecord,
 	type Game,
+	initialMatch,
 	type Match,
-	type MoveArgs,
 	type MoveMap,
-	replayMatch,
 } from '../engine/index.js';
 import { type DiffStateOptions, diffState, type StateDiff } from './diff.js';
 
@@ -20,7 +18,13 @@ export interface BrokenStep {
 	error: string;
 }
 
-/** Read-only, random-access view over a match's history ("time travel"). */
+/**
+ * Read-only, random-access view over a match's history ("time travel").
+ *
+ * A move that no longer applies under the current rules is skipped (and listed
+ * in `broken`); later steps continue from the last valid state. `at(step)`'s
+ * history therefore only holds the moves that applied.
+ */
 export interface Timeline<TState = unknown, TConfig = unknown> {
 	/** Number of recorded moves (`history.length`); valid steps are `0..length`. */
 	readonly length: number;
@@ -28,30 +32,12 @@ export interface Timeline<TState = unknown, TConfig = unknown> {
 	at(step: number): Match<TState, TConfig>;
 	state(step: number): TState;
 	diff(a: number, b: number, options?: DiffStateOptions): StateDiff[];
-	/**
-	 * Steps whose move no longer replays. Scrubbing never throws: a broken move
-	 * is skipped and later steps continue from the last valid state.
-	 */
 	readonly broken: readonly BrokenStep[];
-}
-
-/** The match right after setup, rebuilt from its seed/players/config. */
-export function initialMatch<
-	TState,
-	TMoves extends MoveMap<TState>,
-	TConfig,
-	TView,
->(
-	game: Game<TState, TMoves, TConfig, TView>,
-	match: Match<TState, TConfig>,
-): Match<TState, TConfig> {
-	return createMatch(game, {
-		id: match.id,
-		players: match.players.map((p) => p.id),
-		config: match.config,
-		seed: match.seed,
-		now: match.createdAt,
-	});
+	/**
+	 * Branch the match at `step` (what `at(step)` shows) as a new version that
+	 * can continue from there. Pure; persisting the fork is the caller's job.
+	 */
+	fork(step: number, options?: { now?: number }): Match<TState, TConfig>;
 }
 
 /**
@@ -75,15 +61,7 @@ export function createTimeline<
 	const checkpoints = new Map<number, Match<TState, TConfig>>();
 
 	const step = (current: Match<TState, TConfig>, index: number) => {
-		const record = history[index];
-		const outcome = applyMove(
-			game,
-			current,
-			record.playerId,
-			record.move as keyof TMoves & string,
-			record.args as MoveArgs<TMoves[keyof TMoves & string]>,
-			record.timestamp,
-		);
+		const outcome = applyRecord(game, current, history[index]);
 		if (outcome.ok) return outcome.match;
 		brokenSteps.set(index + 1, outcome.error);
 		return current;
@@ -121,14 +99,17 @@ export function createTimeline<
 		diff: (a, b, diffOptions) =>
 			diffState(at(a).state, at(b).state, diffOptions),
 		broken,
+		fork: (n, forkOptions = {}) => ({
+			...at(n),
+			...(match.lobbyId ? { lobbyId: match.lobbyId } : {}),
+			...(match.receipts ? { receipts: structuredClone(match.receipts) } : {}),
+			version: match.version + 1,
+			updatedAt: forkOptions.now ?? Date.now(),
+		}),
 	};
 }
 
-/**
- * Branch a match at `step`: its history is truncated and replayed, producing
- * a new version of the match that can continue from there. Pure; persisting
- * the fork is the caller's job. Throws if the history no longer replays.
- */
+/** `createTimeline(game, match).fork(step)`: branch a match at `step`. */
 export function forkMatch<
 	TState,
 	TMoves extends MoveMap<TState>,
@@ -140,12 +121,5 @@ export function forkMatch<
 	step: number,
 	options: { now?: number } = {},
 ): Match<TState, TConfig> {
-	const replayed = replayMatch(game, match, step);
-	return {
-		...replayed,
-		...(match.lobbyId ? { lobbyId: match.lobbyId } : {}),
-		...(match.receipts ? { receipts: structuredClone(match.receipts) } : {}),
-		version: match.version + 1,
-		updatedAt: options.now ?? Date.now(),
-	};
+	return createTimeline(game, match).fork(step, options);
 }
