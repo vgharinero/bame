@@ -6,13 +6,14 @@ import {
 } from './element.js';
 import type { DevtoolsHost } from './host.js';
 
+export type { DevtoolsHistory } from '../history.js';
 export type { DevtoolsElement } from './element.js';
 export type {
 	AnyGame,
+	AnyScenario,
 	DevtoolsHost,
-	DevtoolsScenario,
 	DevtoolsSeat,
-	EditOutcome,
+	EditResult,
 } from './host.js';
 export { type DevPick, resolvePick } from './pick.js';
 

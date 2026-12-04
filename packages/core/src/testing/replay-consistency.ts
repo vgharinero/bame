@@ -1,12 +1,11 @@
 import {
-	applyMove,
+	applyRecord,
 	type Game,
+	initialMatch,
 	type Match,
-	type MoveArgs,
 	type MoveMap,
 } from '../engine/index.js';
 import { diffState, type StateDiff } from '../replay/diff.js';
-import { initialMatch } from '../replay/timeline.js';
 
 export type ReplayConsistencyReport =
 	| { ok: true }
@@ -46,18 +45,8 @@ export const checkReplayConsistency = <
 	let diff = diffState(snapshot(a), snapshot(b));
 	if (diff.length > 0) return { ok: false, step: 0, diff };
 	for (let i = 0; i < match.history.length; i++) {
-		const record = match.history[i];
-		const run = (m: Match<TState, TConfig>) =>
-			applyMove(
-				game,
-				m,
-				record.playerId,
-				record.move as keyof TMoves & string,
-				record.args as MoveArgs<TMoves[keyof TMoves & string]>,
-				record.timestamp,
-			);
-		const outA = run(a);
-		const outB = run(b);
+		const outA = applyRecord(game, a, match.history[i]);
+		const outB = applyRecord(game, b, match.history[i]);
 		if (!outA.ok || !outB.ok) {
 			// A move that fails in a replay means the recorded history no longer applies.
 			const failed = outA.ok ? outB : outA;

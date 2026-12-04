@@ -17,7 +17,7 @@ import {
 	type SandboxFields,
 } from './fields.js';
 
-/** Built-in sandbox keys on `state.sandbox`; plugin options are stored next to them. */
+/** Built-in sandbox keys on `state.sandbox`. */
 export interface SandboxCoreState {
 	/** Pause every seat that is not `controlled` (default `false`). */
 	paused: boolean;
@@ -31,22 +31,23 @@ export interface SandboxCoreState {
 	plugins: string[];
 }
 
-export const SANDBOX_CORE_KEYS = [
-	'paused',
-	'controlled',
-	'editors',
-	'stepBudget',
-	'plugins',
-] as const;
-
-/** `state.sandbox` including plugin option values (flat). */
+/** `state.sandbox`: the built-in keys plus the enabled plugins' option values. */
 export type SandboxSlice<TOptions = Record<string, unknown>> =
-	SandboxCoreState & TOptions;
+	SandboxCoreState & { options: TOptions };
 
 export type SandboxState<
 	TState = unknown,
 	TOptions = Record<string, unknown>,
 > = TState & { sandbox: SandboxSlice<TOptions> };
+
+/**
+ * What sandbox actions see of the caller's match: its view without storage
+ * metadata (id, version, timestamps), so it can be built inside a move too.
+ */
+export type SandboxActionView<TView = unknown> = Pick<
+	MatchView<TView>,
+	'playerId' | 'players' | 'state' | 'turn' | 'status'
+>;
 
 export type SandboxContext<
 	// biome-ignore lint/suspicious/noExplicitAny: loosely typed by default
@@ -96,9 +97,9 @@ export interface SandboxActionDefinition<
 	/** Free-form tags (e.g. `'creative'`, `'debug'`); not interpreted. */
 	audience?: string[];
 	/** State-dependent availability, evaluated against the caller's sandbox view. */
-	available?: (view: MatchView<SandboxState<TView>>) => Availability;
+	available?: (view: SandboxActionView<SandboxState<TView>>) => Availability;
 	canPerform?: (
-		view: MatchView<SandboxState<TView>>,
+		view: SandboxActionView<SandboxState<TView>>,
 		payload: PayloadOf<TFields>,
 	) => Availability;
 	execute: (
@@ -119,7 +120,7 @@ export interface SandboxAction<
 	> {
 	readonly kind: 'bame.sandbox-action';
 	canPerform?: (
-		view: MatchView<SandboxState<TView>>,
+		view: SandboxActionView<SandboxState<TView>>,
 		payload: unknown,
 	) => Availability;
 	execute: (
@@ -367,7 +368,7 @@ export function validateParts(
 ): void {
 	const pluginIds = new Set<string>();
 	const actionIds = new Set<string>();
-	const optionKeys = new Set<string>(SANDBOX_CORE_KEYS);
+	const optionKeys = new Set<string>();
 	let configurers = 0;
 	for (const part of parts) {
 		if (pluginIds.has(part.id))
@@ -389,11 +390,7 @@ export function validateParts(
 		for (const key of Object.keys(part.options?.fields ?? {})) {
 			if (optionKeys.has(key))
 				throw new Error(
-					`Sandbox option "${key}" of plugin "${part.id}" collides with ${
-						(SANDBOX_CORE_KEYS as readonly string[]).includes(key)
-							? 'a built-in key'
-							: 'another plugin option'
-					}`,
+					`Sandbox option "${key}" of plugin "${part.id}" collides with another plugin option`,
 				);
 			optionKeys.add(key);
 		}

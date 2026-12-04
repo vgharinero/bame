@@ -162,14 +162,14 @@ console.log(match.result); // { winner: 'alice' }
 import { createTimeline, forkMatch, exportSnapshot, importSnapshot, diffState, defineScenario, runScenario } from '@bame/core/replay';
 
 const timeline = createTimeline(game, match);    // checkpointed, read-only scrubbing
-timeline.at(120); timeline.diff(119, 120);       // `timeline.broken` lists steps that no longer replay
-const branch = forkMatch(game, match, 120);      // pure; persisting it is up to you
+timeline.at(120); timeline.diff(119, 120);       // moves that no longer apply are skipped and listed in `timeline.broken`
+const branch = timeline.fork(120);               // = forkMatch(game, match, 120): what at(120) shows, as a new version; pure
 
 const json = exportSnapshot(game, match, { label: 'bug #142' });   // log + raw state
 const { match: restored, via } = importSnapshot(game, json);       // 'replay', or 'state' when rules changed
 
 const opening = defineScenario(game, { id: 'opening', label: 'Opening', players: ['p1', 'p2'],
-	script: [['p1', 'place', 4], ['place', 0]] });                  // player defaults to whoever is awaited
+	script: [['p1', 'place', 4], ['p2', 'place', 0]] });            // [playerId, move, ...args]
 const m = runScenario(opening, { seed: 'bug-142' });              // throws ScenarioError with the step index
 ```
 

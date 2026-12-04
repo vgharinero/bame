@@ -9,6 +9,7 @@ import {
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { runtimeHistory } from './history.js';
 import {
 	type DevtoolsBinding,
 	type UseDevtoolsOptions,
@@ -68,7 +69,7 @@ async function setup(extra: Partial<UseDevtoolsOptions> = {}, enabled = true) {
 				view,
 				viewer: ['a', vi.fn()],
 				sandbox: { game, edit },
-				history: { game, matchId: id, runtime: bame },
+				history: runtimeHistory(game, bame.matches, id),
 				...extra,
 			},
 		);

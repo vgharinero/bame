@@ -1,10 +1,17 @@
-import type { Game, Match, MatchView } from '@bame/core';
+import type { Game, MatchView } from '@bame/core';
 import type { MessageReference } from '@bame/core/patterns';
 import type { Scenario } from '@bame/core/replay';
+import type { DevtoolsHistory } from '../history.js';
 
-export type EditOutcome =
+/** Result of a sandbox edit; a bame move result (`{ ok, code, error }`) fits as is. */
+export type EditResult =
 	| { ok: true }
-	| { ok: false; code: string; params?: Record<string, unknown> };
+	| {
+			ok: false;
+			code?: string;
+			error?: string;
+			params?: Record<string, unknown>;
+	  };
 
 /** Per-seat details the host knows and the match view does not. */
 export interface DevtoolsSeat {
@@ -18,12 +25,8 @@ export interface DevtoolsSeat {
 // biome-ignore lint/suspicious/noExplicitAny: any game
 export type AnyGame = Game<any, any, any, any>;
 
-export interface DevtoolsScenario {
-	id: string;
-	label: string;
-	// biome-ignore lint/suspicious/noExplicitAny: any game
-	scenario: Scenario<any, any, any, any>;
-}
+// biome-ignore lint/suspicious/noExplicitAny: any game
+export type AnyScenario = Scenario<any, any, any, any>;
 
 /**
  * What the game gives the devtools. Every capability is optional except
@@ -43,19 +46,14 @@ export interface DevtoolsHost {
 	/** A `createSandboxGame` game and its `sandboxEdit` move for the viewer. */
 	sandbox?: {
 		game: object;
-		edit(id: string, payload?: unknown): Promise<EditOutcome>;
+		edit(id: string, payload?: unknown): Promise<EditResult>;
 	};
-	/** Full matches (seed + history): timeline, fork, import, scenarios. */
-	history?: {
-		game: AnyGame;
-		getMatch(): Promise<Match | null>;
-		/** Replace the match (fork, import, scenario). */
-		loadMatch(match: Match): Promise<void>;
-	};
+	/** Full matches (seed + history): timeline, fork, import, scenarios. See `runtimeHistory`. */
+	history?: DevtoolsHistory;
 	/** The runtime is wrapped with `withNetworkSimulation`. */
 	network?: true;
 	/** Authored match scenarios for the current seats (loaded through `history.loadMatch`). */
-	scenarios?(players: readonly string[]): readonly DevtoolsScenario[];
+	scenarios?(players: readonly string[]): readonly AnyScenario[];
 	/** Resolve action/option labels and error codes; falls back to the key. */
 	translate?(label: string | MessageReference): string;
 }

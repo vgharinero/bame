@@ -123,6 +123,16 @@ export function createBotStepMemory(
 
 const sharedMemory = createBotStepMemory();
 
+/**
+ * Forget the default loop-guard memory for a runtime (or one match on it).
+ * Call it when a match is replaced in place (undo to an earlier turn, a
+ * devtools fork, import or scenario): the bot would otherwise skip moves it
+ * already made from the same state in the same turn.
+ */
+export function resetBotStepMemory(runtime: object, matchId?: string): void {
+	sharedMemory.reset(runtime, matchId);
+}
+
 export type BotDecision<TAction extends BotMove> =
 	| TAction
 	| RankedCandidate<TAction>;

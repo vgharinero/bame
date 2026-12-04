@@ -1,9 +1,11 @@
 import {
 	defineGame,
 	type invalid,
+	isTurnAllowed,
 	type MoveContext,
 	replayMatch,
 	type SetupContext,
+	type TurnOptions,
 	validateMove,
 } from '@bame/core';
 import {
@@ -168,8 +170,9 @@ const riskSandbox = defineSandboxPlugin<RiskState, RiskConfig>({
 		ctx.state.log.push(`after:${move}`);
 	},
 	allowOutOfTurn: (sandbox, move) =>
-		sandbox.freeAttack === true && move === 'attack',
-	endIf: (ctx, next) => (ctx.state.sandbox.endless ? undefined : next()),
+		sandbox.options.freeAttack === true && move === 'attack',
+	endIf: (ctx, next) =>
+		ctx.state.sandbox.options.endless ? undefined : next(),
 });
 
 const setCapital = defineSandboxAction({
@@ -220,8 +223,7 @@ describe('createSandboxGame', () => {
 			editors: 'all',
 			stepBudget: 0,
 			plugins: ['risk'],
-			freeAttack: false,
-			endless: false,
+			options: { freeAttack: false, endless: false },
 		});
 		expect(isSandboxState(sim.state)).toBe(true);
 		expect(isSandboxState(sim.view('b').state)).toBe(true);
@@ -315,18 +317,22 @@ describe('createSandboxGame', () => {
 			ok: false,
 			code: 'NOT_YOUR_TURN',
 		});
-		expect(
-			game.checkMove?.(sim.view('b'), 'attack', ['kamchatka', 'alaska']),
-		).toBe('denied');
+		// Clients run the same turn rule before `game.checkMove`.
+		const turnAllows = (move: string) =>
+			isTurnAllowed(game.turn as TurnOptions, move, {
+				state: sim.view('b').state,
+				playerId: 'b',
+				turn: sim.turn,
+			});
+		expect(turnAllows('attack')).toBe(false);
 		expect(
 			sim.move('a', 'sandboxEdit', 'sandbox:option', {
 				key: 'freeAttack',
 				value: true,
 			}).ok,
 		).toBe(true);
-		expect(
-			game.checkMove?.(sim.view('b'), 'attack', ['kamchatka', 'alaska']),
-		).toBe('allowed');
+		expect(turnAllows('attack')).toBe(true);
+		expect(turnAllows('reinforce')).toBe(false);
 		expect(sim.move('b', 'attack', 'kamchatka', 'alaska').ok).toBe(true);
 		expect(sim.move('b', 'reinforce', 'kamchatka')).toMatchObject({
 			code: 'NOT_YOUR_TURN',
@@ -677,7 +683,7 @@ describe('plugins', () => {
 			config: { capitals: true },
 		});
 		expect(on.state.sandbox.plugins).toEqual(['risk', 'capitals']);
-		expect(on.state.sandbox.showCapitals).toBe(true);
+		expect(on.state.sandbox.options.showCapitals).toBe(true);
 		expect(off.state.sandbox).not.toHaveProperty('showCapitals');
 		const ids = (sim: typeof on | typeof off) =>
 			listSandboxActions(game, sim.view('a')).map((a) => a.id);
@@ -794,14 +800,6 @@ describe('plugins', () => {
 				defineSandboxPlugin({ id: 'x', actions: [setArmies] }),
 			),
 		).toThrow(/Duplicate sandbox action id/);
-		expect(() =>
-			defineSandboxPlugin({
-				id: 'bad',
-				options: defineSettings({
-					paused: setting({ label: 'P', default: false, ...booleanField() }),
-				}),
-			}),
-		).toThrow(/built-in key/);
 		expect(() =>
 			composeSandboxPlugins(
 				riskSandbox,

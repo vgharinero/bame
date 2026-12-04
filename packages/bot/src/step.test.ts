@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
 	type BotMatchRuntime,
 	createBotStepMemory,
+	resetBotStepMemory,
 	runBotStep,
 } from './step.js';
 import { rankCandidates } from './utility.js';
@@ -224,6 +225,18 @@ describe('runBotStep', () => {
 		expect((await state()).total).toBe(10);
 		// New turn for 'b' gets a fresh budget.
 		expect(await run('b')).toMatchObject({ action: { args: [5] } });
+	});
+
+	it('forgets the default memory for a replaced match', async () => {
+		const { runtime, matchId } = await setup();
+		const decide = () => [{ move: 'noop' }];
+		const run = () => runBotStep({ runtime, matchId, botId: 'a', decide });
+		expect(await run()).toMatchObject({ status: 'moved' });
+		// Same turn, same state: the guard skips the no-op...
+		expect(await run()).toMatchObject({ status: 'idle', reason: 'exhausted' });
+		// ...until the match is replaced in place (fork, import, undo).
+		resetBotStepMemory(runtime, matchId);
+		expect(await run()).toMatchObject({ status: 'moved' });
 	});
 
 	it('returns exhausted when every candidate is filtered out', async () => {

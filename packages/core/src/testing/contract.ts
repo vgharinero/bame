@@ -1,7 +1,8 @@
 import type { GameRandom } from '../engine/random.js';
 import { createGameRandom } from '../engine/random.js';
 import { createMatch } from '../engine/runner.js';
-import type { Game, MoveMap } from '../engine/types.js';
+import { isTurnAllowed } from '../engine/turn.js';
+import type { Game, MoveMap, TurnOptions } from '../engine/types.js';
 import { createBame } from '../services/create-bame.js';
 import { startLobbyMatch } from '../services/lobbies.js';
 import { assertJson, canonicalJson, jsonClone } from '../store/json.js';
@@ -352,14 +353,20 @@ export function defineGameContract<
 					);
 					assertUnchanged(sim, before, 'rolled back on non-JSON arg');
 
-					if (players.length >= 2 && game.turn?.allowOutOfTurn !== true) {
-						const outOfTurnSet = Array.isArray(game.turn?.allowOutOfTurn)
-							? new Set(game.turn.allowOutOfTurn)
-							: new Set<string>();
-						const restrictedMove = moveNames.find((m) => !outOfTurnSet.has(m));
+					if (players.length >= 2) {
 						const nonActive = players.find(
 							(p) => p !== active && !sim.turn.waitingFor?.includes(p),
 						);
+						const restrictedMove =
+							nonActive &&
+							moveNames.find(
+								(m) =>
+									!isTurnAllowed(game.turn as TurnOptions<string>, m, {
+										state: sim.match.state,
+										playerId: nonActive,
+										turn: sim.turn,
+									}),
+							);
 						if (restrictedMove && nonActive) {
 							const turnOutcome = sim.move(
 								nonActive,

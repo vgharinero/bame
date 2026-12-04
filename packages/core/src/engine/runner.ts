@@ -8,6 +8,7 @@ import {
 	isTurnDirective,
 } from './invalid.js';
 import { defaultRandomProvider } from './random.js';
+import { isTurnAllowed } from './turn.js';
 import type {
 	Game,
 	GameNotification,
@@ -16,7 +17,9 @@ import type {
 	MatchView,
 	MoveArgs,
 	MoveMap,
+	MoveRecord,
 	PlayerRef,
+	TurnOptions,
 	TurnState,
 } from './types.js';
 
@@ -195,16 +198,15 @@ export const applyMove = <
 	}
 
 	const isOutOfTurn = match.turn.currentPlayerId !== userId;
-	const isWaitingOnUser = Boolean(match.turn.waitingFor?.includes(userId));
 	const isFreeMove = Boolean(game.turn?.freeMoves?.includes(moveName));
-	if (isOutOfTurn && !isWaitingOnUser && !isFreeMove) {
-		const allow = game.turn?.allowOutOfTurn;
-		const isAllowed =
-			allow === true || (Array.isArray(allow) && allow.includes(moveName));
-		if (!isAllowed) {
-			return { ok: false, error: 'Not your turn', code: 'NOT_YOUR_TURN' };
-		}
-	}
+	if (
+		!isTurnAllowed(game.turn as TurnOptions<string> | undefined, moveName, {
+			state: match.state,
+			playerId: userId,
+			turn: match.turn,
+		})
+	)
+		return { ok: false, error: 'Not your turn', code: 'NOT_YOUR_TURN' };
 
 	try {
 		assertJson(args, 'args');
@@ -610,6 +612,70 @@ export const canMove = <
 	...args: MoveArgs<TMoves[K]>
 ): boolean => validateMove(game, matchOrView, userId, moveName, args).ok;
 
+/** The match right after setup, rebuilt from its id, players, config, seed and `createdAt`. */
+export const initialMatch = <
+	TState,
+	TMoves extends MoveMap<TState>,
+	TConfig = undefined,
+	TView = TState,
+>(
+	game: Game<TState, TMoves, TConfig, TView>,
+	match: Pick<
+		Match<TState, TConfig>,
+		'id' | 'players' | 'config' | 'seed' | 'createdAt'
+	>,
+): Match<TState, TConfig> =>
+	createMatch(game, {
+		id: match.id,
+		players: match.players.map((p) => p.id),
+		config: match.config,
+		seed: match.seed,
+		now: match.createdAt,
+	});
+
+/** Apply one recorded move (player, move, args, timestamp) to `match`. */
+export const applyRecord = <
+	TState,
+	TMoves extends MoveMap<TState>,
+	TConfig = undefined,
+	TView = TState,
+>(
+	game: Game<TState, TMoves, TConfig, TView>,
+	match: Match<TState, TConfig>,
+	record: MoveRecord,
+): ApplyMoveOutcome<TState, TConfig> =>
+	applyMove(
+		game,
+		match,
+		record.playerId,
+		record.move as keyof TMoves & string,
+		record.args as MoveArgs<TMoves[keyof TMoves & string]>,
+		record.timestamp,
+	);
+
+/** Apply `records` in order from `start`; throws on the first move that no longer applies. */
+export const applyRecords = <
+	TState,
+	TMoves extends MoveMap<TState>,
+	TConfig = undefined,
+	TView = TState,
+>(
+	game: Game<TState, TMoves, TConfig, TView>,
+	start: Match<TState, TConfig>,
+	records: readonly MoveRecord[],
+): Match<TState, TConfig> => {
+	let current = start;
+	records.forEach((record, index) => {
+		const outcome = applyRecord(game, current, record);
+		if (!outcome.ok)
+			throw new Error(
+				`Failed to replay move #${index + 1} ("${record.move}"): ${outcome.error}`,
+			);
+		current = outcome.match;
+	});
+	return current;
+};
+
 /**
  * Deterministically reconstruct a `Match` from its initial `seed` and `history`
  * up to `upToMoveCount` moves (defaults to full history).
@@ -630,37 +696,12 @@ export const replayMatch = <
 		match.randomProviderId !== (game.randomProvider ?? defaultRandomProvider).id
 	)
 		throw new Error('Incompatible game rules or random provider');
-	const clampedCount = Math.max(
-		0,
-		Math.min(upToMoveCount, match.history.length),
+	const count = Math.max(0, Math.min(upToMoveCount, match.history.length));
+	return applyRecords(
+		game,
+		initialMatch(game, match),
+		match.history.slice(0, count),
 	);
-	let current = createMatch(game, {
-		id: match.id,
-		players: match.players.map((p) => p.id),
-		config: match.config,
-		seed: match.seed,
-		now: match.createdAt,
-	});
-
-	for (let i = 0; i < clampedCount; i++) {
-		const record = match.history[i];
-		const outcome = applyMove(
-			game,
-			current,
-			record.playerId,
-			record.move as keyof TMoves & string,
-			record.args as MoveArgs<TMoves[keyof TMoves & string]>,
-			record.timestamp,
-		);
-		if (!outcome.ok) {
-			throw new Error(
-				`Failed to replay move #${i + 1} ("${record.move}"): ${outcome.error}`,
-			);
-		}
-		current = outcome.match;
-	}
-
-	return current;
 };
 
 /**

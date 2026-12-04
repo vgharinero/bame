@@ -139,6 +139,14 @@ export type MoveArgs<THandler> = THandler extends (
 	? TArgs
 	: unknown[];
 
+/** What a function `allowOutOfTurn` policy sees. */
+export interface OutOfTurnContext {
+	/** The match state (a view's state when checked on a client). */
+	state: unknown;
+	playerId: string;
+	turn: TurnState;
+}
+
 export interface TurnOptions<TMoveNames extends string = string> {
 	/**
 	 * Maximum moves a player can make in a single turn before the turn
@@ -149,8 +157,12 @@ export interface TurnOptions<TMoveNames extends string = string> {
 	 * Allow non-active players (`player.id !== turn.currentPlayerId`) to execute moves:
 	 * - `true`: Any player in the match can execute any move at any time (simultaneous-action games such as drafting or sealed orders).
 	 * - `TMoveNames[]`: Specific move names that non-active players can call during another player's turn (e.g. `['acceptTrade', 'declineTrade', 'discardCards']`).
+	 * - a function: decided per call from the state (e.g. a sandbox option that lets controlled seats act out of turn).
 	 */
-	allowOutOfTurn?: boolean | readonly TMoveNames[];
+	allowOutOfTurn?:
+		| boolean
+		| readonly TMoveNames[]
+		| ((move: string, ctx: OutOfTurnContext) => boolean);
 	/**
 	 * Whether players can undo the last move via `bame.matches.undo()` / `useMatch().undo()`.
 	 * Defaults to `false`.

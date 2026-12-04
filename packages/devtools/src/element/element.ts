@@ -111,6 +111,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 		#timeline: LoadedTimeline | null = null;
 		#loadingTimeline: string | null = null;
 		#previewKey: string | null = null;
+		#lastTab: DevtoolsTab | null = null;
 		#drag: { id: number; x: number; y: number; moved: boolean } | null = null;
 		#suppressClick = false;
 		#playback: ReturnType<typeof setTimeout> | null = null;
@@ -289,10 +290,27 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				else
 					this.#error = {
 						action: actionId,
-						code: outcome.code,
+						code: outcome.code ?? outcome.error ?? 'ERROR',
 						...(outcome.params ? { params: outcome.params } : {}),
 					};
 			});
+		}
+
+		/**
+		 * Side effects that follow the store and the match: clear tab-scoped
+		 * notices, load the timeline, publish the scrubbed view, drive playback.
+		 * Runs before every render; may update the store (which schedules
+		 * another render).
+		 */
+		#sync(store: DevtoolsStore) {
+			const snapshot = store.getSnapshot();
+			if (snapshot.panelTab !== this.#lastTab) {
+				this.#lastTab = snapshot.panelTab;
+				this.#ui.notice = null;
+			}
+			this.#syncTimeline(snapshot, this.#view());
+			this.#syncPreview(snapshot);
+			this.#syncPlayback(store.getSnapshot());
 		}
 
 		/** Load (or refresh) the timeline when the match changed and it is needed. */
@@ -356,12 +374,10 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				render(nothing, this.#dock);
 				return;
 			}
+			this.#sync(store);
 			const snapshot = store.getSnapshot();
 			this.#dock.dataset.corner = snapshot.corner;
 			const view = this.#view();
-			this.#syncTimeline(snapshot, view);
-			this.#syncPreview(snapshot);
-			this.#syncPlayback(store.getSnapshot());
 			let actions: SandboxActionDescriptor[] = [];
 			if (host.sandbox && view)
 				try {

@@ -19,6 +19,7 @@ import {
 	type Availability,
 	SANDBOX_ERROR_CODES,
 	type SandboxAction,
+	type SandboxActionView,
 	type SandboxCoreState,
 	type SandboxPlugin,
 	type SandboxPluginDefinition,
@@ -103,7 +104,7 @@ interface Registry {
 	actions: Map<string, { action: SandboxAction; part: string | null }>;
 	enabled(sandbox: SandboxSlice): readonly Part[];
 	edit(
-		view: MatchView<AnyState>,
+		view: SandboxActionView<AnyState>,
 		id: string,
 		payload: unknown,
 		options: { probe: boolean },
@@ -124,7 +125,8 @@ export function isSandboxState<T>(
 	return (
 		typeof sandbox.paused === 'boolean' &&
 		Array.isArray(sandbox.controlled) &&
-		Array.isArray(sandbox.plugins)
+		Array.isArray(sandbox.plugins) &&
+		isRecord(sandbox.options)
 	);
 }
 
@@ -171,43 +173,26 @@ export function createSandboxGame<
 
 	const checkpointKey = options.checkpoint?.key ?? 'checkpoint';
 	const relaxesTurns = parts.some((part) => part.allowOutOfTurn);
-	const baseTurn = game.turn;
-	const baseAllowsOutOfTurn = (move: string) =>
-		move === 'sandboxEdit' ||
-		baseTurn?.allowOutOfTurn === true ||
-		(Array.isArray(baseTurn?.allowOutOfTurn) &&
-			baseTurn.allowOutOfTurn.includes(move)) ||
-		Boolean(baseTurn?.freeMoves?.includes(move));
 
-	/** Turn/pause gate shared by `checkMove` (views) and `beforeMove` (state). */
+	/**
+	 * Pause gate shared by `checkMove` (views) and `beforeMove` (state): a paused
+	 * table only lets controlled seats (or a stepped move) through. Turn order
+	 * itself is the engine's job (see `turn.allowOutOfTurn` below).
+	 */
 	const gate = (
 		sandbox: SandboxSlice,
-		turn: MoveContext<unknown>['turn'],
 		playerId: string | null,
 		move: string,
 	): ErrorInput | 'step' | undefined => {
 		if (move === 'sandboxEdit' || playerId === null) return undefined;
-		if (relaxesTurns) {
-			const outOfTurn =
-				turn.currentPlayerId !== playerId &&
-				!turn.waitingFor?.includes(playerId);
-			if (
-				outOfTurn &&
-				!baseAllowsOutOfTurn(move) &&
-				!enabled(sandbox).some((part) => part.allowOutOfTurn?.(sandbox, move))
-			)
-				return { code: 'NOT_YOUR_TURN', message: 'Not your turn' };
-		}
-		if (sandbox.paused && !sandbox.controlled.includes(playerId)) {
-			if (sandbox.stepBudget > 0) return 'step';
-			return fail(SANDBOX_ERROR_CODES.paused);
-		}
-		return undefined;
+		if (!sandbox.paused || sandbox.controlled.includes(playerId))
+			return undefined;
+		return sandbox.stepBudget > 0 ? 'step' : fail(SANDBOX_ERROR_CODES.paused);
 	};
 
 	/** Editor rights, action lookup, payload and availability checks. */
 	const checkEdit = (
-		view: MatchView<AnyState>,
+		view: SandboxActionView<AnyState>,
 		id: unknown,
 		payload: unknown,
 		{ probe }: { probe: boolean },
@@ -243,27 +228,21 @@ export function createSandboxGame<
 
 	let viewState: ((ctx: ViewContext<AnyState, unknown>) => unknown) | undefined;
 
-	/** The caller's sandbox view, rebuilt inside a move (id/version are placeholders). */
-	const moveView = (ctx: Ctx): MatchView<AnyState> => {
-		const state = structuredClone(ctx.state);
+	/** The caller's sandbox view, rebuilt inside a move. */
+	const moveView = (ctx: Ctx): SandboxActionView<AnyState> => {
 		const viewCtx = {
-			state,
+			state: structuredClone(ctx.state),
 			playerId: ctx.player.id,
 			players: structuredClone(ctx.players),
 			turn: structuredClone(ctx.turn),
 			config: structuredClone(ctx.config),
 		};
 		return {
-			id: '',
-			game: '',
-			version: 0,
 			status: 'active',
 			players: viewCtx.players,
 			playerId: ctx.player.id,
-			state: (viewState ? viewState(viewCtx) : state) as AnyState,
+			state: (viewState ? viewState(viewCtx) : viewCtx.state) as AnyState,
 			turn: viewCtx.turn,
-			createdAt: 0,
-			updatedAt: 0,
 		};
 	};
 
@@ -315,18 +294,22 @@ export function createSandboxGame<
 			const state = base as AnyState;
 			const input = { config: ctx.config, players: ctx.players };
 			const on = parts.filter((part) => !part.when || part.when(input));
-			const slice: Record<string, unknown> = {
+			const slice: SandboxSlice = {
 				paused: false,
 				controlled: [ctx.players[0].id],
 				editors: 'all',
 				stepBudget: 0,
 				...structuredClone(options.defaults ?? {}),
 				plugins: on.map((part) => part.id),
+				options: {},
 			};
 			for (const part of on)
-				Object.assign(slice, structuredClone(part.options?.defaults ?? {}));
+				Object.assign(
+					slice.options,
+					structuredClone(part.options?.defaults ?? {}),
+				);
 			// Mutate in place: games may key bindings on the state object's identity.
-			state.sandbox = slice as unknown as SandboxSlice;
+			state.sandbox = slice;
 			for (const part of on) part.setup?.(ctx, state);
 			return state;
 		},
@@ -376,12 +359,7 @@ export function createSandboxGame<
 				}) === true
 					? 'allowed'
 					: 'denied';
-			const gated = gate(
-				sandboxView.state.sandbox,
-				view.turn,
-				view.playerId,
-				move,
-			);
+			const gated = gate(sandboxView.state.sandbox, view.playerId, move);
 			if (gated !== undefined && gated !== 'step') return 'denied';
 			const chain = enabled(sandboxView.state.sandbox).filter(
 				(part) => part.checkMove,
@@ -402,7 +380,7 @@ export function createSandboxGame<
 		beforeMove(ctx, move) {
 			const state = ctx.state as AnyState;
 			if (!isSandboxState(state)) return;
-			const gated = gate(state.sandbox, ctx.turn, ctx.player.id, move);
+			const gated = gate(state.sandbox, ctx.player.id, move);
 			if (gated === 'step') state.sandbox.stepBudget -= 1;
 			else if (gated !== undefined) return invalid(gated);
 		},
@@ -456,7 +434,16 @@ export function createSandboxGame<
 		},
 		turn: {
 			freeMoves: ['sandboxEdit'],
-			...(relaxesTurns ? { allowOutOfTurn: true } : {}),
+			// OR-ed with the game's own policy by `extendGame`.
+			...(relaxesTurns
+				? {
+						allowOutOfTurn: (move: string, { state }: { state: unknown }) =>
+							isSandboxState(state) &&
+							enabled(state.sandbox).some((part) =>
+								part.allowOutOfTurn?.(state.sandbox, move),
+							),
+					}
+				: {}),
 		},
 	});
 
@@ -538,7 +525,7 @@ export function listSandboxOptions(
 	const registry = registryOf(game);
 	const state = view.state;
 	if (!isSandboxState(state)) return [];
-	const sandbox = state.sandbox as Record<string, unknown>;
+	const values = state.sandbox.options;
 	return registry.enabled(state.sandbox).flatMap((part) =>
 		Object.entries(part.options?.fields ?? {}).map(([key, field]) => {
 			const { scope: _scope, ...rest } = field;
@@ -547,7 +534,7 @@ export function listSandboxOptions(
 				key,
 				plugin: part.id,
 				optional: false,
-				value: structuredClone(sandbox[key]),
+				value: structuredClone(values[key]),
 			} as SandboxOptionDescriptor;
 		}),
 	);
