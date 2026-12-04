@@ -5,16 +5,40 @@ export type DevtoolsCorner =
 	| 'top-left'
 	| 'top-right';
 
+export type DevtoolsTab =
+	| 'table'
+	| 'actions'
+	| 'rules'
+	| 'timeline'
+	| 'network'
+	| 'scenarios';
+
+export interface DevtoolsTimelineState {
+	/** `null` means live (not scrubbing). */
+	index: number | null;
+	length: number;
+	/** Auto-playback is running (the UI advances `index` every `speedMs`). */
+	playing: boolean;
+	/** Auto-playback step interval. Persisted. */
+	speedMs: number;
+	/**
+	 * The match view at `index` while scrubbing, for the game to render
+	 * instead of the live one. `null` when live or not computed yet.
+	 */
+	preview: unknown;
+}
+
 export interface DevtoolsSnapshot {
 	panelMode: DevtoolsPanelMode;
 	/** Persisted through the injected `storage`. */
 	corner: DevtoolsCorner;
+	/** Selected panel tab. Persisted. */
+	panelTab: DevtoolsTab;
 	/** Sandbox action id being picked on the board. */
 	activeTool: string | null;
 	/** Plain key/value overrides (e.g. `'network.latencyMs'`, `'presence.p2'`). */
 	overrides: Readonly<Record<string, unknown>>;
-	/** `index: null` means live (not scrubbing). */
-	timeline: { index: number | null; length: number };
+	timeline: DevtoolsTimelineState;
 	/** `picking || scrubbing || any busy source`; feed it to bot controllers. */
 	busy: boolean;
 	busySources: readonly string[];
@@ -27,10 +51,17 @@ export interface DevtoolsStore {
 	open(): void;
 	minimize(): void;
 	setCorner(corner: DevtoolsCorner): void;
+	setTab(tab: DevtoolsTab): void;
 	pick(actionId: string): void;
 	endPick(): void;
 	scrub(index: number, length: number): void;
 	returnToLive(): void;
+	/** Start auto-playback (only while scrubbing; scrub first). */
+	play(): void;
+	pause(): void;
+	setSpeed(ms: number): void;
+	/** Set the scrubbed view (ignored unless scrubbing). */
+	setPreview(view: unknown): void;
 	/** Multi-source busy flag: arena animations and devtools never clobber each other. */
 	setBusy(source: string, busy: boolean): void;
 	setOverride(key: string, value: unknown): void;
@@ -39,9 +70,11 @@ export interface DevtoolsStore {
 }
 
 export interface CreateDevtoolsStoreOptions {
-	/** e.g. `localStorage`; only used to persist the panel corner. */
+	/** e.g. `localStorage`; persists the panel corner, tab and playback speed. */
 	storage?: Pick<Storage, 'getItem' | 'setItem'>;
 	key?: string;
+	/** Corner used until the user drags the pill elsewhere (default `'bottom-right'`). */
+	defaultCorner?: DevtoolsCorner;
 }
 
 const CORNERS: readonly DevtoolsCorner[] = [
@@ -50,21 +83,49 @@ const CORNERS: readonly DevtoolsCorner[] = [
 	'top-left',
 	'top-right',
 ];
+export const DEVTOOLS_TABS: readonly DevtoolsTab[] = [
+	'table',
+	'actions',
+	'rules',
+	'timeline',
+	'network',
+	'scenarios',
+];
 const DEFAULT_KEY = 'bame.devtools';
+const DEFAULT_SPEED_MS = 500;
+const MIN_SPEED_MS = 16;
+const MAX_SPEED_MS = 10_000;
 
-function readCorner(
+interface Persisted {
+	corner?: DevtoolsCorner;
+	panelTab?: DevtoolsTab;
+	speedMs?: number;
+}
+
+const clampSpeed = (ms: number) =>
+	Math.max(MIN_SPEED_MS, Math.min(MAX_SPEED_MS, Math.round(ms)));
+
+function readPersisted(
 	storage: CreateDevtoolsStoreOptions['storage'],
 	key: string,
-): DevtoolsCorner | undefined {
+): Persisted {
 	try {
 		const raw = storage?.getItem(key);
-		if (!raw) return undefined;
-		const parsed = JSON.parse(raw) as { corner?: unknown };
-		return CORNERS.includes(parsed.corner as DevtoolsCorner)
-			? (parsed.corner as DevtoolsCorner)
-			: undefined;
+		if (!raw) return {};
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		return {
+			...(CORNERS.includes(parsed.corner as DevtoolsCorner)
+				? { corner: parsed.corner as DevtoolsCorner }
+				: {}),
+			...(DEVTOOLS_TABS.includes(parsed.panelTab as DevtoolsTab)
+				? { panelTab: parsed.panelTab as DevtoolsTab }
+				: {}),
+			...(typeof parsed.speedMs === 'number' && Number.isFinite(parsed.speedMs)
+				? { speedMs: clampSpeed(parsed.speedMs) }
+				: {}),
+		};
 	} catch {
-		return undefined;
+		return {};
 	}
 }
 
@@ -82,11 +143,29 @@ export function createDevtoolsStore(
 	const listeners = new Set<(snapshot: DevtoolsSnapshot) => void>();
 	let destroyed = false;
 
+	const persisted = readPersisted(storage, key);
 	let panelMode: DevtoolsPanelMode = 'minimized';
-	let corner: DevtoolsCorner = readCorner(storage, key) ?? 'bottom-right';
+	let corner: DevtoolsCorner =
+		persisted.corner ?? options.defaultCorner ?? 'bottom-right';
+	let panelTab: DevtoolsTab = persisted.panelTab ?? 'table';
 	let activeTool: string | null = null;
 	let overrides: Record<string, unknown> = {};
-	let timeline: DevtoolsSnapshot['timeline'] = { index: null, length: 0 };
+	let timeline: DevtoolsTimelineState = {
+		index: null,
+		length: 0,
+		playing: false,
+		speedMs: persisted.speedMs ?? DEFAULT_SPEED_MS,
+		preview: null,
+	};
+	/** Leaving scrub mode always stops playback. */
+	const live = () => {
+		if (
+			timeline.index !== null ||
+			timeline.playing ||
+			timeline.preview !== null
+		)
+			timeline = { ...timeline, index: null, playing: false, preview: null };
+	};
 	const busySources = new Set<string>();
 
 	const build = (): DevtoolsSnapshot => {
@@ -94,6 +173,7 @@ export function createDevtoolsStore(
 		return Object.freeze({
 			panelMode,
 			corner,
+			panelTab,
 			activeTool,
 			overrides,
 			timeline,
@@ -114,9 +194,12 @@ export function createDevtoolsStore(
 
 	const persist = () => {
 		try {
-			storage?.setItem(key, JSON.stringify({ corner }));
+			storage?.setItem(
+				key,
+				JSON.stringify({ corner, panelTab, speedMs: timeline.speedMs }),
+			);
 		} catch {
-			// Storage may be full or unavailable (private mode); the corner is cosmetic.
+			// Storage may be full or unavailable (private mode); these are cosmetic.
 		}
 	};
 
@@ -144,14 +227,14 @@ export function createDevtoolsStore(
 			if (panelMode === 'open' && activeTool === null) return;
 			panelMode = 'open';
 			activeTool = null;
-			if (timeline.index !== null) timeline = { ...timeline, index: null };
+			live();
 			commit();
 		},
 		minimize() {
 			if (panelMode === 'minimized') return;
 			panelMode = 'minimized';
 			activeTool = null;
-			if (timeline.index !== null) timeline = { ...timeline, index: null };
+			live();
 			commit();
 		},
 		setCorner(next) {
@@ -159,6 +242,14 @@ export function createDevtoolsStore(
 				throw new Error(`Unknown devtools corner: ${String(next)}`);
 			if (next === corner) return;
 			corner = next;
+			persist();
+			commit();
+		},
+		setTab(tab) {
+			if (!DEVTOOLS_TABS.includes(tab))
+				throw new Error(`Unknown devtools tab: ${String(tab)}`);
+			if (tab === panelTab) return;
+			panelTab = tab;
 			persist();
 			commit();
 		},
@@ -185,13 +276,44 @@ export function createDevtoolsStore(
 				return;
 			panelMode = 'scrubbing';
 			activeTool = null;
-			timeline = { index: clamped, length: total };
+			timeline = {
+				...timeline,
+				index: clamped,
+				length: total,
+				// Playback stops by itself at the live end.
+				playing: timeline.playing && clamped < total,
+			};
 			commit();
 		},
 		returnToLive() {
 			if (panelMode !== 'scrubbing' && timeline.index === null) return;
 			if (panelMode === 'scrubbing') panelMode = 'open';
-			timeline = { ...timeline, index: null };
+			live();
+			commit();
+		},
+		play() {
+			if (panelMode !== 'scrubbing' || timeline.playing) return;
+			timeline = { ...timeline, playing: true };
+			commit();
+		},
+		pause() {
+			if (!timeline.playing) return;
+			timeline = { ...timeline, playing: false };
+			commit();
+		},
+		setPreview(view) {
+			if (panelMode !== 'scrubbing' || Object.is(timeline.preview, view))
+				return;
+			timeline = { ...timeline, preview: view ?? null };
+			commit();
+		},
+		setSpeed(ms) {
+			if (!Number.isFinite(ms))
+				throw new Error(`Invalid playback speed: ${String(ms)}`);
+			const next = clampSpeed(ms);
+			if (next === timeline.speedMs) return;
+			timeline = { ...timeline, speedMs: next };
+			persist();
 			commit();
 		},
 		setBusy(source, busy) {

@@ -45,7 +45,7 @@ pnpm add @bame/vue        # Headless Vue 3 composables
 pnpm add @bame/board      # Optional pan, zoom, and fit-to-bounds board viewport primitives
 pnpm add @bame/bot        # Optional bot personalities, utility AI, and MCTS/Expectimax search
 pnpm add @bame/sandbox    # Optional sandbox / editor mode for any game (extendGame-based)
-pnpm add -D @bame/devtools # Dev-only devtools UI state and network simulation
+pnpm add -D @bame/devtools # Dev-only devtools panel, state and network simulation
 
 # Optional Storage & Realtime adapters
 pnpm add @bame/storage-local      # Local JSON file persistence
@@ -114,7 +114,7 @@ packages/
   board/                  -> @bame/board              (Pan/zoom camera, controller, gestures & MapViewport)
   bot/                    -> @bame/bot                (Personalities, utility AI, step runner & lookahead search)
   sandbox/                -> @bame/sandbox            (Sandbox wrapper: editor actions, pause/step, seats, plugins)
-  devtools/               -> @bame/devtools           (Dev-only devtools store & network simulation)
+  devtools/               -> @bame/devtools           (Dev-only devtools panel, store & network simulation)
   clients/
     vanilla/              -> @bame/vanilla            (Framework-agnostic reactive match/lobby/profile stores)
     react/                -> @bame/react              (Headless BameProvider & React hooks)
@@ -140,7 +140,7 @@ packages/
 | [`@bame/board`](./packages/board) | Optional pan, zoom, and fit-to-bounds viewport math, gestures, and `<MapViewport>` | [README](./packages/board/README.md) |
 | [`@bame/bot`](./packages/bot) | Bot toolkit (`resolveBotContext`, `botActions`, `runBotStep`, `createCoreModel`, `flatMonteCarlo`, `expectimax`, `mcts`) | [README](./packages/bot/README.md) |
 | [`@bame/sandbox`](./packages/sandbox) | Game-agnostic sandbox (`createSandboxGame`, `defineSandboxPlugin`, `defineSandboxAction`, `composeSandboxPlugins`, `listSandboxActions`) | [README](./packages/sandbox/README.md) |
-| [`@bame/devtools`](./packages/devtools) | Dev-only devtools state (`createDevtoolsStore`) and network simulation (`withNetworkSimulation`) | [README](./packages/devtools/README.md) |
+| [`@bame/devtools`](./packages/devtools) | Dev-only `<bame-devtools>` panel (`/element`, `/react`), its store (`createDevtoolsStore`) and network simulation (`withNetworkSimulation`) | [README](./packages/devtools/README.md) |
 | [`@bame/vanilla`](./packages/clients/vanilla) | Framework-agnostic reactive client stores (`createMatchStore`, `createLocalMatchStore`, `createLobbyStore`, `createLobbySessionStore`) | [README](./packages/clients/vanilla/README.md) |
 | [`@bame/react`](./packages/clients/react) | Headless React hooks (`BameProvider`, `useLocalMatch`, `useMatch`, `useLobby`, `useLobbySession`, `useProfiles`) | [README](./packages/clients/react/README.md) |
 | [`@bame/vue`](./packages/clients/vue) | Headless Vue 3 composables (`provideBame`, `useMatch`, `useLocalMatch`, `useLobby`, `useLobbySession`, `useProfile`) | [README](./packages/clients/vue/README.md) |
