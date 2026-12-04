@@ -1,0 +1,44 @@
+{
+	"name": "@bame/devtools",
+	"version": "0.1.0",
+	"description": "Framework-free devtools state store and network simulation for Bame games (development only)",
+	"license": "MIT",
+	"author": "Víctor Granados (https://github.com/vgharinero)",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/vgharinero/bame.git",
+		"directory": "packages/devtools"
+	},
+	"homepage": "https://github.com/vgharinero/bame#readme",
+	"keywords": [
+		"bame",
+		"devtools",
+		"debugging",
+		"board-game"
+	],
+	"engines": {
+		"node": ">=20"
+	},
+	"publishConfig": {
+		"access": "public"
+	},
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "pnpm clean && tsc",
+		"typecheck": "tsc --noEmit",
+		"dev": "tsc --watch",
+		"clean": "node -e \"import('node:fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\""
+	},
+	"dependencies": {
+		"@bame/core": "workspace:*"
+	}
+}

@@ -247,6 +247,18 @@ importers:
 
   packages/core: {}
 
+  packages/devtools:
+    dependencies:
+      '@bame/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/sandbox:
+    dependencies:
+      '@bame/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/server/fastify:
     dependencies:
       '@bame/core':

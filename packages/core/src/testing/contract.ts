@@ -5,7 +5,7 @@ import type { Game, MoveMap } from '../engine/types.js';
 import { createBame } from '../services/create-bame.js';
 import { startLobbyMatch } from '../services/lobbies.js';
 import { assertJson, canonicalJson, jsonClone } from '../store/json.js';
-import { type Simulation, simulate } from '../testing.js';
+import { type Simulation, simulate } from './simulate.js';
 
 export interface ContractConfigCase<TConfig = unknown> {
 	label: string;

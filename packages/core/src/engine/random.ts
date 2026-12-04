@@ -1,4 +1,4 @@
-import { SeededRNG } from '../determinism/index.js';
+import { SeededRNG } from './rng.js';
 
 export interface WeightedItem<T> {
 	item: T;

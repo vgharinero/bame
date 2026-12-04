@@ -9,7 +9,7 @@ import {
 	startTurnTimer,
 	type TurnTimer,
 	type TurnTimerConfig,
-} from './clock';
+} from './turn-timer';
 
 describe('clock', () => {
 	describe('startTurnTimer', () => {

@@ -3,6 +3,8 @@ packages:
   - "packages/cli"
   - "packages/board"
   - "packages/bot"
+  - "packages/sandbox"
+  - "packages/devtools"
   - "packages/clients/*"
   - "packages/server/*"
   - "packages/storage/*"

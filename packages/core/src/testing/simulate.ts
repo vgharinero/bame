@@ -15,7 +15,7 @@ import {
 	type TurnState,
 	undoMove,
 	viewFor,
-} from './engine/index.js';
+} from '../engine/index.js';
 
 export interface SimulateOptions<TConfig = undefined> {
 	players?: string[];
@@ -129,12 +129,3 @@ export const simulate = <
 		},
 	};
 };
-
-export {
-	type ContractConfigCase,
-	defineGameContract,
-	type GameContractSpec,
-	type SampledMove,
-	type TestCaseFn,
-	type TestSuiteFn,
-} from './testing/contract.js';

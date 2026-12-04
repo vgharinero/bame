@@ -4,31 +4,12 @@ Independent workstreams ready to pick up **one topic per fresh agent/run**. Each
 
 ---
 
-## Track 1: `@bame/devtools` (+ Rework Midgatan Sandbox)
-**Goal:** Build a game-agnostic, dev-only devtools/sandbox package replacing Midgatan's coupled ~5,145-line bespoke sandbox (`877` engine + `4,268` UI + `578` CSS), split cleanly into **Phase 1A (headless logic + Midgatan teardown)** and **Phase 1B (`<bame-devtools>` Shadow-DOM shell)**.
+## Track 1: Replay, `@bame/sandbox` & `@bame/devtools` (+ Rework Midgatan Sandbox)
+**Goal:** Replace Midgatan's coupled ~5,145-line bespoke sandbox with game-agnostic building blocks: an `extendGame` primitive and replay/snapshot/scenario tools in `@bame/core`, a shippable `@bame/sandbox` (edits, pause, seats, plugins — usable for dev tooling, creative modes, online playtesting), and a dev-only `@bame/devtools` (UI state store, network simulation, and later the UI).
 
-- **Reference in `clans-of-midgatan`:**
-  - Engine sandbox: `src/game/engine/sandbox/{game.ts,moves.ts,setup.ts,reset.ts,view.ts,types.ts,settings.ts}` and module hooks in `src/game/modules/{extended,seafarers}/sandbox/*`
-  - UI & previews: `src/components/session/SandboxMatchSession.tsx`, `src/components/sandbox/{SandboxTools.tsx,OnlinePreviewTool.tsx,DicePreviewTool.tsx,HudPreviewTool.tsx,DialogsPreviewTool.tsx,CardsPreviewTool.tsx,PhasePreviewTool.tsx,StealPreviewTool.tsx}`
-- **Deliverables — Phase 1A (`@bame/devtools` headless core + Midgatan cleanup):**
-  1. **Headless engine wrapper (`createSandboxGame(game, plugin)`):**
-     - Injects a generic `sandbox` state slice (`paused`, `controlledPlayerId`), pause-aware `checkMove`, and generic moves (`sandbox:pause`, `sandbox:controlSeat`, `sandbox:takeTurn`, `sandbox:step`, `sandbox:edit(id, payload)`, `sandbox:configure`).
-     - Clean plugin interface (`quickStart`, `onReset(ctx, reason)`, schema-driven `actions[]`, `applyViewOverrides`) instead of hardcoded game moves/settings.
-     - Actions declare a `behavior` hint: `'stay-open'` | `'pick-on-board'` (`continuous?: boolean`) | `'collapse-preview'` | `'timeline'` | `'override'`.
-  2. **Deterministic replay, snapshots & state diff (missing in Midgatan):**
-     - Move-log / seed time-travel store (`Setup -> Move #N`), state-diff helper, and JSON scenario snapshot import/export so any game (Risk, Monopoly, Cascadia, Brass) can jump cleanly to mid/late-game repros.
-  3. **Unified devtools UI state store (`createDevtoolsStore`):**
-     - Manages `panelMode` (`'minimized' | 'open' | 'picking' | 'scrubbing'`), `corner` (`'bottom-left' | 'bottom-right' | 'top-left' | 'top-right'`), `activeTool` (for board-pick actions), `overrides` map (`OnlinePreviewTool` state logic, error toggles, per-seat presence), `timeline` (`playing`, `timeMs`, `durationMs`), and a single `busy` flag (auto-pausing bots during picking/previewing/scrubbing).
-  4. **Midgatan cleanup:**
-     - Remove Midgatan's old `src/components/sandbox/*` drawer/preview UI and obsolete UI tests, strip the 5 `*Preview` / `*Busy` props from `MatchArena.tsx` and `SandboxMatchSession.tsx`, and migrate `src/game/engine/sandbox/*` onto `@bame/devtools`'s plugin API.
-- **Deliverables — Phase 1B (`@bame/devtools/element` Next.js-style Shadow-DOM Web Component):**
-  1. **Zero-framework `<bame-devtools>` custom element (Shadow DOM):**
-     - Works in React, Vue, Svelte, and Vanilla/Canvas games with zero CSS leakage or React/Tailwind dependencies.
-     - **Minimalist developer aesthetic (~200 lines scoped CSS):** Crisp Next.js Dev Indicator style—a small corner pill (`Bame · 2 active` / `Paused`) draggable/snappable to any of the 4 screen corners (persisted in `localStorage`), dark neutral surface (`1px` subtle border, monospace IDs/JSON, native controls/range slider).
-  2. **Unified 4-mode interaction UX:**
-     - Clicking the corner chip opens a compact corner-anchored panel with tabs: **Table** (seats, `takeTurn`, AI pause/`Step 1`), **Actions & Rules** (auto-generated inputs + preset chips from `defineSandboxAction` / `defineSettings`), **Timeline/Diff** (move scrubber + JSON snapshots), **Network** (simulated reconnect/errors/per-seat presence), and **`<slot name="scenarios">`** (escape hatch for game-rendered visual preview galleries in the app's own CSS).
-     - `pick-on-board` tools collapse the panel into a tiny corner pill (`"Click board: <label> [Done]"`); `collapse-preview` hides the drawer while inspecting modals/banners; `timeline` collapses into a slim 1-line playback scrub bar; minimized chip shows an active-overrides badge with 1-click Reset.
-- **Guardrails:** Keep `@bame/devtools` optional/dev-only (zero runtime cost in production builds); never bake React/Vue or Catan concepts (`resources`, `awards`, `dice`, `robber`) into `@bame/devtools`.
+- **Phase 1A — headless core, sandbox, devtools store + Midgatan engine migration:** **implementation agents: read only [docs/plans/track-1a-sandbox-devtools.md](./docs/plans/track-1a-sandbox-devtools.md)** — it is self-contained (decisions, API, steps, tests, verification). Do not use the rest of this file as instructions.
+- **Phase 1B — `<bame-devtools>` UI, devtools in every non-prod Midgatan mode, deletion of Midgatan's drawer/preview UI and sandbox lobby mode:** **implementation agents: read only [docs/plans/track-1b-devtools-ui.md](./docs/plans/track-1b-devtools-ui.md)**.
+- **Phase 1C — Midgatan creative mode (player-facing, over `@bame/sandbox`; later multiplayer + online editing):** *Not planned yet.* Needs product design first. 1B ships it as a disabled "coming soon" lobby option.
 
 ---
 

@@ -3,7 +3,7 @@
 	"version": "0.2.0",
 	"description": "Zero-dependency, type-safe turn-based game engine with lobbies, hidden state, seeded RNG, and authoritative server transport",
 	"license": "MIT",
-	"author": "Víctor Granados (https://github.com/vgharinero)",
+	"author": "V\u00edctor Granados (https://github.com/vgharinero)",
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/vgharinero/bame.git",
@@ -31,8 +31,12 @@
 			"default": "./dist/index.js"
 		},
 		"./testing": {
-			"types": "./dist/testing.d.ts",
-			"default": "./dist/testing.js"
+			"types": "./dist/testing/index.d.ts",
+			"default": "./dist/testing/index.js"
+		},
+		"./replay": {
+			"types": "./dist/replay/index.d.ts",
+			"default": "./dist/replay/index.js"
 		},
 		"./patterns": {
 			"types": "./dist/patterns/index.d.ts",

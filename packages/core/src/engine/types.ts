@@ -156,6 +156,12 @@ export interface TurnOptions<TMoveNames extends string = string> {
 	 * Defaults to `false`.
 	 */
 	allowUndo?: boolean;
+	/**
+	 * Moves that do not count as a turn action (e.g. editor or sandbox commands):
+	 * they may be called out of turn, never increment `turn.movesMade`, and never
+	 * end the turn automatically. An explicit `endTurn()` directive is still honored.
+	 */
+	freeMoves?: readonly TMoveNames[];
 }
 
 export type MoveCheck = 'allowed' | 'denied' | 'unknown';
