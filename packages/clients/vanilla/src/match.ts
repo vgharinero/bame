@@ -539,6 +539,8 @@ export interface CreateLocalMatchStoreOptions<TConfig = unknown> {
 	userId: string;
 	players?: readonly string[];
 	config?: TConfig;
+	/** Match seed for every start and restart (default: random). For tests and fixed setups. */
+	seed?: string;
 	autoStart?: boolean;
 	autoSwitchSeat?: boolean;
 	pollIntervalMs?: number | false;
@@ -634,6 +636,7 @@ export function createLocalMatchStore<
 					game: game.name,
 					players,
 					config: options.config,
+					seed: options.seed,
 				})) as MatchView<ViewOf<TGame>>;
 				if (!disposed) {
 					const seat = autoSwitchSeat

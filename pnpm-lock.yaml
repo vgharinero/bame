@@ -272,6 +272,24 @@ importers:
         specifier: ^19.0.0
         version: 19.2.3(react@19.2.3)
 
+  packages/integration:
+    devDependencies:
+      '@bame/bot':
+        specifier: workspace:*
+        version: link:../bot
+      '@bame/core':
+        specifier: workspace:*
+        version: link:../core
+      '@bame/devtools':
+        specifier: workspace:*
+        version: link:../devtools
+      '@bame/sandbox':
+        specifier: workspace:*
+        version: link:../sandbox
+      '@bame/vanilla':
+        specifier: workspace:*
+        version: link:../clients/vanilla
+
   packages/sandbox:
     dependencies:
       '@bame/core':

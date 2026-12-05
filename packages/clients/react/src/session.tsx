@@ -157,6 +157,7 @@ export function useBotTurn<TView, TProfile = unknown>(
 			options.profiles,
 			options.runStep,
 			options.onError,
+			options.resetKey,
 			...extraDeps,
 		],
 	);

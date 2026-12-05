@@ -5,6 +5,7 @@ packages:
   - "packages/bot"
   - "packages/sandbox"
   - "packages/devtools"
+  - "packages/integration"
   - "packages/clients/*"
   - "packages/server/*"
   - "packages/storage/*"

@@ -131,6 +131,7 @@ export type UseBotTurnOptions<TView, TProfile = unknown> = WithRefs<
 	| 'enabled'
 	| 'speedMultiplier'
 	| 'profiles'
+	| 'resetKey'
 > & {
 	/** Additional reactive values that should reschedule the pending bot turn. */
 	deps?: () => readonly unknown[];
@@ -164,6 +165,7 @@ export function useBotTurn<TView, TProfile = unknown>(
 		runStep: options.runStep,
 		onError: options.onError,
 		deps: options.deps?.(),
+		resetKey: toValue(options.resetKey),
 	});
 
 	const { store, snap } = bindOptionsStore(

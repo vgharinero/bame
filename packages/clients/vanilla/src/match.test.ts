@@ -107,6 +107,26 @@ describe('createLocalMatchStore', () => {
 		}
 	});
 
+	it('starts every local match with the given seed', async () => {
+		const bame = createBame({ games: [counterGame] });
+		const startSpy = vi.spyOn(bame.lobbies, 'start');
+		const store = createLocalMatchStore(bame, counterGame, {
+			userId: 'alice',
+			players: ['alice', 'bob'],
+			autoStart: false,
+			seed: 'fixed',
+		});
+		try {
+			await store.startMatch();
+			await store.restart();
+			expect(startSpy).toHaveBeenCalledTimes(2);
+			for (const [input] of startSpy.mock.calls)
+				expect(input).toMatchObject({ seed: 'fixed' });
+		} finally {
+			store.destroy();
+		}
+	});
+
 	it('supports autoStart: false, deduplicates startMatch, auto-switches seats, and forwards slowActingMs', async () => {
 		vi.useFakeTimers();
 		const bame = createBame({ games: [counterGame] });

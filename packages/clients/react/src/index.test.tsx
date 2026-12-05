@@ -3,7 +3,7 @@
 import { createBame, defineGame } from '@bame/core';
 import { act, type ReactNode, StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	BameProvider,
 	PlayerNamesProvider,
@@ -290,15 +290,18 @@ describe('@bame/react', () => {
 		}
 
 		const container = await render(<Root />);
-		await act(async () => {
-			await new Promise((r) => setTimeout(r, 35));
+		// Wait for the async hooks (profiles, presence, bot step, response window)
+		// instead of sleeping a fixed time.
+		await vi.waitFor(async () => {
+			await act(async () => {});
+			expect(container.textContent).toBe('Alice Display');
+			expect(leaderboardApi.profiles.length).toBeGreaterThanOrEqual(2);
+			expect(profilesApi.alice?.displayName).toBe('Alice');
+			expect(presenceApi.alice).toBe('online');
+			expect(botSteps).toEqual(['bot-1']);
+			expect(windowApi.expired).toBe(true);
 		});
-
-		expect(container.textContent).toBe('Alice Display');
 		expect(Array.isArray(listApi.matches)).toBe(true);
-		expect(leaderboardApi.profiles.length).toBeGreaterThanOrEqual(2);
-		expect(profilesApi.alice?.displayName).toBe('Alice');
-		expect(presenceApi.alice).toBe('online');
 		expect(presenceApi['bot-1']).toBe('offline');
 		expect(notificationsApi.notifications).toEqual([]);
 		expect(versionApi.label).toBe('v1.2.3');
@@ -306,8 +309,6 @@ describe('@bame/react', () => {
 		expect(noticeApi.current?.payload).toBe('Notice!');
 		expect(tickerApi.items).toEqual([]);
 		expect(localSessionApi.seats).toHaveLength(2);
-		expect(botSteps).toEqual(['bot-1']);
-		expect(windowApi.expired).toBe(true);
 		expect(
 			await act(async () => actionApi.run(async () => ({ ok: true }))),
 		).toBe(true);
