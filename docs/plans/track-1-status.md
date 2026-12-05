@@ -1,6 +1,6 @@
 # Track 1 — replay, `@bame/sandbox`, `@bame/devtools`: state and decisions
 
-Tracks 1A (headless core, sandbox, devtools store), 1B (`<bame-devtools>` UI, Midgatan composition and cleanup) and 1H1 (tests that catch real breakage) are done on `main` in both repos. Their implementation plans were removed after completion (see git history); this file keeps what later work needs. Next steps are in [BACKLOG.md](../../BACKLOG.md).
+Tracks 1A (headless core, sandbox, devtools store), 1B (`<bame-devtools>` UI, Midgatan composition and cleanup), 1H1 (tests that catch real breakage) and 1H2 (`MatchArena` without dev code) are done on `main` in both repos. Their implementation plans were removed after completion (see git history); this file keeps what later work needs. Next steps are in [BACKLOG.md](../../BACKLOG.md).
 
 ## Layering (keep it)
 
@@ -27,8 +27,9 @@ Tracks 1A (headless core, sandbox, devtools store), 1B (`<bame-devtools>` UI, Mi
 ## Midgatan specifics
 
 - `midgatan:quick-start` replaces the old presets; each module adds its setup through its `sandbox.quickStart` hook. Tests use `quickStartSim` (`src/game/tests/sandbox.ts`).
-- Match scenarios: `defineScenario` fixtures in `src/game/scenarios/`. UI Lab previews: `src/devtools/scenarios/` (controls in `src/devtools/controls.tsx`, board drawings portalled to `.mg-tabletop`). They are wrapped in `ContentProvider` because the slot renders outside the arena; the `devtools` message namespace is registered on that provider's i18next instance.
-- `LocalMatchSession` keys the arena by `scrub|live` and `revision` so dialogs and animations never outlive the view they came from, and passes `revision` as the bots' `resetKey` (`useBotTurn`); its `runStep` forwards it to `runBotStep` as `generation`, so the loop guard starts over when devtools replaces the match.
+- Match scenarios: `defineScenario` fixtures in `src/game/scenarios/`. UI Lab previews: `src/devtools/previews/` (controls in `src/devtools/controls.tsx`, board drawings portalled to `.mg-tabletop`). They are wrapped in `ContentProvider` because the slot renders outside the arena; the `devtools` message namespace is registered on that provider's i18next instance.
+- **Production components hold no dev code.** `MatchArena` and its children never read devtools; the two match sessions are the only seam and import only the `src/devtools` index (`scripts/check-architecture.mjs` enforces it). Dev behaviour arrives as ordinary arena props: `dev.present(live)` returns the arena's inputs (`state`, `turn`, `canMove`, `moves`, `error`, `notifications`) plus `key` (`live | scrub | preview`) and `animate`. A scrubbed step or a UI Lab preview is read-only (`canMove` false, inert moves; a HUD scenario may offer only the roll) and still (`animate={false}`: no roll, phase, steal or victory presentations). Previews are data on the shown view: HUD scenarios and sample history replace it, ticker samples append log entries, a production sample is the view after a producing roll (shown unrolled first, so the arena's resource flights animate it like a real roll). Notifications are always a controlled feed (`useMatchNotifications` in the session); the history preview swaps in its own. Sandbox-dependent arena behaviour comes from the session (`buildingRules`, `unlimitedResources`, `boardPick`). Local-match URL overrides and the dev game come from `useLocalMatchOverrides(roster)` (`src/devtools/local-match.ts`).
+- `LocalMatchSession` keys the arena by `live|scrub|preview` and `revision` so dialogs and animations never outlive the view they came from, and passes `revision` as the bots' `resetKey` (`useBotTurn`); its `runStep` forwards it to `runBotStep` as `generation`, so the loop guard starts over when devtools replaces the match.
 - Live settings in the Rules slot are `src/devtools/LiveSettings.tsx` (plain HTML, deliberately separate from the lobby's controls).
 
 ## Bugs found by driving the real app (2026-12-04, fixed)
@@ -46,8 +47,6 @@ Unit tests passed while these were broken; each now has a regression test or an 
 - Action form field labels fall back to raw schema names (`first`/`second` on Roll); error codes show raw.
 - Devtools chrome is English-only.
 - Rules: resource-reserve fields with no value render empty with a disabled Apply.
-- Entering scrub shows the turn-change announcement once.
-- `MatchArena` still reads UI Lab previews (`useDevPreviews`) and sandbox options directly.
 - Not verified in a browser: devtools on online matches, the Network tab's effect.
 - About 40 CSS classes in Midgatan `src/styles/{primitives,game-ui,lobby}.css` were already unused before 1B.
 

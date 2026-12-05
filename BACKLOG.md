@@ -7,18 +7,14 @@ Independent workstreams ready to pick up **one topic per fresh agent/run**. Each
 ## Track 1: Replay, `@bame/sandbox` & `@bame/devtools` (+ Midgatan sandbox and creative mode)
 **Goal:** Game-agnostic building blocks instead of Midgatan's bespoke sandbox: `extendGame` and replay/snapshot/scenario tools in `@bame/core`, a shippable `@bame/sandbox` (edits, pause, seats, plugins), a dev-only `@bame/devtools` (store, network simulation, `<bame-devtools>` panel), and on top of them Midgatan's player-facing **creative** mode.
 
-- **Phases 1A, 1B and 1H1 — done.** State, decisions still in force, known gaps and testing notes: **[docs/plans/track-1-status.md](./docs/plans/track-1-status.md)**. Read it before any Track 1 work.
+- **Phases 1A, 1B, 1H1 and 1H2 — done.** State, decisions still in force, known gaps and testing notes: **[docs/plans/track-1-status.md](./docs/plans/track-1-status.md)**. Read it before any Track 1 work.
 - **Next, in this order, one session each.** Both repos, on `main`, no branches. Don't commit until the owner has validated the result. Each step ends with bame `pnpm build && pnpm check && pnpm typecheck && pnpm test` and Midgatan `pnpm check && pnpm test && pnpm build` passing, plus a short report of what to try in the app.
 
 ### 1H1 — Tests that catch real breakage *(Completed)*
 Flaky tests fixed (leaked storage mocks in Midgatan, now `blockStorage()` and an architecture check; a real early-timer bug in `createResponseWindowStore` behind the Vue/React ones); `runBotStep({ generation })` plus the controller's `resetKey` (handed to `runStep`) replace manual `resetBotStepMemory` (removed); bame cross-package tests in `packages/integration`; Midgatan `pnpm test:devtools` browser smoke test; `rng` and `turn-timer` tests trimmed. Details in the status doc's testing notes.
 
-### 1H2 — `MatchArena` without dev code
-`src/components/MatchArena.tsx` (968 lines) still reads UI Lab previews (`useDevPreviews`: HUD state/turn/viewer/error/canRoll, ticker, production, history) and sandbox options (`unlimitedResources` for the hand). Creative mode will add UI to this arena, so it must be clean first.
-- Previews reach the arena through ordinary props/inputs (the same way the session already substitutes a scrubbed view), not through a dev context read inside production components; child components (`MatchHeader`, `EventTicker`, `ResourceFlight`) lose their `*Preview` props where possible.
-- Sandbox-dependent behaviour comes in as explicit arena props from the session.
-- Rename `src/devtools/scenarios/` → `src/devtools/previews/` ("scenario" already means the map scenario and the match scenarios in `src/game/scenarios/`).
-- Owner validates every preview visually (HUD, ticker, production, history badge, dialogs, cards, phase announcements, steal, dice).
+### 1H2 — `MatchArena` without dev code *(Completed)*
+Production components read no devtools: sessions pass `dev.present(live)` (state, turn, `canMove`, moves, error, notifications, plus `key` and `animate`) to the arena, and UI Lab previews and scrub substitute those inputs; notifications are a controlled feed (`useMatchNotifications`); sandbox options arrive as `unlimitedResources`/`buildingRules`/`boardPick` props; `?seed`/`?autoplay`/`?botDelay` via `useLocalMatchOverrides`; `src/devtools/scenarios/` → `previews/`; the architecture check blocks devtools imports from `src/components/`.
 
 ### 1H3 — Player-facing text (i18n contract) for sandbox and devtools
 Creative mode shows sandbox actions to players, in their language. Today field labels fall back to schema keys, error codes show raw, devtools chrome is English-only, and Midgatan detects missing translations by comparing strings.
@@ -30,6 +26,7 @@ Creative mode shows sandbox actions to players, in their language. Today field l
 ### 1C — Creative mode: plan, then build
 Planning session with the owner first; output `docs/plans/track-1c-creative.md` (self-contained: decisions, API, steps, tests, verification), then implementation sessions.
 - Inputs: the status doc's layering and the memory note on the creative/devtools split. Creative is a real lobby mode on `@bame/sandbox` with a curated plugin; devtools stay dev-only.
+- `MatchArena.tsx` is 965 lines after 1H2; it likely needs splitting (e.g. board interaction, HUD, presentations) before creative UI lands in it.
 - Questions to settle: which edits are player-facing (`audience` tags exist on actions); UX inside the arena, not the devtools panel; what creative reuses from devtools (the data layer: `listSandboxActions`, field descriptors, `resolvePick`; not the panel); a settings form from `describeConfiguration` descriptors shared with the lobby; local first or online at once; production wiring (`sandboxGame` is excluded from production bundles today; online needs server registration and an editor policy via `state.sandbox.editors`); undo for edits; i18n registry in Midgatan (Track 6) before or after.
 
 ### Midgatan browser (e2e) flows: about 5 in total
@@ -39,7 +36,7 @@ E2E only for critical paths a human would otherwise check by hand (testing polic
 Adding a sixth flow means merging or retiring one first.
 
 ### After 1C — devtools polish (dev-only)
-Online seat names in the Table tab; empty resource-reserve fields in Rules; turn-change banner when entering scrub; verify devtools on online matches and the Network tab's effect; panel UX ("much to work on", owner to direct).
+Online seat names in the Table tab; empty resource-reserve fields in Rules; verify devtools on online matches and the Network tab's effect; panel UX ("much to work on", owner to direct).
 
 ---
 
