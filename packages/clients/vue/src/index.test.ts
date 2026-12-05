@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { createBame, defineGame } from '@bame/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import {
 	provideBame,
@@ -45,10 +45,12 @@ const game = defineGame({
 		state.count >= 2 ? { winner: player.id } : undefined,
 });
 
-async function flush() {
-	await nextTick();
-	await new Promise((r) => setTimeout(r, 25));
-	await nextTick();
+/** Waits until `assertion` passes instead of sleeping a fixed time (no real-time races). */
+function settle(assertion: () => void) {
+	return vi.waitFor(async () => {
+		await nextTick();
+		assertion();
+	});
 }
 
 describe('@bame/vue', () => {
@@ -88,18 +90,15 @@ describe('@bame/vue', () => {
 		app.mount(container);
 
 		try {
-			await flush();
-			expect(container.textContent).toBe('alice:active');
+			await settle(() => expect(container.textContent).toBe('alice:active'));
 			expect(profileApi.profile.value?.id).toBe('alice');
 			expect(localApi.canMove('inc')).toBe(true);
 
 			await localApi.moves.inc();
-			await flush();
-			expect(container.textContent).toBe('bob:active');
+			await settle(() => expect(container.textContent).toBe('bob:active'));
 
 			await localApi.moves.inc();
-			await flush();
-			expect(container.textContent).toBe('bob:finished');
+			await settle(() => expect(container.textContent).toBe('bob:finished'));
 			expect(localApi.result.value).toEqual({ winner: 'bob' });
 
 			const created = await lobbyApi.create({
@@ -223,12 +222,15 @@ describe('@bame/vue', () => {
 		app.mount(container);
 
 		try {
-			await flush();
-			expect(container.textContent).toBe('Alice Display');
+			await settle(() => {
+				expect(container.textContent).toBe('Alice Display');
+				expect(leaderboardApi.profiles.value.length).toBeGreaterThanOrEqual(2);
+				expect(profilesApi.value.alice?.displayName).toBe('Alice');
+				expect(presenceApi.value.alice).toBe('online');
+				expect(botSteps).toEqual(['bot-1']);
+				expect(windowApi.expired.value).toBe(true);
+			});
 			expect(Array.isArray(listApi.matches.value)).toBe(true);
-			expect(leaderboardApi.profiles.value.length).toBeGreaterThanOrEqual(2);
-			expect(profilesApi.value.alice?.displayName).toBe('Alice');
-			expect(presenceApi.value.alice).toBe('online');
 			expect(presenceApi.value['bot-1']).toBe('offline');
 			expect(notificationsApi.notifications.value).toEqual([]);
 			expect(versionApi.label.value).toBe('v1.2.3');
@@ -236,8 +238,6 @@ describe('@bame/vue', () => {
 			expect(noticeApi.current.value?.payload).toBe('Notice!');
 			expect(tickerApi.items.value).toEqual([]);
 			expect(localSessionApi.seats.value).toHaveLength(2);
-			expect(botSteps).toEqual(['bot-1']);
-			expect(windowApi.expired.value).toBe(true);
 			expect(await actionApi.run(async () => ({ ok: true }))).toBe(true);
 			expect(storedBool[0].value).toBe(true);
 			expect(typeof keepAwakeApi.enabled.value).toBe('boolean');

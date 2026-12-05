@@ -64,6 +64,8 @@ export interface BotTurnContext<TView, TProfile = unknown> {
 	turn: TurnState | null;
 	bame: BameRuntime;
 	profile?: TProfile;
+	/** The options' `resetKey` when the step was scheduled. */
+	resetKey: unknown;
 }
 
 export interface BotTurnOptions<TView, TProfile = unknown> {
@@ -90,6 +92,14 @@ export interface BotTurnOptions<TView, TProfile = unknown> {
 	onError?: (error: unknown) => void;
 	/** Additional dependency values that should reschedule the pending bot turn. */
 	deps?: readonly unknown[];
+	/**
+	 * Change it whenever the match is replaced in place (undo to an earlier
+	 * turn, a devtools fork, import or scenario): the pending step is
+	 * rescheduled and `runStep` receives the new value. Pass it to the step's
+	 * loop guard (`@bame/bot` `runBotStep({ generation: resetKey })`) so the
+	 * bot doesn't skip moves it already made from the same state.
+	 */
+	resetKey?: unknown;
 }
 
 export interface BotTurnSnapshot {
@@ -170,6 +180,7 @@ export function createBotTurnController<TView, TProfile = unknown>(
 		const matchId = options.matchId;
 		const state = options.state;
 		const bame = options.bame;
+		const resetKey = options.resetKey;
 
 		if (disposed || !options.enabled || !matchId || !actor || !state || !bame) {
 			if (running) {
@@ -204,6 +215,7 @@ export function createBotTurnController<TView, TProfile = unknown>(
 				turn,
 				bame,
 				profile,
+				resetKey,
 			});
 			inFlight = task;
 			running = true;
@@ -268,7 +280,8 @@ export function createBotTurnController<TView, TProfile = unknown>(
 				prevDelay !== nextDelay ||
 				prevProfile !== nextProfile ||
 				prev.bame !== next.bame ||
-				!depsEqual(prev.deps, next.deps);
+				!depsEqual(prev.deps, next.deps) ||
+				!Object.is(prev.resetKey, next.resetKey);
 
 			options = next;
 			if (shouldReschedule) schedule();
@@ -460,7 +473,9 @@ export function createResponseWindowStore(
 		}, 250);
 		timeout = setTimeout(() => {
 			if (disposed) return;
-			now = Date.now();
+			// Timers may fire a millisecond early by the wall clock; the deadline
+			// is reached either way (otherwise `expired` would never turn true).
+			now = Math.max(Date.now(), deadline);
 			clearTimers();
 			emitter.emit();
 			if (timedOutKey !== key) {

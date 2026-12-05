@@ -219,13 +219,14 @@ export const useLocalMatch = <
 				userId,
 				players: options.players,
 				config: options.config,
+				seed: options.seed,
 				autoStart: options.autoStart,
 				autoSwitchSeat: options.autoSwitchSeat,
 				pollIntervalMs: options.pollIntervalMs,
 				slowActingMs: options.slowActingMs,
 				onUserIdChange: (next) => seatCallbackRef.current(next),
 			}),
-		[bame, game, playersKey, configKey],
+		[bame, game, playersKey, configKey, options.seed],
 		(instance) => {
 			instance.setUserId(userId);
 		},

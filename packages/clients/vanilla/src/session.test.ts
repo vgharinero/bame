@@ -170,6 +170,38 @@ describe('session helpers & stores', () => {
 		}
 	});
 
+	it('reschedules when resetKey changes and passes it to runStep', async () => {
+		vi.useFakeTimers();
+		const bame = createBame({ games: [testGame] });
+		const seen: unknown[] = [];
+		const options = {
+			matchId: 'm1',
+			state: { ticks: 1 },
+			actor: 'bot-1',
+			enabled: true,
+			delayMs: 10,
+			bame,
+			runStep: async ({ resetKey }: { resetKey: unknown }) => {
+				seen.push(resetKey);
+			},
+		};
+		const bot = createBotTurnController(options);
+		try {
+			await vi.advanceTimersByTimeAsync(10);
+			expect(seen).toEqual([undefined]);
+			// Same options: nothing to do.
+			bot.update({ ...options });
+			await vi.advanceTimersByTimeAsync(10);
+			expect(seen).toEqual([undefined]);
+			// The match was replaced in place: the step runs again with the new key.
+			bot.update({ ...options, resetKey: 1 });
+			await vi.advanceTimersByTimeAsync(10);
+			expect(seen).toEqual([undefined, 1]);
+		} finally {
+			bot.destroy();
+		}
+	});
+
 	it('manages response windows with manual arming and timeout callbacks', async () => {
 		vi.useFakeTimers();
 		const timedOut: string[] = [];
@@ -204,6 +236,30 @@ describe('session helpers & stores', () => {
 		} finally {
 			win.destroy();
 		}
+	});
+
+	it('expires a response window even when its timer fires a millisecond early', () => {
+		vi.useFakeTimers({
+			toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+		});
+		let clock = 1000;
+		vi.spyOn(Date, 'now').mockImplementation(() => clock);
+		const onTimeout = vi.fn();
+		const store = createResponseWindowStore({
+			key: 'k',
+			active: true,
+			durationMs: 100,
+			onTimeout,
+		});
+		// The timeout runs while the wall clock still reads 1ms before the deadline.
+		clock = 1099;
+		vi.advanceTimersByTime(100);
+		expect(store.getSnapshot()).toMatchObject({
+			expired: true,
+			remainingMs: 0,
+		});
+		expect(onTimeout).toHaveBeenCalledWith('k');
+		store.destroy();
 	});
 
 	it('gates pass-and-play turns until reveal()', () => {

@@ -7,16 +7,11 @@ Independent workstreams ready to pick up **one topic per fresh agent/run**. Each
 ## Track 1: Replay, `@bame/sandbox` & `@bame/devtools` (+ Midgatan sandbox and creative mode)
 **Goal:** Game-agnostic building blocks instead of Midgatan's bespoke sandbox: `extendGame` and replay/snapshot/scenario tools in `@bame/core`, a shippable `@bame/sandbox` (edits, pause, seats, plugins), a dev-only `@bame/devtools` (store, network simulation, `<bame-devtools>` panel), and on top of them Midgatan's player-facing **creative** mode.
 
-- **Phases 1A and 1B — done.** State, decisions still in force, known gaps and testing notes: **[docs/plans/track-1-status.md](./docs/plans/track-1-status.md)**. Read it before any Track 1 work.
+- **Phases 1A, 1B and 1H1 — done.** State, decisions still in force, known gaps and testing notes: **[docs/plans/track-1-status.md](./docs/plans/track-1-status.md)**. Read it before any Track 1 work.
 - **Next, in this order, one session each.** Both repos, on `main`, no branches. Don't commit until the owner has validated the result. Each step ends with bame `pnpm build && pnpm check && pnpm typecheck && pnpm test` and Midgatan `pnpm check && pnpm test && pnpm build` passing, plus a short report of what to try in the app.
 
-### 1H1 — Tests that catch real breakage
-Unit tests passed while scenarios, bots after a fork and scrubbing were broken in the real app (see the status doc). Tests are unbalanced: heavy on tiny modules, nothing that crosses packages.
-1. Fix the two flaky tests (Midgatan `src/app/pregame-draft.test.ts`, bame `packages/clients/vue/src/index.test.ts`): fake timers or explicit waits, no real-time races.
-2. Move the bot loop-guard reset into `@bame/react`'s `useBotTurn` (e.g. a `resetKey` option, or reset when the match version is replaced) so games don't call `resetBotStepMemory` by hand; Midgatan passes devtools' `revision`.
-3. bame integration tests across packages: `createBame({ allowMatchLoad })` + a sandbox game + `@bame/bot`: load a scenario, fork, import a snapshot; bots keep playing; versions advance by one.
-4. Midgatan devtools smoke test with `playwright-core` (see the status doc's testing notes): local match → quick start → play a turn → Timeline check, scrub (no live dialogs), fork (bots resume), export/import → load every scenario → Rules free build → board pick erase. Run it as its own script (`pnpm test:devtools`), not in the default `pnpm test`.
-5. Trim over-specified tests where cases repeat the same behaviour: `core/src/engine/rng.test.ts` (567 lines for a 62-line module), `core/src/engine/turn-timer.test.ts` (719 lines for 111). Keep behaviour coverage; drop duplicates.
+### 1H1 — Tests that catch real breakage *(Completed)*
+Flaky tests fixed (leaked storage mocks in Midgatan, now `blockStorage()` and an architecture check; a real early-timer bug in `createResponseWindowStore` behind the Vue/React ones); `runBotStep({ generation })` plus the controller's `resetKey` (handed to `runStep`) replace manual `resetBotStepMemory` (removed); bame cross-package tests in `packages/integration`; Midgatan `pnpm test:devtools` browser smoke test; `rng` and `turn-timer` tests trimmed. Details in the status doc's testing notes.
 
 ### 1H2 — `MatchArena` without dev code
 `src/components/MatchArena.tsx` (968 lines) still reads UI Lab previews (`useDevPreviews`: HUD state/turn/viewer/error/canRoll, ticker, production, history) and sandbox options (`unlimitedResources` for the hand). Creative mode will add UI to this arena, so it must be clean first.
@@ -36,6 +31,12 @@ Creative mode shows sandbox actions to players, in their language. Today field l
 Planning session with the owner first; output `docs/plans/track-1c-creative.md` (self-contained: decisions, API, steps, tests, verification), then implementation sessions.
 - Inputs: the status doc's layering and the memory note on the creative/devtools split. Creative is a real lobby mode on `@bame/sandbox` with a curated plugin; devtools stay dev-only.
 - Questions to settle: which edits are player-facing (`audience` tags exist on actions); UX inside the arena, not the devtools panel; what creative reuses from devtools (the data layer: `listSandboxActions`, field descriptors, `resolvePick`; not the panel); a settings form from `describeConfiguration` descriptors shared with the lobby; local first or online at once; production wiring (`sandboxGame` is excluded from production bundles today; online needs server registration and an editor policy via `state.sandbox.editors`); undo for edits; i18n registry in Midgatan (Track 6) before or after.
+
+### Midgatan browser (e2e) flows: about 5 in total
+E2E only for critical paths a human would otherwise check by hand (testing policy in the status doc's testing notes). Today: the devtools smoke test and a full bot game (`pnpm test:devtools`). Future ones, each with the work that makes it possible:
+- **Creative-mode golden path** (with 1C): lobby → creative match → a player-facing edit → keep playing → the edit holds.
+- **Online editing** (with online editing, 1C or later): two browser contexts against the real server; one edits, the other sees the change, and both keep playing.
+Adding a sixth flow means merging or retiring one first.
 
 ### After 1C — devtools polish (dev-only)
 Online seat names in the Table tab; empty resource-reserve fields in Rules; turn-change banner when entering scrub; verify devtools on online matches and the Network tab's effect; panel UX ("much to work on", owner to direct).

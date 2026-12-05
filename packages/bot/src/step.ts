@@ -57,18 +57,21 @@ export const DEFAULT_FATAL_CODES: readonly string[] = [
 /** Per-turn loop-guard record for one `(matchId, botId)`. */
 export interface BotTurnMemory {
 	turn: number;
+	/** The caller's `generation` when the record started (see `RunBotStepOptions`). */
+	generation: unknown;
 	seen: Set<string>;
 	uses: Map<string, number>;
 }
 
 /** Loop-guard state: per runtime → `(matchId, botId)` → current turn. */
 export interface BotStepMemory {
-	/** Record for `(matchId, botId)`, reset whenever the turn number changes. */
+	/** Record for `(matchId, botId)`, reset whenever the turn number or generation changes. */
 	turn(
 		runtime: object,
 		matchId: string,
 		botId: string,
 		turn: number,
+		generation?: unknown,
 	): BotTurnMemory;
 	readonly maxSeen: number;
 	/** Forget everything recorded for a runtime (or one match on it). */
@@ -89,7 +92,7 @@ export function createBotStepMemory(
 	const runtimes = new WeakMap<object, Map<string, BotTurnMemory>>();
 	return {
 		maxSeen,
-		turn(runtime, matchId, botId, turn) {
+		turn(runtime, matchId, botId, turn, generation) {
 			let entries = runtimes.get(runtime);
 			if (!entries) {
 				entries = new Map();
@@ -98,8 +101,12 @@ export function createBotStepMemory(
 			const key = `${matchId}\u0000${botId}`;
 			let memory = entries.get(key);
 			entries.delete(key);
-			if (!memory || memory.turn !== turn)
-				memory = { turn, seen: new Set(), uses: new Map() };
+			if (
+				!memory ||
+				memory.turn !== turn ||
+				!Object.is(memory.generation, generation)
+			)
+				memory = { turn, generation, seen: new Set(), uses: new Map() };
 			entries.set(key, memory);
 			while (entries.size > maxEntries) {
 				const oldest = entries.keys().next().value;
@@ -122,16 +129,6 @@ export function createBotStepMemory(
 }
 
 const sharedMemory = createBotStepMemory();
-
-/**
- * Forget the default loop-guard memory for a runtime (or one match on it).
- * Call it when a match is replaced in place (undo to an earlier turn, a
- * devtools fork, import or scenario): the bot would otherwise skip moves it
- * already made from the same state in the same turn.
- */
-export function resetBotStepMemory(runtime: object, matchId?: string): void {
-	sharedMemory.reset(runtime, matchId);
-}
 
 export type BotDecision<TAction extends BotMove> =
 	| TAction
@@ -163,6 +160,15 @@ export interface RunBotStepOptions<TView, TAction extends BotMove = BotMove> {
 	fatalCodes?: readonly string[];
 	/** Loop-guard storage (default: a module-wide memory keyed by `runtime`). */
 	memory?: BotStepMemory;
+	/**
+	 * Part of the loop-guard key: a new generation starts with empty memory,
+	 * like a new turn. Change it when the match is replaced in place (undo to
+	 * an earlier turn, a devtools fork, import or scenario); otherwise the bot
+	 * skips moves it already made from the same state in the same turn. The
+	 * bot turn controller's `resetKey` (on the `runStep` context) fits here.
+	 * Compared with `Object.is`.
+	 */
+	generation?: unknown;
 }
 
 export type BotStepResult<TView, TAction extends BotMove = BotMove> =
@@ -207,6 +213,7 @@ export async function runBotStep<TView, TAction extends BotMove = BotMove>(
 		retryOn,
 		fatalCodes = DEFAULT_FATAL_CODES,
 		memory = sharedMemory,
+		generation,
 	} = options;
 	let attempts = 0;
 	const view = await runtime.matches.get<TView>(matchId, botId);
@@ -216,7 +223,13 @@ export async function runBotStep<TView, TAction extends BotMove = BotMove>(
 	if (guard && !guard(view))
 		return { status: 'idle', reason: 'guard', attempts };
 
-	const history = memory.turn(runtime, matchId, botId, view.turn.number);
+	const history = memory.turn(
+		runtime,
+		matchId,
+		botId,
+		view.turn.number,
+		generation,
+	);
 	const stateKey = fingerprint(view);
 	const fatal = new Set(fatalCodes);
 	const canRetry = (failure: ErrorResult, decision: BotDecision<TAction>) => {
