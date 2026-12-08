@@ -291,6 +291,8 @@ export function listField<
 export interface TargetFieldOptions {
 	/** Accept a non-empty list of distinct target IDs instead of a single ID. */
 	multiple?: boolean;
+	/** With `multiple`: also accept an empty list. */
+	allowEmpty?: boolean;
 }
 
 /**
@@ -342,7 +344,7 @@ export function targetField(kind: string, options: TargetFieldOptions = {}) {
 		target: kind,
 		multiple: true as const,
 		schema: createStandardSchema<string[], string[]>((value) => {
-			if (!Array.isArray(value) || value.length === 0)
+			if (!Array.isArray(value) || (value.length === 0 && !options.allowEmpty))
 				return { issues: [{ message: `Expected a list of ${kind} ids` }] };
 			for (let i = 0; i < value.length; i++)
 				if (!isId(value[i]))

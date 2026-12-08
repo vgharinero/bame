@@ -406,6 +406,20 @@ describe('createSandboxGame', () => {
 		expect(sim.move('c', 'reinforce', 'peru').ok).toBe(true);
 	});
 
+	it('gives the turn without taking control, and allows no controlled seat', () => {
+		const sim = simulate(game, { players: ['a', 'b', 'c'] });
+		sim.move('a', 'sandboxEdit', 'sandbox:takeTurn', {
+			playerId: 'b',
+			control: false,
+		});
+		expect(sim.state.sandbox.controlled).toEqual(['a']);
+		expect(sim.turn.currentPlayerId).toBe('b');
+		expect(
+			sim.move('a', 'sandboxEdit', 'sandbox:control', { playerIds: [] }).ok,
+		).toBe(true);
+		expect(sim.state.sandbox.controlled).toEqual([]);
+	});
+
 	it('denies edits to non-editors', () => {
 		const hosted = createSandboxGame(risk, riskSandbox, {
 			defaults: { editors: ['a'] },

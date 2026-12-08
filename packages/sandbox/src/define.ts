@@ -85,6 +85,16 @@ export interface SandboxActionDefinition<
 	id: string;
 	label: Text;
 	description?: Text;
+	/** Section the action is listed under in UIs (e.g. `'Turn'`); not interpreted. */
+	group?: Text;
+	/** Label of the UI's submit button (e.g. `'Roll'`); UIs default to a generic one. */
+	submit?: Text;
+	/**
+	 * Whether the action exists in this match at all (e.g. only when its
+	 * module is in play). Hidden actions are not listed and fail as
+	 * unavailable; use `available` for "not now".
+	 */
+	visible?: (view: SandboxActionView<SandboxState<TView>>) => boolean;
 	/** UI hint for devtools; never interpreted by the engine. */
 	behavior?: SandboxBehavior;
 	/** With `pick-on-board`: keep picking after each submit. */
@@ -116,8 +126,9 @@ export interface SandboxAction<
 	TView = any,
 > extends Omit<
 		SandboxActionDefinition<SandboxFields | StandardSchema, TState, TView>,
-		'canPerform' | 'execute'
+		'canPerform' | 'execute' | 'visible'
 	> {
+	visible?: (view: SandboxActionView<SandboxState<TView>>) => boolean;
 	readonly kind: 'bame.sandbox-action';
 	canPerform?: (
 		view: SandboxActionView<SandboxState<TView>>,

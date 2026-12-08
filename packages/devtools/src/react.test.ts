@@ -134,12 +134,10 @@ describe('useDevtools', () => {
 	it('portals slot content into the element', async () => {
 		await setup({
 			slots: {
-				scenarios: createElement('p', { className: 'previews' }, 'Dice'),
+				lab: createElement('p', { className: 'previews' }, 'Dice'),
 			},
 		});
-		const slotted = document.querySelector(
-			'bame-devtools > [slot="scenarios"]',
-		);
+		const slotted = document.querySelector('bame-devtools > [slot="lab"]');
 		expect(slotted?.querySelector('.previews')?.textContent).toBe('Dice');
 	});
 

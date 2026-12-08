@@ -1,17 +1,82 @@
-import { html } from 'lit-html';
-import type { TabContext } from '../context.js';
+import { html, nothing, type TemplateResult } from 'lit-html';
+import type { EditError, TabContext } from '../context.js';
+import { humanizeCode, MESSAGES } from '../messages.js';
 
-export function errorLine(ctx: TabContext) {
-	const error = ctx.error;
-	if (!error) return html``;
-	return html`<div class="error" role="status">
-		✗ ${ctx.t(error.code)}${error.params ? ` ${JSON.stringify(error.params)}` : ''}
-		<span class="muted">(${error.action})</span>
-	</div>`;
+/** Readable text for an edit error: translated code, else a humanized one. */
+export function describeError(ctx: TabContext, error: EditError): string {
+	const translated = ctx.t(error.code);
+	const base =
+		translated === error.code ? humanizeCode(error.code) : translated;
+	const params = error.params ?? {};
+	const field = typeof params.field === 'string' ? params.field : undefined;
+	const issues = Array.isArray(params.issues)
+		? (params.issues as { message?: string; path?: string[] }[])
+		: [];
+	if (field) return `${base} · ${MESSAGES.invalidField(field)}`;
+	if (issues.length)
+		return `${base} · ${issues
+			.slice(0, 2)
+			.map((i) => (i.path?.length ? `${i.path.join('.')}: ` : '') + i.message)
+			.join('; ')}`;
+	return base;
 }
 
-export function notice(ctx: TabContext) {
-	return ctx.ui.notice
-		? html`<div class="notice" role="status">${ctx.ui.notice}</div>`
-		: html``;
+/** The one feedback line at the bottom of the panel (error first, else notice). */
+export function feedback(ctx: TabContext) {
+	if (ctx.error)
+		return html`<div class="feedback error" role="status" title=${ctx.error.code}>
+			✗ ${describeError(ctx, ctx.error)}
+		</div>`;
+	if (ctx.ui.notice)
+		return html`<div class="feedback notice" role="status">${ctx.ui.notice}</div>`;
+	return nothing;
+}
+
+/**
+ * A titled section; `collapsible` ones remember their open state per `key`.
+ * `hint` is a muted one-liner next to the title.
+ */
+export function section(
+	ctx: TabContext,
+	options: {
+		key: string;
+		title: string;
+		hint?: string;
+		collapsible?: boolean;
+		open?: boolean;
+		className?: string;
+	},
+	body: () => TemplateResult | typeof nothing | unknown,
+) {
+	const { key, title, hint, collapsible, className } = options;
+	const head = html`<span class="section-title">${title}</span>${
+		hint ? html`<span class="hint muted">${hint}</span>` : nothing
+	}`;
+	if (!collapsible)
+		return html`<section class=${`group ${className ?? ''}`} data-section=${key}>
+			<h3>${head}</h3>
+			${body()}
+		</section>`;
+	const open = ctx.isOpen(key, options.open ?? false);
+	return html`<details
+		class=${`group ${className ?? ''}`}
+		data-section=${key}
+		.open=${open}
+		@toggle=${(e: Event) => {
+			const now = (e.currentTarget as HTMLDetailsElement).open;
+			if (now !== ctx.isOpen(key, options.open ?? false)) ctx.setOpen(key, now);
+		}}
+	>
+		<summary><h3>${head}</h3></summary>
+		${open ? body() : nothing}
+	</details>`;
+}
+
+/** Muted reason under a control that cannot be used right now. */
+export function reasonLine(ctx: TabContext, reason: true | string) {
+	if (reason === true) return nothing;
+	const text = ctx.t(reason);
+	return html`<div class="reason muted">
+		ⓘ ${text === reason ? humanizeCode(reason) : text}
+	</div>`;
 }

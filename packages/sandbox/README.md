@@ -81,6 +81,14 @@ Validation runs in `validateArgs`/`checkMove` (clients) **and** again in the mov
 
 `fields` uses the core field builders (`numberField`, `choiceField`, `booleanField`, `textField`, `listField`, `targetField`), optionally extended with `label`, `default` or `optional: true`, so validation and UI metadata come from one definition and payload types are inferred. Any Standard Schema (Valibot, Zod, ...) is accepted instead of a field map. Fields declared with `targetField('player')` are checked against the match's seats; by convention, actions that target a player take an optional `playerId` field and default to the caller.
 
+Sandbox fields can also take match-dependent UI data, resolved from the caller's view:
+
+- `choices(view)`: the allowed values with labels (`{ value, label }[]`), e.g. the match's cards. Payloads outside them fail with `SANDBOX_INVALID_PAYLOAD` (`params.field`). For a record field the choices are its keys (a `counts` field: one stepper per key).
+- `initial(view, { subject })`: the value a form starts with, e.g. the current phase or a seat's hand.
+- `subject: true`: marks the player field the action is about; UIs show one player picker and pass it as `subject` to `initial`.
+
+Actions take UI hints too: `group` (a section title), `submit` (the button label) and `visible(view)`. A hidden action (`visible` returns false, e.g. a module that is off) is not listed and fails as `SANDBOX_UNAVAILABLE`; use `available` for actions that are shown but cannot run right now.
+
 ### State: `state.sandbox`
 
 ```ts
@@ -103,8 +111,8 @@ interface SandboxCoreState {
 | id | payload | effect |
 |---|---|---|
 | `sandbox:pause` | `{ paused }` | toggle pause |
-| `sandbox:control` | `{ playerIds }` | set `controlled` |
-| `sandbox:takeTurn` | `{ playerId, exclusive? }` | end the current turn handing it to `playerId`; adds them to `controlled` (or makes them the only controlled seat with `exclusive: true`) |
+| `sandbox:control` | `{ playerIds }` | set `controlled` (may be empty: every seat played by bots) |
+| `sandbox:takeTurn` | `{ playerId, exclusive?, control? }` | end the current turn handing it to `playerId`; adds them to `controlled` (`control: false` leaves `controlled` as is; `exclusive: true` makes them the only controlled seat) |
 | `sandbox:step` | `{}` | `stepBudget = 1`: the next move by a paused seat goes through |
 | `sandbox:option` | `{ key, value }` | set a plugin option (validated by its field) |
 | `sandbox:configure` | `patch` | delegates to the plugin's `configure` (often via `applyLiveSettings`); `SANDBOX_UNAVAILABLE` if none |
@@ -137,7 +145,7 @@ defineSandboxPlugin({
 
 ### UI data
 
-`listSandboxActions(game, view)` and `listSandboxOptions(game, view)` return plain, JSON-serializable descriptors (id, label, behavior, field metadata, availability / current value) for any UI. Labels are `string | MessageReference`. `isSandboxState(state)` detects a sandbox slice.
+`listSandboxActions(game, view, { subject? })` and `listSandboxOptions(game, view)` return plain, JSON-serializable descriptors (id, label, group, submit, behavior, field metadata with resolved `choices` / `initial`, availability / current value) for any UI. Labels are `string | MessageReference`. `isSandboxState(state)` detects a sandbox slice.
 
 ## License
 

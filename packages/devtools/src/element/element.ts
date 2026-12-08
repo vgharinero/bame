@@ -27,23 +27,28 @@ import { SLOTTED_STYLES, STYLES } from './styles.js';
 
 const SLOTTED_STYLE_ID = 'bame-devtools-slotted';
 
-import { actionsTab } from './tabs/actions.js';
+import { MESSAGES } from './messages.js';
+import { editSubject, editTab } from './tabs/edit.js';
+import { fork, historyTab, play } from './tabs/history.js';
+import { inspectTab } from './tabs/inspect.js';
+import { labTab } from './tabs/lab.js';
 import { networkTab } from './tabs/network.js';
+import { playersTab } from './tabs/players.js';
 import { rulesTab } from './tabs/rules.js';
-import { scenariosTab } from './tabs/scenarios.js';
-import { errorLine } from './tabs/shared.js';
-import { tableTab } from './tabs/table.js';
-import { fork, play, timelineTab } from './tabs/timeline.js';
+import { describeError, feedback } from './tabs/shared.js';
+import { statesTab } from './tabs/states.js';
 
 export const DEFAULT_TAG_NAME = 'bame-devtools';
 
 const TAB_LABELS: Record<DevtoolsTab, string> = {
-	table: 'Table',
-	actions: 'Actions',
+	players: 'Players',
+	edit: 'Edit',
 	rules: 'Rules',
-	timeline: 'Timeline',
+	states: 'States',
+	history: 'History',
+	inspect: 'Inspect',
+	lab: 'UI Lab',
 	network: 'Network',
-	scenarios: 'Scenarios',
 };
 
 /** Public surface of the element instance (beyond `HTMLElement`). */
@@ -100,10 +105,11 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 		#pending = false;
 		#error: EditError | null = null;
 		#ui: UiState = {
-			filter: '',
-			expanded: null,
 			drafts: {},
-			inspectorOpen: false,
+			touched: {},
+			subject: null,
+			sections: {},
+			inspect: { open: new Set(['state']), query: '' },
 			tall: false,
 			selected: null,
 			notice: null,
@@ -144,6 +150,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			this.#error = null;
 			this.#timeline = null;
 			this.#ui.drafts = {};
+			this.#ui.touched = {};
 			this.#ui.selected = null;
 			this.#ui.notice = null;
 			this.#rewire();
@@ -255,12 +262,14 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			const host = this.#host;
 			if (!host) return [];
 			const has: Record<DevtoolsTab, boolean> = {
-				table: true,
-				actions: Boolean(host.sandbox),
+				players: true,
+				edit: Boolean(host.sandbox),
 				rules: Boolean(host.sandbox) || this.#hasSlot('rules'),
-				timeline: Boolean(host.history),
+				states: Boolean(host.scenarios) || Boolean(host.history),
+				history: Boolean(host.history),
+				inspect: true,
+				lab: this.#hasSlot('lab'),
 				network: Boolean(host.network),
-				scenarios: Boolean(host.scenarios) || this.#hasSlot('scenarios'),
 			};
 			return DEVTOOLS_TABS.filter((tab) => has[tab]);
 		}
@@ -281,13 +290,22 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				});
 		}
 
-		#edit(actionId: string, payload?: unknown, then?: () => void) {
+		#edit(
+			actionId: string,
+			payload: unknown,
+			// biome-ignore lint/suspicious/noConfusingVoidType: optional feedback
+			then: (() => string | void) | undefined,
+			label: string,
+		) {
 			const sandbox = this.#host?.sandbox;
 			if (!sandbox) return;
 			this.#run(actionId, async () => {
 				const outcome = await sandbox.edit(actionId, payload);
-				if (outcome.ok) then?.();
-				else
+				if (outcome.ok) {
+					const text = then?.();
+					this.#ui.notice =
+						typeof text === 'string' ? text : MESSAGES.done(label);
+				} else
 					this.#error = {
 						action: actionId,
 						code: outcome.code ?? outcome.error ?? 'ERROR',
@@ -318,7 +336,8 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			const history = this.#host?.history;
 			const needed =
 				snapshot.panelMode === 'scrubbing' ||
-				(snapshot.panelMode === 'open' && snapshot.panelTab === 'timeline');
+				(snapshot.panelMode === 'open' &&
+					(snapshot.panelTab === 'history' || snapshot.panelTab === 'inspect'));
 			if (!history || !view || !needed) return;
 			const key = `${view.id}:${view.version}`;
 			if (this.#timeline?.key === key || this.#loadingTimeline === key) return;
@@ -381,7 +400,9 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			let actions: SandboxActionDescriptor[] = [];
 			if (host.sandbox && view)
 				try {
-					actions = listSandboxActions(host.sandbox.game, view);
+					actions = listSandboxActions(host.sandbox.game, view, {
+						subject: editSubject({ ui: this.#ui, view }),
+					});
 				} catch {
 					// Not a sandbox game (or not a sandbox view): no editor actions.
 				}
@@ -404,10 +425,20 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 					const action = byId.get(id);
 					return action ? reason(action.available) : 'unknown';
 				},
-				edit: (id, payload, then) => this.#edit(id, payload, then),
+				edit: (id, payload, then) =>
+					this.#edit(id, payload, then, this.#t(byId.get(id)?.label ?? id)),
 				run: (action, task) => this.#run(action, task),
 				t: this.#t,
 				seatName: (id) => host.view.seat?.(id)?.name ?? id,
+				shown:
+					snapshot.panelMode === 'scrubbing' && snapshot.timeline.preview
+						? (snapshot.timeline.preview as MatchView<unknown>)
+						: view,
+				isOpen: (key, fallback) => this.#ui.sections[key] ?? fallback,
+				setOpen: (key, open) => {
+					this.#ui.sections[key] = open;
+					this.#schedule();
+				},
 				invalidate: () => this.#schedule(),
 			};
 			let body: TemplateResult;
@@ -534,7 +565,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			const tabs = this.#tabs();
 			const tab = tabs.includes(snapshot.panelTab)
 				? snapshot.panelTab
-				: 'table';
+				: 'players';
 			const waiting = view?.turn.waitingFor ?? [];
 			const turn =
 				view?.status === 'active'
@@ -542,15 +573,12 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 							`turn ${view.turn.number}`,
 							waiting.length
 								? `waiting ${waiting.map(ctx.seatName).join(', ')}`
-								: `${ctx.seatName(view.turn.currentPlayerId)}'s turn`,
+								: `▶ ${ctx.seatName(view.turn.currentPlayerId)}`,
 						]
 					: view
 						? [view.status]
 						: [];
 			const context = [host.label, ...turn].filter(Boolean).join(' · ');
-			const inlineError =
-				(tab === 'actions' && ctx.error?.action === this.#ui.expanded) ||
-				(tab === 'scenarios' && ctx.error?.action.startsWith('scenario:'));
 			return html`<div
 				class=${`panel surface${this.#ui.tall ? ' tall' : ''}`}
 				role="dialog"
@@ -586,6 +614,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 						</button>
 					</span>
 				</div>
+				${this.#globalControls(ctx)}
 				<div class="tabs" role="tablist" aria-label="Devtools tabs">
 					${tabs.map(
 						(id) =>
@@ -609,8 +638,50 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 					id="bd-tabpanel"
 					aria-labelledby=${`bd-tab-${tab}`}
 				>
-					${this.#tab(tab, ctx)} ${ctx.error && !inlineError ? errorLine(ctx) : nothing}
+					${this.#tab(tab, ctx)}
 				</div>
+				${feedback(ctx)}
+			</div>`;
+		}
+
+		/** Pause and Step: used from every tab, so they live in the header. */
+		#globalControls(ctx: TabContext) {
+			const { sandbox } = ctx;
+			if (!sandbox) return nothing;
+			const pause = ctx.availability('sandbox:pause');
+			const step = ctx.availability('sandbox:step');
+			return html`<div class="global row">
+				<button
+					type="button"
+					class=${sandbox.paused ? 'primary' : ''}
+					data-control="pause"
+					aria-pressed=${String(sandbox.paused)}
+					?disabled=${ctx.pending || pause !== true}
+					title=${pause === true ? 'Pause every seat a bot plays' : pause}
+					@click=${() =>
+						ctx.edit('sandbox:pause', { paused: !sandbox.paused }, () =>
+							sandbox.paused ? 'Bots resumed' : 'Bots paused',
+						)}
+				>
+					${sandbox.paused ? '▶ Resume bots' : '⏸ Pause bots'}
+				</button>
+				<button
+					type="button"
+					data-control="step"
+					title=${
+						!sandbox.paused
+							? 'Pause the bots first'
+							: step === true
+								? 'Let one paused seat make a single move'
+								: step
+					}
+					?disabled=${ctx.pending || !sandbox.paused || step !== true}
+					@click=${() => ctx.edit('sandbox:step', {}, () => 'One move allowed')}
+				>
+					Step 1
+				</button>
+				<span class="spacer"></span>
+				<span class="muted">${MESSAGES.stepBudget(sandbox.stepBudget)}</span>
 			</div>`;
 		}
 
@@ -631,18 +702,22 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 
 		#tab(tab: DevtoolsTab, ctx: TabContext) {
 			switch (tab) {
-				case 'actions':
-					return actionsTab(ctx);
+				case 'edit':
+					return editTab(ctx);
 				case 'rules':
 					return rulesTab(ctx, this.#hasSlot('rules'));
-				case 'timeline':
-					return timelineTab(ctx);
+				case 'states':
+					return statesTab(ctx);
+				case 'history':
+					return historyTab(ctx);
+				case 'inspect':
+					return inspectTab(ctx);
+				case 'lab':
+					return labTab();
 				case 'network':
 					return networkTab(ctx);
-				case 'scenarios':
-					return scenariosTab(ctx, this.#hasSlot('scenarios'));
 				default:
-					return tableTab(ctx);
+					return playersTab(ctx);
 			}
 		}
 
@@ -660,7 +735,11 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				<button type="button" title="Cancel (Esc)" @click=${() => store.endPick()}>
 					Esc
 				</button>
-				${ctx.error ? errorLine(ctx) : nothing}
+				${
+					ctx.error
+						? html`<div class="error" role="status">✗ ${describeError(ctx, ctx.error)}</div>`
+						: nothing
+				}
 			</div>`;
 		}
 

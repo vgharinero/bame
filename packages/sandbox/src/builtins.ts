@@ -63,7 +63,7 @@ export function builtinActions(runtime: BuiltinRuntime): SandboxAction[] {
 			label: 'Control seats',
 			fields: {
 				playerIds: {
-					...targetField('player', { multiple: true }),
+					...targetField('player', { multiple: true, allowEmpty: true }),
 					label: 'Players',
 				},
 			},
@@ -83,11 +83,17 @@ export function builtinActions(runtime: BuiltinRuntime): SandboxAction[] {
 					label: 'Control only this seat',
 					default: false,
 				},
+				control: {
+					...booleanField(),
+					label: 'Control this seat',
+					description: 'Off: who plays each seat stays as it is.',
+					default: true,
+				},
 			},
-			execute(ctx, { playerId, exclusive }) {
+			execute(ctx, { playerId, exclusive, control }) {
 				const { sandbox } = ctx.state;
 				if (exclusive) sandbox.controlled = [playerId];
-				else if (!sandbox.controlled.includes(playerId))
+				else if (control && !sandbox.controlled.includes(playerId))
 					sandbox.controlled = [...sandbox.controlled, playerId];
 				return ctx.endTurn(playerId);
 			},

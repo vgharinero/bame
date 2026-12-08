@@ -1,0 +1,216 @@
+import type {
+	SandboxActionDescriptor,
+	SandboxFieldDescriptor,
+} from '@bame/sandbox';
+import { html, nothing } from 'lit-html';
+import { live } from 'lit-html/directives/live.js';
+import type { TabContext } from '../context.js';
+import {
+	fieldControl,
+	initialValue,
+	isPickField,
+	payloadOf,
+} from '../forms.js';
+import { MESSAGES } from '../messages.js';
+import { reasonLine, section } from './shared.js';
+
+const JSON_DRAFT = '__json';
+
+export const isPickAction = (action: SandboxActionDescriptor) =>
+	Boolean(action.fields?.some(isPickField));
+
+/** Fields the panel's player picker fills (`subject: true`). */
+const isSubjectField = (field: SandboxFieldDescriptor) =>
+	Boolean(field.subject) &&
+	field.type === 'target' &&
+	field.target === 'player' &&
+	!field.multiple;
+
+/** The player the Edit tab targets: the picked one, else the current player. */
+export function editSubject(ctx: {
+	ui: TabContext['ui'];
+	view: TabContext['view'];
+}): string | null {
+	const { ui, view } = ctx;
+	if (!view) return null;
+	if (ui.subject && view.players.some((p) => p.id === ui.subject))
+		return ui.subject;
+	return view.turn.currentPlayerId ?? view.players[0]?.id ?? null;
+}
+
+/** Current form values: touched fields keep the user's value, others follow the match. */
+function valuesOf(ctx: TabContext, action: SandboxActionDescriptor) {
+	ctx.ui.drafts[action.id] ??= {};
+	ctx.ui.touched[action.id] ??= new Set();
+	const draft = ctx.ui.drafts[action.id];
+	const touched = ctx.ui.touched[action.id];
+	const viewer = ctx.host.view.playerId();
+	const values: Record<string, unknown> = {};
+	if (action.fields === null) {
+		draft[JSON_DRAFT] ??= '{}';
+		return { draft, touched, values };
+	}
+	for (const field of action.fields) {
+		if (isSubjectField(field) || isPickField(field)) continue;
+		values[field.key] = touched.has(field.key)
+			? draft[field.key]
+			: initialValue(field, viewer);
+	}
+	return { draft, touched, values };
+}
+
+function actionRow(
+	ctx: TabContext,
+	action: SandboxActionDescriptor,
+	subject: string | null,
+) {
+	const available = ctx.availability(action.id);
+	const disabled = ctx.pending || available !== true;
+	const label = ctx.t(action.label);
+	const submitLabel = action.submit ? ctx.t(action.submit) : 'Apply';
+	if (isPickAction(action))
+		return html`<div class="action-row" data-action=${action.id}>
+				<span class="action-label">${label}</span>
+				<span class="controls"></span>
+				<button
+					type="button"
+					class="primary"
+					?disabled=${disabled}
+					@click=${() => ctx.store.pick(action.id)}
+				>
+					⌖ Pick
+				</button>
+			</div>
+			${reasonLine(ctx, available)}`;
+	const { draft, touched, values } = valuesOf(ctx, action);
+	const fields = (action.fields ?? []).filter(
+		(f) => !isSubjectField(f) && !isPickField(f),
+	);
+	const subjectField = action.fields?.find(isSubjectField);
+	const set = (key: string) => (value: unknown) => {
+		draft[key] = value;
+		touched.add(key);
+		ctx.invalidate();
+	};
+	const submit = () => {
+		let payload: unknown;
+		if (action.fields === null)
+			try {
+				payload = JSON.parse(String(draft[JSON_DRAFT] ?? '{}'));
+			} catch {
+				ctx.run(action.id, () => Promise.reject(new Error('INVALID_JSON')));
+				return;
+			}
+		else
+			payload = payloadOf({
+				...values,
+				...(subjectField && subject ? { [subjectField.key]: subject } : {}),
+			});
+		ctx.edit(action.id, payload, () => {
+			ctx.ui.touched[action.id]?.clear();
+			return subjectField && subject
+				? MESSAGES.doneFor(label, ctx.seatName(subject))
+				: MESSAGES.done(label);
+		});
+	};
+	const wide =
+		fields.some((f) => f.type === 'counts') || action.fields === null;
+	const controls =
+		action.fields === null
+			? html`<textarea
+					class="mono"
+					rows="3"
+					aria-label=${`${label} payload`}
+					?disabled=${disabled}
+					.value=${live(String(draft[JSON_DRAFT] ?? ''))}
+					@input=${(e: Event) => {
+						draft[JSON_DRAFT] = (e.currentTarget as HTMLTextAreaElement).value;
+					}}
+				></textarea>`
+			: fields.map((field) => {
+					const id = `bd-${action.id.replace(/[^A-Za-z0-9_-]/g, '-')}-${field.key}`;
+					const control = fieldControl(
+						ctx,
+						field,
+						values[field.key],
+						set(field.key),
+						{ id, disabled },
+					);
+					return fields.length > 1 && field.type !== 'counts'
+						? html`<label class="inline" for=${id}
+								><span class="muted">${ctx.t(field.label)}</span>${control}</label
+							>`
+						: control;
+				});
+	return html`<form
+			class=${`action-row${wide ? ' wide' : ''}`}
+			data-action=${action.id}
+			aria-label=${label}
+			title=${action.description ? ctx.t(action.description) : nothing}
+			@submit=${(e: Event) => {
+				e.preventDefault();
+				submit();
+			}}
+		>
+			<span class="action-label">${label}</span>
+			<span class="controls">${controls}</span>
+			<button type="submit" class="primary" ?disabled=${disabled}>
+				${fields.length === 0 && action.fields !== null ? label : submitLabel}
+			</button>
+		</form>
+		${reasonLine(ctx, available)}`;
+}
+
+export function editTab(ctx: TabContext) {
+	const { view } = ctx;
+	if (!view) return html`<div class="empty">Waiting for the match…</div>`;
+	// Built-in `sandbox:*` actions have their own controls (Players, header, Rules).
+	const actions = ctx.actions.filter((action) => action.plugin !== null);
+	if (actions.length === 0)
+		return html`<div class="empty">No edits for this match.</div>`;
+	const subject = editSubject(ctx);
+	const usesSubject = actions.some((a) => a.fields?.some(isSubjectField));
+	const groups = new Map<string, SandboxActionDescriptor[]>();
+	for (const action of actions) {
+		const group = action.group
+			? ctx.t(action.group)
+			: (action.plugin ?? 'sandbox');
+		groups.set(group, [...(groups.get(group) ?? []), action]);
+	}
+	return html`${
+		usesSubject
+			? html`<div class="row subject">
+					<label class="field" for="bd-subject"
+						><span class="label">Player</span></label
+					>
+					<select
+						id="bd-subject"
+						@change=${(e: Event) => {
+							ctx.ui.subject = (e.currentTarget as HTMLSelectElement).value;
+							ctx.invalidate();
+						}}
+					>
+						${view.players.map(
+							({ id }) =>
+								html`<option value=${id} ?selected=${id === subject}>
+									${ctx.seatName(id)}
+								</option>`,
+						)}
+					</select>
+					<span class="muted">default: current player</span>
+				</div>`
+			: nothing
+	}
+		${[...groups].map(([group, list], index) =>
+			section(
+				ctx,
+				{
+					key: `edit:${group}`,
+					title: group,
+					collapsible: true,
+					open: index < 2,
+				},
+				() => list.map((action) => actionRow(ctx, action, subject)),
+			),
+		)}`;
+}

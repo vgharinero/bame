@@ -21,6 +21,8 @@ export type ScenarioStep = readonly [
 export interface ScenarioDefinition<TConfig = unknown> {
 	id: string;
 	label: Text;
+	/** One line on what the scenario sets up (shown by devtools). */
+	description?: Text;
 	players: string[];
 	config?: TConfig;
 	seed?: string;
