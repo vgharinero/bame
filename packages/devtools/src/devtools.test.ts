@@ -113,6 +113,41 @@ describe('createDevtoolsStore', () => {
 		});
 	});
 
+	it('persists the panel layout and clamps its width', () => {
+		const storage = memoryStorage();
+		const store = createDevtoolsStore({ storage });
+		expect(store.getSnapshot().panelLayout).toEqual({
+			docked: false,
+			width: 480,
+		});
+		store.setLayout({ docked: true });
+		store.setLayout({ width: 5000 });
+		expect(store.getSnapshot().panelLayout).toEqual({
+			docked: true,
+			width: 1200,
+		});
+		store.setLayout({ width: 100 });
+		expect(store.getSnapshot().panelLayout.width).toBe(320);
+		expect(() => store.setLayout({ width: Number.NaN })).toThrow(
+			/Invalid panel width/,
+		);
+		expect(createDevtoolsStore({ storage }).getSnapshot().panelLayout).toEqual({
+			docked: true,
+			width: 320,
+		});
+		const broken = createDevtoolsStore({
+			storage: memoryStorage({
+				'bame.devtools': JSON.stringify({
+					panelLayout: { docked: 'yes', width: 9000 },
+				}),
+			}),
+		});
+		expect(broken.getSnapshot().panelLayout).toEqual({
+			docked: false,
+			width: 1200,
+		});
+	});
+
 	it('plays back only while scrubbing and stops when leaving it', () => {
 		const store = createDevtoolsStore();
 		store.play();

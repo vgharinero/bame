@@ -3,7 +3,7 @@ import { html, nothing } from 'lit-html';
 import type { TabContext } from '../context.js';
 import type { AnyScenario } from '../host.js';
 
-import { section } from './shared.js';
+import { confirmButton, section } from './shared.js';
 
 function download(name: string, data: unknown) {
 	const url = URL.createObjectURL(
@@ -66,20 +66,20 @@ export function statesTab(ctx: TabContext) {
 														: nothing
 												}
 											</span>
-											<button
-												type="button"
-												?disabled=${!history || ctx.pending}
-												title=${
-													history
+											${confirmButton(
+												ctx,
+												{
+													key: `scenario:${entry.id}`,
+													label: ctx.msg('states.load'),
+													disabled: !history || ctx.pending,
+													title: history
 														? ctx.msg('states.replaceWith', {
 																scenario: ctx.text(entry.label),
 															})
-														: ctx.msg('states.needsLocal')
-												}
-												@click=${() => load(entry)}
-											>
-												${ctx.msg('states.load')}
-											</button>
+														: ctx.msg('states.needsLocal'),
+												},
+												() => load(entry),
+											)}
 										</li>`,
 								)}
 							</ul>`
@@ -110,11 +110,15 @@ export function statesTab(ctx: TabContext) {
 					>
 						${ctx.msg('states.export')}
 					</button>
-					<button
-						type="button"
-						?disabled=${ctx.pending}
-						title=${ctx.msg('states.importTitle')}
-						@click=${() =>
+					${confirmButton(
+						ctx,
+						{
+							key: 'import',
+							label: ctx.msg('states.import'),
+							disabled: ctx.pending,
+							title: ctx.msg('states.importTitle'),
+						},
+						() =>
 							ctx.run('import', async () => {
 								const text = await pickFile();
 								if (text === null) return;
@@ -128,10 +132,8 @@ export function statesTab(ctx: TabContext) {
 												error: String(result.error),
 											});
 								store.returnToLive();
-							})}
-					>
-						${ctx.msg('states.import')}
-					</button>
+							}),
+					)}
 				</div>`,
 			)
 		: nothing;

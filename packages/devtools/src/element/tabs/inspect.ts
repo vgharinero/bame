@@ -74,7 +74,7 @@ function copyButtons(ctx: TabContext, path: Path, value: unknown) {
 	const text = pathText(path);
 	return html`<span class="copy">
 		<button type="button" class="ghost" title=${ctx.msg('inspect.copyPath')} @click=${() => copy(ctx, text, text)}>
-			path
+			${ctx.msg('inspect.path')}
 		</button>
 		<button
 			type="button"
@@ -82,7 +82,7 @@ function copyButtons(ctx: TabContext, path: Path, value: unknown) {
 			title=${ctx.msg('inspect.copyValue')}
 			@click=${() => copy(ctx, JSON.stringify(value, null, 2) ?? 'undefined', text)}
 		>
-			value
+			${ctx.msg('inspect.value')}
 		</button>
 	</span>`;
 }

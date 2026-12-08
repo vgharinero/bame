@@ -30,6 +30,8 @@ export interface UiState {
 	selected: number | null;
 	/** The panel's feedback line (results); errors come from `error`. */
 	notice: string | null;
+	/** Key of the destructive button waiting for its second click (`confirmButton`). */
+	confirm: string | null;
 }
 
 export interface LoadedTimeline {

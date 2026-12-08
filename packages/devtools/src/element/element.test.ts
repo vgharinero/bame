@@ -105,6 +105,13 @@ const game = createSandboxGame(
 				},
 			}),
 			defineSandboxAction({
+				id: 'counter:gift',
+				label: 'Gift',
+				group: 'Counter',
+				fields: { to: { ...targetField('player'), label: 'To' } },
+				execute() {},
+			}),
+			defineSandboxAction({
 				id: 'counter:hidden',
 				label: 'Hidden tool',
 				visible: () => false,
@@ -127,7 +134,7 @@ async function fixture(
 	await bame.lobbies.join({ userId: 'b', lobbyId: lobby.id });
 	await bame.lobbies.join({ userId: 'c', lobbyId: lobby.id });
 	const started = await bame.lobbies.start({ userId: 'a', lobbyId: lobby.id });
-	const matchId = started.id;
+	let matchId = started.id;
 	let viewer = 'a';
 	let current = (await bame.matches.get(matchId, viewer)) as MatchView<unknown>;
 	const listeners = new Set<() => void>();
@@ -197,7 +204,26 @@ async function fixture(
 			: {}),
 		...(capabilities.network ? { network: true as const } : {}),
 	};
-	return { bame, matchId, host, edit, loadMatch, move, refresh };
+	/** A new match (new id) behind the same host, like a restart. */
+	const restart = async () => {
+		const next = await bame.lobbies.create({ userId: 'a', game: game.name });
+		await bame.lobbies.join({ userId: 'b', lobbyId: next.id });
+		await bame.lobbies.join({ userId: 'c', lobbyId: next.id });
+		matchId = (await bame.lobbies.start({ userId: 'a', lobbyId: next.id })).id;
+		await refresh();
+	};
+	return {
+		bame,
+		get matchId() {
+			return matchId;
+		},
+		host,
+		edit,
+		loadMatch,
+		move,
+		refresh,
+		restart,
+	};
 }
 
 let mounted: MountedDevtools | null = null;
@@ -565,6 +591,7 @@ describe('<bame-devtools>', () => {
 		).toEqual(['Counter', 'Marks']);
 		expect($$('[data-action]').map((a) => a.dataset.action)).toEqual([
 			'counter:set',
+			'counter:gift',
 			'counter:erase',
 			'counter:tag',
 		]);
@@ -603,6 +630,84 @@ describe('<bame-devtools>', () => {
 			panelMode: 'picking',
 			activeTool: 'counter:erase',
 		});
+	});
+
+	it('drops edits for one player when the Edit player changes', async () => {
+		const { host } = await fixture();
+		await mount(host);
+		store.open();
+		store.setTab('edit');
+		await flush();
+		// A player field defaults to the Edit tab's player, not the viewer.
+		const gift = () => $('#bd-counter-gift-to') as HTMLSelectElement;
+		expect(gift().value).toBe('a');
+		$('[data-action="counter:set"] button[aria-label="Count +1"]').click();
+		const mark = () => $('#bd-counter-tag-mark') as HTMLSelectElement;
+		mark().value = 'm2';
+		mark().dispatchEvent(new Event('change'));
+		await flush();
+		expect(($('#bd-counter-set-count') as HTMLInputElement).value).toBe('1');
+		expect(mark().value).toBe('m2');
+		const subject = $('#bd-subject') as HTMLSelectElement;
+		subject.value = 'c';
+		subject.dispatchEvent(new Event('change'));
+		await flush();
+		expect(host.view.playerId()).toBe('a');
+		expect(gift().value).toBe('c');
+		expect(mark().value).toBe('m1');
+		expect(($('#bd-counter-set-count') as HTMLInputElement).value).toBe('0');
+	});
+
+	it('forgets drafts, the Edit player and notices when the match is replaced by a new one', async () => {
+		const fx = await fixture({ history: true });
+		await fx.move('a', 2);
+		await mount(fx.host);
+		store.open();
+		store.setTab('edit');
+		await flush();
+		const subject = () => $('#bd-subject') as HTMLSelectElement;
+		subject().value = 'c';
+		subject().dispatchEvent(new Event('change'));
+		$('[data-action="counter:set"] button[aria-label="Count +1"]').click();
+		await flush();
+		expect(($('#bd-counter-set-count') as HTMLInputElement).value).toBe('3');
+		button('Set').click();
+		await flush();
+		expect($('.feedback')).not.toBeNull();
+		$('[data-action="counter:set"] button[aria-label="Count +1"]').click();
+		await flush();
+		await fx.restart();
+		await flush();
+		expect(subject().value).toBe('a');
+		expect(($('#bd-counter-set-count') as HTMLInputElement).value).toBe('0');
+		expect($('.feedback')).toBeNull();
+	});
+
+	it('docks to a side and resizes, and remembers both', async () => {
+		const { host } = await fixture();
+		await mount(host);
+		store.open();
+		await flush();
+		const panel = () => $('.panel');
+		expect(panel().classList.contains('docked')).toBe(false);
+		expect(panel().dataset.side).toBe('right');
+		expect(panel().style.getPropertyValue('--bd-width')).toBe('480px');
+		$('[data-control="dock"]').click();
+		await flush();
+		expect(panel().classList.contains('docked')).toBe(true);
+		const handle = $('.resize');
+		handle.dispatchEvent(
+			new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
+		);
+		await flush();
+		expect(store.getSnapshot().panelLayout).toEqual({
+			docked: true,
+			width: 520,
+		});
+		expect(panel().style.getPropertyValue('--bd-width')).toBe('520px');
+		expect(
+			JSON.parse(localStorage.getItem('bame.devtools') ?? '{}').panelLayout,
+		).toEqual({ docked: true, width: 520 });
 	});
 
 	it('rejects values outside a field’s choices and hides invisible actions', async () => {
@@ -693,7 +798,11 @@ describe('<bame-devtools>', () => {
 		expect(preview.state.count).toBe(2);
 		expect(preview.playerId).toBe('a');
 		expect($('.scrub .position').textContent).toBe('1/2');
+		// Replacing the match takes a second click.
 		button('Fork').click();
+		await flush();
+		expect(loadMatch).not.toHaveBeenCalled();
+		button('Replace match?').click();
 		await flush();
 		expect(loadMatch).toHaveBeenCalledTimes(1);
 		expect((await bame.matches.getFull(matchId))?.history).toHaveLength(1);
@@ -746,6 +855,19 @@ describe('<bame-devtools>', () => {
 			'Load replaces the current match',
 		);
 		button('Load').click();
+		await flush();
+		expect(loadMatch).not.toHaveBeenCalled();
+		const armed = $('[data-guard="scenario:big"]');
+		expect(armed.dataset.armed).toBe('true');
+		// Leaving the tab disarms it.
+		store.setTab('players');
+		await flush();
+		store.setTab('states');
+		await flush();
+		expect($('[data-guard="scenario:big"]').dataset.armed).toBe('false');
+		button('Load').click();
+		await flush();
+		button('Replace match?').click();
 		await flush();
 		expect(loadMatch).toHaveBeenCalledWith(
 			expect.objectContaining({ id: matchId }),

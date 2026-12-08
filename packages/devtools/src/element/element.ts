@@ -22,6 +22,8 @@ import {
 	type DevtoolsSnapshot,
 	type DevtoolsStore,
 	type DevtoolsTab,
+	PANEL_MAX_WIDTH,
+	PANEL_MIN_WIDTH,
 } from '../store.js';
 import type {
 	EditError,
@@ -47,7 +49,12 @@ import { labTab } from './tabs/lab.js';
 import { networkTab } from './tabs/network.js';
 import { playersTab } from './tabs/players.js';
 import { rulesTab } from './tabs/rules.js';
-import { describeError, feedback, reasonText } from './tabs/shared.js';
+import {
+	confirmButton,
+	describeError,
+	feedback,
+	reasonText,
+} from './tabs/shared.js';
 import { statesTab } from './tabs/states.js';
 
 export const DEFAULT_TAG_NAME = 'bame-devtools';
@@ -116,7 +123,12 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			tall: false,
 			selected: null,
 			notice: null,
+			confirm: null,
 		};
+		/** Match id the element-local state belongs to (drafts, subject, ...). */
+		#matchId: string | null = null;
+		#resize: { id: number; x: number; width: number; sign: 1 | -1 } | null =
+			null;
 		#timeline: LoadedTimeline | null = null;
 		#loadingTimeline: string | null = null;
 		#previewKey: string | null = null;
@@ -157,11 +169,19 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			this.#host = host;
 			this.#error = null;
 			this.#timeline = null;
+			this.#resetMatchState();
+			this.#matchId = null;
+			this.#rewire();
+		}
+
+		/** Forget everything tied to one match (a new host or a new match id). */
+		#resetMatchState() {
 			this.#ui.drafts = {};
 			this.#ui.touched = {};
+			this.#ui.subject = null;
 			this.#ui.selected = null;
 			this.#ui.notice = null;
-			this.#rewire();
+			this.#ui.confirm = null;
 		}
 
 		connectedCallback() {
@@ -181,6 +201,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 		disconnectedCallback() {
 			window.removeEventListener('keydown', this.#onKey);
 			this.#dragCancel();
+			this.#resizeEnd();
 			this.#observer?.disconnect();
 			this.#observer = null;
 			this.#stopPlayback();
@@ -361,8 +382,15 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			if (snapshot.panelTab !== this.#lastTab) {
 				this.#lastTab = snapshot.panelTab;
 				this.#ui.notice = null;
+				this.#ui.confirm = null;
 			}
-			this.#syncTimeline(snapshot, this.#view());
+			const view = this.#view();
+			// A new match (e.g. a restart): drafts and picks of the old one don't apply.
+			if (view && view.id !== this.#matchId) {
+				if (this.#matchId !== null) this.#resetMatchState();
+				this.#matchId = view.id;
+			}
+			this.#syncTimeline(snapshot, view);
 			this.#syncPreview(snapshot);
 			this.#syncPlayback(store.getSnapshot());
 		}
@@ -552,6 +580,61 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			</div>`;
 		}
 
+		/** Drag the panel's inner edge (the one facing the page) to resize it. */
+		#resizeStart(event: PointerEvent, side: 'left' | 'right', width: number) {
+			if (event.button !== 0) return;
+			event.preventDefault();
+			this.#resize = {
+				id: event.pointerId,
+				x: event.clientX,
+				width,
+				// Docked or floating right: the handle is on the left edge.
+				sign: side === 'right' ? -1 : 1,
+			};
+			this.#dock.classList.add('resizing');
+			window.addEventListener('pointermove', this.#resizeMove);
+			window.addEventListener('pointerup', this.#resizeCommit);
+			window.addEventListener('pointercancel', this.#resizeCommit);
+		}
+
+		#resizeWidth(event: PointerEvent) {
+			const resize = this.#resize;
+			if (!resize || resize.id !== event.pointerId) return null;
+			const next = resize.width + resize.sign * (event.clientX - resize.x);
+			return Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, next));
+		}
+
+		#resizeMove = (event: PointerEvent) => {
+			const width = this.#resizeWidth(event);
+			if (width === null) return;
+			// Live feedback without persisting every pixel; committed on release.
+			this.shadowRoot
+				?.querySelector<HTMLElement>('.panel')
+				?.style.setProperty('--bd-width', `${width}px`);
+		};
+
+		#resizeCommit = (event: PointerEvent) => {
+			const width = this.#resizeWidth(event);
+			this.#resizeEnd();
+			if (width !== null) this.#store?.setLayout({ width });
+		};
+
+		#resizeEnd = () => {
+			window.removeEventListener('pointermove', this.#resizeMove);
+			window.removeEventListener('pointerup', this.#resizeCommit);
+			window.removeEventListener('pointercancel', this.#resizeCommit);
+			this.#resize = null;
+			this.#dock.classList.remove('resizing');
+		};
+
+		#resizeKey(event: KeyboardEvent, side: 'left' | 'right', width: number) {
+			if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+			event.preventDefault();
+			const outward =
+				event.key === (side === 'right' ? 'ArrowLeft' : 'ArrowRight');
+			this.#store?.setLayout({ width: width + (outward ? 40 : -40) });
+		}
+
 		#dragStart = (event: PointerEvent) => {
 			if (event.button !== 0) return;
 			this.#drag = {
@@ -621,12 +704,28 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 						? [ctx.msg('status.finished')]
 						: [];
 			const context = [host.label, ...turn].filter(Boolean).join(' · ');
+			const { docked, width } = snapshot.panelLayout;
+			const side = snapshot.corner.endsWith('left') ? 'left' : 'right';
 			return html`<div
-				class=${`panel surface${this.#ui.tall ? ' tall' : ''}`}
+				class=${`panel surface${this.#ui.tall ? ' tall' : ''}${docked ? ' docked' : ''}`}
+				data-side=${side}
+				style=${`--bd-width: ${width}px`}
 				role="dialog"
 				aria-modal="false"
 				aria-label=${ctx.msg('panel.label')}
 			>
+				<div
+					class="resize"
+					role="separator"
+					aria-orientation="vertical"
+					aria-label=${ctx.msg('panel.resize')}
+					aria-valuemin=${PANEL_MIN_WIDTH}
+					aria-valuemax=${PANEL_MAX_WIDTH}
+					aria-valuenow=${width}
+					tabindex="0"
+					@pointerdown=${(e: PointerEvent) => this.#resizeStart(e, side, width)}
+					@keydown=${(e: KeyboardEvent) => this.#resizeKey(e, side, width)}
+				></div>
 				<div class="header">
 					<span class="dot" data-state=${this.#status(ctx)}></span>
 					<span class="title">Bame</span>
@@ -635,6 +734,18 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 						<button
 							type="button"
 							class="ghost"
+							data-control="dock"
+							title=${ctx.msg(docked ? 'panel.undock' : 'panel.dock')}
+							aria-label=${ctx.msg(docked ? 'panel.undock' : 'panel.dock')}
+							aria-pressed=${String(docked)}
+							@click=${() => store.setLayout({ docked: !docked })}
+						>
+							${side === 'left' ? '⇤' : '⇥'}
+						</button>
+						<button
+							type="button"
+							class="ghost"
+							?hidden=${docked}
 							title=${ctx.msg(this.#ui.tall ? 'panel.shorter' : 'panel.taller')}
 							aria-label=${ctx.msg('panel.toggleHeight')}
 							aria-pressed=${String(this.#ui.tall)}
@@ -824,14 +935,16 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				<span class="position">${at}/${length}</span>
 				${
 					ctx.host.history
-						? html`<button
-								type="button"
-								title=${ctx.msg('scrub.forkTitle')}
-								?disabled=${at >= length || ctx.pending || !this.#timeline}
-								@click=${() => fork(ctx, at)}
-							>
-								${ctx.msg('scrub.fork')}
-							</button>`
+						? confirmButton(
+								ctx,
+								{
+									key: `fork:${at}`,
+									label: ctx.msg('scrub.fork'),
+									title: ctx.msg('scrub.forkTitle'),
+									disabled: at >= length || ctx.pending || !this.#timeline,
+								},
+								() => fork(ctx, at),
+							)
 						: nothing
 				}
 				<button type="button" @click=${() => store.returnToLive()}>${ctx.msg('scrub.live')}</button>
