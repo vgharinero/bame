@@ -16,6 +16,9 @@ Flaky tests fixed (leaked storage mocks in Midgatan, now `blockStorage()` and an
 ### 1H2 — `MatchArena` without dev code *(Completed)*
 Production components read no devtools: sessions pass `dev.present(live)` (state, turn, `canMove`, moves, error, notifications, plus `key` and `animate`) to the arena, and UI Lab previews and scrub substitute those inputs; notifications are a controlled feed (`useMatchNotifications`); sandbox options arrive as `unlimitedResources`/`buildingRules`/`boardPick` props; `?seed`/`?autoplay`/`?botDelay` via `useLocalMatchOverrides`; `src/devtools/scenarios/` → `previews/`; the architecture check blocks devtools imports from `src/components/`.
 
+### 1H2b — Devtools usability pass
+The owner found the panel hard to use (seat View/Control break the game flow, free-text action fields, tools of modules not in the match, Network has no effect locally, Scenarios mixes match states and UI Lab). Agreed design, tab by tab: **[docs/plans/track-1h-devtools-usability.md](./docs/plans/track-1h-devtools-usability.md)**. Before 1H3, so 1H3 translates the final panel.
+
 ### 1H3 — Player-facing text (i18n contract) for sandbox and devtools
 Creative mode shows sandbox actions to players, in their language. Today field labels fall back to schema keys, error codes show raw, devtools chrome is English-only, and Midgatan detects missing translations by comparing strings.
 1. Every player-visible string in sandbox data is `Text`: field labels (no raw keys), option labels, action descriptions. Error codes resolve as messages (`errors:<CODE>` + params) with a readable fallback.
@@ -36,7 +39,7 @@ E2E only for critical paths a human would otherwise check by hand (testing polic
 Adding a sixth flow means merging or retiring one first.
 
 ### After 1C — devtools polish (dev-only)
-Online seat names in the Table tab; empty resource-reserve fields in Rules; verify devtools on online matches and the Network tab's effect; panel UX ("much to work on", owner to direct).
+Online seat names in the Players tab; verify devtools on online matches beyond the Network tab.
 
 ---
 
