@@ -1,18 +1,48 @@
 import { html, nothing, type TemplateResult } from 'lit-html';
 import type { EditError, TabContext } from '../context.js';
-import { humanizeCode, MESSAGES } from '../messages.js';
+import { humanizeCode } from '../messages.js';
+
+/** An error code as text: `errors:<CODE>` with its params, else the humanized code. */
+export function codeText(
+	ctx: TabContext,
+	code: string,
+	params?: Record<string, unknown>,
+): string {
+	const values = Object.fromEntries(
+		Object.entries(params ?? {}).filter(
+			([, value]) => typeof value === 'string' || typeof value === 'number',
+		),
+	) as Record<string, string | number>;
+	return (
+		ctx.lookup({ ns: 'errors', key: code, params: values }) ??
+		humanizeCode(code)
+	);
+}
+
+/** Why a control can't be used (an availability code) as text. */
+export const reasonText = (ctx: TabContext, reason: string) =>
+	codeText(ctx, reason);
+
+/** A field's label for an action's error (`params.field` holds its key). */
+function fieldLabel(ctx: TabContext, actionId: string, key: string) {
+	const field = ctx.actions
+		.find((action) => action.id === actionId)
+		?.fields?.find((f) => f.key === key);
+	return field ? ctx.text(field.label) : key;
+}
 
 /** Readable text for an edit error: translated code, else a humanized one. */
 export function describeError(ctx: TabContext, error: EditError): string {
-	const translated = ctx.t(error.code);
-	const base =
-		translated === error.code ? humanizeCode(error.code) : translated;
+	const base = codeText(ctx, error.code, error.params);
 	const params = error.params ?? {};
 	const field = typeof params.field === 'string' ? params.field : undefined;
 	const issues = Array.isArray(params.issues)
 		? (params.issues as { message?: string; path?: string[] }[])
 		: [];
-	if (field) return `${base} · ${MESSAGES.invalidField(field)}`;
+	if (field)
+		return `${base} · ${ctx.msg('error.invalidField', {
+			field: fieldLabel(ctx, error.action, field),
+		})}`;
 	if (issues.length)
 		return `${base} · ${issues
 			.slice(0, 2)
@@ -75,8 +105,5 @@ export function section(
 /** Muted reason under a control that cannot be used right now. */
 export function reasonLine(ctx: TabContext, reason: true | string) {
 	if (reason === true) return nothing;
-	const text = ctx.t(reason);
-	return html`<div class="reason muted">
-		ⓘ ${text === reason ? humanizeCode(reason) : text}
-	</div>`;
+	return html`<div class="reason muted">ⓘ ${reasonText(ctx, reason)}</div>`;
 }

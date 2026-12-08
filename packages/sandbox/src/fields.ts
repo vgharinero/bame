@@ -23,14 +23,15 @@ export interface SandboxFieldContext {
 
 /**
  * One payload field: a core field builder result (`numberField()`,
- * `choiceField()`, `targetField()`, ...) optionally extended with a label,
- * default or `optional` flag. Validation and UI metadata come from one place.
+ * `choiceField()`, `targetField()`, ...) extended with a label and optionally
+ * a default or `optional` flag. Validation and UI metadata come from one place.
  */
 export type SandboxField = Partial<
 	Omit<SettingFieldMetadata, 'label' | 'scope'>
 > & {
 	schema: StandardSchema;
-	label?: Text;
+	/** Player-facing name (required: UIs never fall back to the field key). */
+	label: Text;
 	/** Used when the field is missing from the payload (validated by `schema`). */
 	default?: unknown;
 	/** The field may be omitted (and has no default). */
@@ -145,7 +146,7 @@ export function parsePayload(
 }
 
 /**
- * Describe fields as plain data (labels default to the field key). With a
+ * Describe fields as plain data. With a
  * view, match-dependent `choices` and `initial` values are resolved too.
  */
 export function describeFields(
@@ -167,7 +168,7 @@ export function describeFields(
 		const described: SandboxFieldDescriptor = {
 			...structuredClone(rest),
 			key,
-			label: label ?? key,
+			label,
 			type: field.type ?? 'unknown',
 			optional: Boolean(optional) && !Object.hasOwn(field, 'default'),
 		};

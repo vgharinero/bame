@@ -2,7 +2,7 @@ import { exportSnapshot, importSnapshot, runScenario } from '@bame/core/replay';
 import { html, nothing } from 'lit-html';
 import type { TabContext } from '../context.js';
 import type { AnyScenario } from '../host.js';
-import { MESSAGES } from '../messages.js';
+
 import { section } from './shared.js';
 
 function download(name: string, data: unknown) {
@@ -40,15 +40,17 @@ export function statesTab(ctx: TabContext) {
 		ctx.run(`scenario:${scenario.id}`, async () => {
 			if (!history || !view) return;
 			await history.loadMatch(runScenario(scenario, { id: view.id }));
-			ui.notice = MESSAGES.loaded(ctx.t(scenario.label));
+			ui.notice = ctx.msg('states.loaded', {
+				scenario: ctx.text(scenario.label),
+			});
 		});
 	const scenarios = host.scenarios
 		? section(
 				ctx,
 				{
 					key: 'states:scenarios',
-					title: 'Match scenarios',
-					hint: 'Load replaces the current match',
+					title: ctx.msg('states.scenarios'),
+					hint: ctx.msg('states.scenariosHint'),
 				},
 				() =>
 					list.length
@@ -57,25 +59,31 @@ export function statesTab(ctx: TabContext) {
 									(entry) =>
 										html`<li data-scenario=${entry.id}>
 											<span class="scenario-text">
-												<span>${ctx.t(entry.label)}</span>
+												<span>${ctx.text(entry.label)}</span>
 												${
 													entry.description
-														? html`<span class="muted">${ctx.t(entry.description)}</span>`
+														? html`<span class="muted">${ctx.text(entry.description)}</span>`
 														: nothing
 												}
 											</span>
 											<button
 												type="button"
 												?disabled=${!history || ctx.pending}
-												title=${history ? `Replace the match with “${ctx.t(entry.label)}”` : 'Needs a local match'}
+												title=${
+													history
+														? ctx.msg('states.replaceWith', {
+																scenario: ctx.text(entry.label),
+															})
+														: ctx.msg('states.needsLocal')
+												}
 												@click=${() => load(entry)}
 											>
-												Load
+												${ctx.msg('states.load')}
 											</button>
 										</li>`,
 								)}
 							</ul>`
-						: html`<div class="muted">No scenarios for this match.</div>`,
+						: html`<div class="muted">${ctx.msg('states.none')}</div>`,
 			)
 		: nothing;
 	const files = history
@@ -83,8 +91,8 @@ export function statesTab(ctx: TabContext) {
 				ctx,
 				{
 					key: 'states:files',
-					title: 'Save and load',
-					hint: 'Whole match as a JSON file',
+					title: ctx.msg('states.files'),
+					hint: ctx.msg('states.filesHint'),
 				},
 				() => html`<div class="row">
 					<button
@@ -100,12 +108,12 @@ export function statesTab(ctx: TabContext) {
 								);
 							})}
 					>
-						Export
+						${ctx.msg('states.export')}
 					</button>
 					<button
 						type="button"
 						?disabled=${ctx.pending}
-						title="Replace the match with a saved one"
+						title=${ctx.msg('states.importTitle')}
 						@click=${() =>
 							ctx.run('import', async () => {
 								const text = await pickFile();
@@ -115,12 +123,14 @@ export function statesTab(ctx: TabContext) {
 								ui.selected = null;
 								ui.notice =
 									result.via === 'replay'
-										? MESSAGES.importedReplay
-										: MESSAGES.importedRaw(String(result.error));
+										? ctx.msg('states.importedReplay')
+										: ctx.msg('states.importedRaw', {
+												error: String(result.error),
+											});
 								store.returnToLive();
 							})}
 					>
-						Import
+						${ctx.msg('states.import')}
 					</button>
 				</div>`,
 			)

@@ -7,7 +7,7 @@ Independent workstreams ready to pick up **one topic per fresh agent/run**. Each
 ## Track 1: Replay, `@bame/sandbox` & `@bame/devtools` (+ Midgatan sandbox and creative mode)
 **Goal:** Game-agnostic building blocks instead of Midgatan's bespoke sandbox: `extendGame` and replay/snapshot/scenario tools in `@bame/core`, a shippable `@bame/sandbox` (edits, pause, seats, plugins), a dev-only `@bame/devtools` (store, network simulation, `<bame-devtools>` panel), and on top of them Midgatan's player-facing **creative** mode.
 
-- **Phases 1A, 1B, 1H1, 1H2 and 1H2b — done.** State, decisions still in force, known gaps and testing notes: **[docs/plans/track-1-status.md](./docs/plans/track-1-status.md)**. Read it before any Track 1 work.
+- **Phases 1A, 1B, 1H1, 1H2, 1H2b and 1H3 — done.** State, decisions still in force, known gaps and testing notes: **[docs/plans/track-1-status.md](./docs/plans/track-1-status.md)**. Read it before any Track 1 work.
 - **Next, in this order, one session each.** Both repos, on `main`, no branches. Don't commit until the owner has validated the result. Each step ends with bame `pnpm build && pnpm check && pnpm typecheck && pnpm test` and Midgatan `pnpm check && pnpm test && pnpm build` passing, plus a short report of what to try in the app.
 
 ### 1H1 — Tests that catch real breakage *(Completed)*
@@ -19,12 +19,8 @@ Production components read no devtools: sessions pass `dev.present(live)` (state
 ### 1H2b — Devtools usability pass *(Completed)*
 Tabs Players / Edit / Rules / States / History / Inspect / UI Lab / Network (online only). "Played by" (You / Bot) is `sandbox.controlled`, every other seat is a bot, viewing a bot seat is read-only; Pause/Step in the header; Edit forms from field `choices`/`initial`/`subject` and action `group`/`submit`/`visible` (module tools hidden when the module is off); scenarios with descriptions, filtered by module; History diff; searchable Inspect tree; UI Lab reorganized (one-click states, no production/ticker previews). Details in the status doc.
 
-### 1H3 — Player-facing text (i18n contract) for sandbox and devtools
-Creative mode shows sandbox actions to players, in their language. Today some field labels still fall back to schema keys, untranslated error codes show humanized, devtools chrome is English-only (strings with parameters already in `element/messages.ts`), and Midgatan detects missing translations by comparing strings.
-1. Every player-visible string in sandbox data is `Text`: field labels (no raw keys), option labels, action descriptions. Error codes resolve as messages (`errors:<CODE>` + params) with a readable fallback.
-2. One translate contract for hosts: `translate(text, params?) => string | undefined` (`undefined` = missing, so fallbacks chain without string comparison).
-3. Devtools chrome through a catalog (`devtools` namespace): bame ships English, hosts add or override languages and pass `locale`; the panel follows the app language. Midgatan provides Spanish.
-4. Midgatan: devtools `translate` becomes one lookup over app + game + all installed module catalogs; remove the module-level caches and per-call translator creation in the devtools path.
+### 1H3 — Player-facing text (i18n contract) for sandbox and devtools *(Completed)*
+Sandbox field labels are required `Text` (no key fallback) and built-in actions are references into `sandboxMessages` (English); one contract `Translate = (text, params?) => string | undefined` (`createMessageLookup` in core); error codes resolve as `errors:<CODE>` with params, else humanized; the devtools panel text is the `devtools` catalog, hosts pass `locale` and `messages` and the panel follows the app language. Midgatan: one devtools lookup over app + game + every module catalog (no module-level caches), Spanish for the panel, sandbox built-ins, UI Lab and scenarios; `pnpm build` fails if devtools reach the production bundle. Details in the status doc.
 
 ### 1C — Creative mode: plan, then build
 Planning session with the owner first; output `docs/plans/track-1c-creative.md` (self-contained: decisions, API, steps, tests, verification), then implementation sessions.
@@ -121,7 +117,7 @@ Online seat names in the Players tab; verify devtools on online matches beyond t
 - **Type erasure in the sandbox:** 6 `as unknown as` casts and ~33 lint suppressions in `packages/sandbox/src`; reduce where the generic types allow.
 - **Devtools store:** network settings live in string-keyed `overrides` (`'network.latencyMs'`, named by `NETWORK_OVERRIDES`); consider a typed network slice.
 - **Dev-only match loading in core:** `matches.load`/`getFull` sit in the core matches service behind `allowMatchLoad`; consider a separate dev adapter.
-- **Midgatan i18n registry:** several i18next instances (global, per match provider, per rule kit) and `moduleTranslation()` creating a new instance per call; `mergeCatalogs` hardcodes `en`/`es`; Midgatan pipes bame's `resolveMessage` into i18next while bame's `createMessageResolver` goes unused. Target: one catalog registry (app + game + modules), a cached translator per (locale, catalog set), languages from `locale.ts`; decide i18next for React UI copy and bame's resolver for game content (server, canvas, bots) vs i18next everywhere.
+- **Midgatan i18n registry:** several i18next instances (global, per match provider, per rule kit, devtools) and `moduleTranslation()` (lobby) creating a new instance per call; error codes are bare keys spread over `base` and `engine` (devtools aliases them as `errors`; `gameError` doesn't use that namespace yet); `mergeCatalogs` hardcodes `en`/`es`; Midgatan pipes bame's `resolveMessage` into i18next while bame's `createMessageResolver` goes unused. Target: one catalog registry (app + game + modules), a cached translator per (locale, catalog set), languages from `locale.ts`; decide i18next for React UI copy and bame's resolver for game content (server, canvas, bots) vs i18next everywhere.
 - **Midgatan leftovers:** `src/game/sandbox/index.ts` is a one-function wrapper around `createSandbox`; ~40 CSS classes in `src/styles/{primitives,game-ui,lobby}.css` were unused before 1B (ask the owner before deleting).
 
 ---

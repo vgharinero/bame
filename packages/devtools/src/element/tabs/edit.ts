@@ -1,3 +1,4 @@
+import type { Text } from '@bame/core/patterns';
 import type {
 	SandboxActionDescriptor,
 	SandboxFieldDescriptor,
@@ -11,10 +12,16 @@ import {
 	isPickField,
 	payloadOf,
 } from '../forms.js';
-import { MESSAGES } from '../messages.js';
+
 import { reasonLine, section } from './shared.js';
 
 const JSON_DRAFT = '__json';
+
+/** A stable id for a `Text` (its key, namespaced): the same in every language. */
+const textKey = (text: Text) =>
+	typeof text === 'string'
+		? text
+		: `${text.ns ? `${text.ns}:` : ''}${text.key}`;
 
 export const isPickAction = (action: SandboxActionDescriptor) =>
 	Boolean(action.fields?.some(isPickField));
@@ -66,8 +73,10 @@ function actionRow(
 ) {
 	const available = ctx.availability(action.id);
 	const disabled = ctx.pending || available !== true;
-	const label = ctx.t(action.label);
-	const submitLabel = action.submit ? ctx.t(action.submit) : 'Apply';
+	const label = ctx.text(action.label);
+	const submitLabel = action.submit
+		? ctx.text(action.submit)
+		: ctx.msg('edit.apply');
 	if (isPickAction(action))
 		return html`<div class="action-row" data-action=${action.id}>
 				<span class="action-label">${label}</span>
@@ -78,7 +87,7 @@ function actionRow(
 					?disabled=${disabled}
 					@click=${() => ctx.store.pick(action.id)}
 				>
-					⌖ Pick
+					${ctx.msg('edit.pick')}
 				</button>
 			</div>
 			${reasonLine(ctx, available)}`;
@@ -109,8 +118,11 @@ function actionRow(
 		ctx.edit(action.id, payload, () => {
 			ctx.ui.touched[action.id]?.clear();
 			return subjectField && subject
-				? MESSAGES.doneFor(label, ctx.seatName(subject))
-				: MESSAGES.done(label);
+				? ctx.msg('feedback.doneFor', {
+						action: label,
+						player: ctx.seatName(subject),
+					})
+				: ctx.msg('feedback.done', { action: label });
 		});
 	};
 	const wide =
@@ -120,7 +132,7 @@ function actionRow(
 			? html`<textarea
 					class="mono"
 					rows="3"
-					aria-label=${`${label} payload`}
+					aria-label=${ctx.msg('edit.payload', { action: label })}
 					?disabled=${disabled}
 					.value=${live(String(draft[JSON_DRAFT] ?? ''))}
 					@input=${(e: Event) => {
@@ -138,7 +150,7 @@ function actionRow(
 					);
 					return fields.length > 1 && field.type !== 'counts'
 						? html`<label class="inline" for=${id}
-								><span class="muted">${ctx.t(field.label)}</span>${control}</label
+								><span class="muted">${ctx.text(field.label)}</span>${control}</label
 							>`
 						: control;
 				});
@@ -146,7 +158,7 @@ function actionRow(
 			class=${`action-row${wide ? ' wide' : ''}`}
 			data-action=${action.id}
 			aria-label=${label}
-			title=${action.description ? ctx.t(action.description) : nothing}
+			title=${action.description ? ctx.text(action.description) : nothing}
 			@submit=${(e: Event) => {
 				e.preventDefault();
 				submit();
@@ -163,25 +175,35 @@ function actionRow(
 
 export function editTab(ctx: TabContext) {
 	const { view } = ctx;
-	if (!view) return html`<div class="empty">Waiting for the match…</div>`;
+	if (!view)
+		return html`<div class="empty">${ctx.msg('panel.waitingMatch')}</div>`;
 	// Built-in `sandbox:*` actions have their own controls (Players, header, Rules).
 	const actions = ctx.actions.filter((action) => action.plugin !== null);
 	if (actions.length === 0)
-		return html`<div class="empty">No edits for this match.</div>`;
+		return html`<div class="empty">${ctx.msg('edit.none')}</div>`;
 	const subject = editSubject(ctx);
 	const usesSubject = actions.some((a) => a.fields?.some(isSubjectField));
-	const groups = new Map<string, SandboxActionDescriptor[]>();
+	// Grouped by the untranslated group, so open sections survive a language change.
+	const groups = new Map<
+		string,
+		{ title: string; actions: SandboxActionDescriptor[] }
+	>();
 	for (const action of actions) {
-		const group = action.group
-			? ctx.t(action.group)
+		const key = action.group
+			? textKey(action.group)
 			: (action.plugin ?? 'sandbox');
-		groups.set(group, [...(groups.get(group) ?? []), action]);
+		const group = groups.get(key) ?? {
+			title: action.group ? ctx.text(action.group) : ctx.msg('edit.otherGroup'),
+			actions: [],
+		};
+		group.actions.push(action);
+		groups.set(key, group);
 	}
 	return html`${
 		usesSubject
 			? html`<div class="row subject">
 					<label class="field" for="bd-subject"
-						><span class="label">Player</span></label
+						><span class="label">${ctx.msg('edit.player')}</span></label
 					>
 					<select
 						id="bd-subject"
@@ -197,20 +219,20 @@ export function editTab(ctx: TabContext) {
 								</option>`,
 						)}
 					</select>
-					<span class="muted">default: current player</span>
+					<span class="muted">${ctx.msg('edit.playerHint')}</span>
 				</div>`
 			: nothing
 	}
-		${[...groups].map(([group, list], index) =>
+		${[...groups].map(([key, group], index) =>
 			section(
 				ctx,
 				{
-					key: `edit:${group}`,
-					title: group,
+					key: `edit:${key}`,
+					title: group.title,
 					collapsible: true,
 					open: index < 2,
 				},
-				() => list.map((action) => actionRow(ctx, action, subject)),
+				() => group.actions.map((action) => actionRow(ctx, action, subject)),
 			),
 		)}`;
 }

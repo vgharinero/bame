@@ -2,8 +2,7 @@ import { html, nothing } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { NETWORK_OVERRIDES } from '../../network.js';
 import type { TabContext } from '../context.js';
-import { MESSAGES } from '../messages.js';
-import { section } from './shared.js';
+import { reasonText, section } from './shared.js';
 
 const isUrl = (value: string) => /^(https?:|data:|blob:|\/)/.test(value);
 
@@ -56,7 +55,7 @@ export function setPlayedBy(ctx: TabContext, id: string, you: boolean) {
 			}
 		}
 		const name = ctx.seatName(id);
-		return you ? MESSAGES.nowPlayedByYou(name) : MESSAGES.nowPlayedByBot(name);
+		return ctx.msg(you ? 'players.nowYou' : 'players.nowBot', { seat: name });
 	});
 }
 
@@ -64,7 +63,9 @@ function playedBy(ctx: TabContext, id: string) {
 	const { sandbox } = ctx;
 	const seat = ctx.host.view.seat?.(id);
 	if (!sandbox)
-		return html`<span class="muted">${seat?.bot ? '🤖 Bot' : 'Human'}</span>`;
+		return html`<span class="muted"
+			>${ctx.msg(seat?.bot ? 'players.botSeat' : 'players.humanSeat')}</span
+		>`;
 	const you = sandbox.controlled.includes(id);
 	const check = ctx.availability('sandbox:control');
 	const disabled = ctx.pending || check !== true;
@@ -72,8 +73,8 @@ function playedBy(ctx: TabContext, id: string) {
 	return html`<span
 		class="segmented"
 		role="group"
-		aria-label=${MESSAGES.playedBy(name)}
-		title=${check === true ? MESSAGES.playedBy(name) : check}
+		aria-label=${ctx.msg('players.whoPlays', { seat: name })}
+		title=${check === true ? ctx.msg('players.whoPlays', { seat: name }) : reasonText(ctx, check)}
 	>
 		<button
 			type="button"
@@ -82,7 +83,7 @@ function playedBy(ctx: TabContext, id: string) {
 			?disabled=${disabled}
 			@click=${() => you && setPlayedBy(ctx, id, false)}
 		>
-			Bot
+			${ctx.msg('players.bot')}
 		</button>
 		<button
 			type="button"
@@ -91,7 +92,7 @@ function playedBy(ctx: TabContext, id: string) {
 			?disabled=${disabled}
 			@click=${() => !you && setPlayedBy(ctx, id, true)}
 		>
-			You
+			${ctx.msg('players.you')}
 		</button>
 	</span>`;
 }
@@ -105,19 +106,19 @@ function turnCell(ctx: TabContext, id: string) {
 	const viewer = host.view.playerId();
 	if (waiting.includes(id)) {
 		if (yours && viewer !== id && host.view.setPlayerId)
-			return html`<span class="waiting yours">… yours</span>
+			return html`<span class="waiting yours">${ctx.msg('players.yours')}</span>
 				<button
 					type="button"
 					class="switch-view"
-					title=${MESSAGES.viewSeat(ctx.seatName(id))}
+					title=${ctx.msg('players.viewSeat', { seat: ctx.seatName(id) })}
 					@click=${() => host.view.setPlayerId?.(id)}
 				>
-					👁 Switch
+					${ctx.msg('players.switch')}
 				</button>`;
-		return html`<span class="waiting">… waiting</span>`;
+		return html`<span class="waiting">${ctx.msg('players.waiting')}</span>`;
 	}
 	if (!waiting.length && view.turn.currentPlayerId === id)
-		return html`<span class="now">▶ now</span>`;
+		return html`<span class="now">${ctx.msg('players.now')}</span>`;
 	if (!sandbox) return nothing;
 	const check = ctx.availability('sandbox:takeTurn');
 	const name = ctx.seatName(id);
@@ -125,21 +126,22 @@ function turnCell(ctx: TabContext, id: string) {
 		type="button"
 		class="give-turn"
 		?disabled=${ctx.pending || check !== true}
-		title=${check === true ? MESSAGES.giveTurn(name) : check}
+		title=${check === true ? ctx.msg('players.giveTurnTitle', { seat: name }) : reasonText(ctx, check)}
 		@click=${() =>
 			ctx.edit('sandbox:takeTurn', { playerId: id, control: false }, () => {
 				// You act for the seats you play: follow the turn there.
 				if (sandbox.controlled.includes(id)) host.view.setPlayerId?.(id);
-				return MESSAGES.turnGiven(name);
+				return ctx.msg('players.turnGiven', { seat: name });
 			})}
 	>
-		Give turn
+		${ctx.msg('players.giveTurn')}
 	</button>`;
 }
 
 export function playersTab(ctx: TabContext) {
 	const { view, sandbox, host } = ctx;
-	if (!view) return html`<div class="empty">Waiting for the match…</div>`;
+	if (!view)
+		return html`<div class="empty">${ctx.msg('panel.waitingMatch')}</div>`;
 	const viewer = host.view.playerId();
 	const overrides = ctx.snapshot.overrides;
 	const acting = actingSeats(ctx);
@@ -161,8 +163,8 @@ export function playersTab(ctx: TabContext) {
 					<input
 						type="radio"
 						name="bd-view"
-						aria-label=${MESSAGES.viewSeat(name)}
-						title=${MESSAGES.viewSeat(name)}
+						aria-label=${ctx.msg('players.viewSeat', { seat: name })}
+						title=${ctx.msg('players.viewSeat', { seat: name })}
 						.checked=${viewer === id}
 						?disabled=${!host.view.setPlayerId}
 						@change=${() => host.view.setPlayerId?.(id)}
@@ -175,7 +177,7 @@ export function playersTab(ctx: TabContext) {
 						${
 							typeof presence === 'string'
 								? html`<span class="presence" data-status=${presence}
-										>${presence}</span
+										>${ctx.msg(`network.status.${presence as 'online' | 'away' | 'offline'}`)}</span
 									>`
 								: nothing
 						}
@@ -188,24 +190,27 @@ export function playersTab(ctx: TabContext) {
 	);
 	const viewing =
 		viewer === null
-			? MESSAGES.viewingNobody
-			: !sandbox || sandbox.controlled.includes(viewer)
-				? MESSAGES.viewingYou(ctx.seatName(viewer))
-				: MESSAGES.viewingBot(ctx.seatName(viewer));
+			? ctx.msg('players.viewingNobody')
+			: ctx.msg(
+					!sandbox || sandbox.controlled.includes(viewer)
+						? 'players.viewingYou'
+						: 'players.viewingBot',
+					{ seat: ctx.seatName(viewer) },
+				);
 	return section(
 		ctx,
 		{
 			key: 'players:seats',
-			title: 'Seats',
-			hint: sandbox ? 'You act for “You” seats · 👁 picks the view' : undefined,
+			title: ctx.msg('players.seats'),
+			hint: sandbox ? ctx.msg('players.seatsHint') : undefined,
 		},
 		() => html`<table class="seats">
 				<thead>
 					<tr>
-						<th class="center" title="Seat the game shows">👁</th>
-						<th>Seat</th>
-						<th>Played by</th>
-						<th>Turn</th>
+						<th class="center" title=${ctx.msg('players.viewColumn')}>👁</th>
+						<th>${ctx.msg('players.seat')}</th>
+						<th>${ctx.msg('players.playedBy')}</th>
+						<th>${ctx.msg('players.turn')}</th>
 					</tr>
 				</thead>
 				<tbody>

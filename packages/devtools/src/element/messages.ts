@@ -1,36 +1,209 @@
+import type {
+	MessageCatalogDictionary,
+	MessageCatalogs,
+	MessageValue,
+	Text,
+} from '@bame/core/patterns';
+import { isMessageReference } from '@bame/core/patterns';
+
 /**
- * Panel strings with parameters, in one place so the i18n pass (Track 1H3)
- * can turn them into catalog entries. Plain labels stay inline in templates.
+ * English text of the devtools panel (`devtools` namespace). Hosts add other
+ * languages or override entries through `DevtoolsHost.messages`, e.g.
+ * `{ es: { devtools: { 'tab.players': 'Jugadores', ... } } }`. Parameters are
+ * `{name}` placeholders.
  */
-export const MESSAGES = {
-	done: (action: string) => `✓ ${action}`,
-	doneFor: (action: string, player: string) => `✓ ${action} · ${player}`,
-	viewingYou: (seat: string) => `Viewing ${seat} · you act as ${seat}`,
-	viewingBot: (seat: string) =>
-		`Viewing ${seat} · read-only (a bot plays this seat)`,
-	viewingNobody: 'Nobody viewed',
-	playedBy: (seat: string) => `Who plays ${seat}`,
-	nowPlayedByYou: (seat: string) => `${seat} is now played by you`,
-	nowPlayedByBot: (seat: string) => `${seat} is now played by a bot`,
-	viewSeat: (seat: string) => `View as ${seat}`,
-	giveTurn: (seat: string) => `End the turn and give it to ${seat}`,
-	turnGiven: (seat: string) => `Turn given to ${seat}`,
-	forked: (step: number) => `Forked at #${step}`,
-	loaded: (scenario: string) => `Loaded “${scenario}”`,
-	importedReplay: 'Imported (replayed from the log)',
-	importedRaw: (error: string) => `Imported from raw state: ${error}`,
-	replayOk: 'Replay consistent ✓',
-	replayDiverged: (step: number, detail: string) =>
-		`Replay diverged at #${step}: ${detail}`,
-	diffTitle: (from: number, to: number) => `What changed #${from} → #${to}`,
-	moreDiffs: (count: number) => `… ${count} more`,
-	moves: (count: number) => `${count} moves`,
-	stepBudget: (count: number) => `step budget ${count}`,
-	copied: (what: string) => `Copied ${what}`,
-	matches: (count: number) => `${count} matches`,
-	invalidField: (field: string) => `Invalid value: ${field}`,
-	unavailable: 'Not available now',
+const en = {
+	'panel.label': 'Bame devtools',
+	'panel.tabs': 'Devtools tabs',
+	'panel.taller': 'Taller panel',
+	'panel.shorter': 'Shorter panel',
+	'panel.toggleHeight': 'Toggle panel height',
+	'panel.minimizeTitle': 'Minimize (Shift+D)',
+	'panel.minimize': 'Minimize devtools',
+	'panel.waitingMatch': 'Waiting for the match…',
+	'tab.players': 'Players',
+	'tab.edit': 'Edit',
+	'tab.rules': 'Rules',
+	'tab.states': 'States',
+	'tab.history': 'History',
+	'tab.inspect': 'Inspect',
+	'tab.lab': 'UI Lab',
+	'tab.network': 'Network',
+	'context.turn': 'turn {number}',
+	'context.waiting': 'waiting {seats}',
+	'context.current': '▶ {seat}',
+	'status.finished': 'finished',
+	'pill.open': 'Open Bame devtools (Shift+D)',
+	'pill.openTitle': 'Open devtools (Shift+D) — drag to move',
+	'pill.paused': 'Bots paused',
+	'pill.stepBudget': 'Step budget',
+	'pill.step': 'step {count}',
+	'pill.offline': 'Simulated offline',
+	'pill.offlineBadge': 'offline',
+	'pill.overrideOne': '1 active override — click to reset',
+	'pill.overrides': '{count} active overrides — click to reset',
+	'pill.resetOverrides': 'Reset {count} devtools overrides',
+	'pause.title': 'Pause every seat a bot plays',
+	'pause.pause': '⏸ Pause bots',
+	'pause.resume': '▶ Resume bots',
+	'pause.paused': 'Bots paused',
+	'pause.resumed': 'Bots resumed',
+	'step.button': 'Step 1',
+	'step.title': 'Let one paused seat make a single move',
+	'step.needsPause': 'Pause the bots first',
+	'step.allowed': 'One move allowed',
+	'step.budget': 'step budget {count}',
+	'pick.hint': '— click the board',
+	'pick.done': 'Done',
+	'pick.cancel': 'Cancel (Esc)',
+	'pick.esc': 'Esc',
+	'scrub.label': 'Timeline scrubber',
+	'scrub.previous': 'Previous step',
+	'scrub.next': 'Next step',
+	'scrub.pause': 'Pause playback',
+	'scrub.play': 'Play',
+	'scrub.step': 'Timeline step',
+	'scrub.forkTitle': 'Replace the match with its history up to this step',
+	'scrub.fork': 'Fork',
+	'scrub.live': 'Live',
+	'scrub.close': 'Close timeline',
+	'feedback.done': '✓ {action}',
+	'feedback.doneFor': '✓ {action} · {player}',
+	'error.invalidField': 'Invalid value: {field}',
+	'players.seats': 'Seats',
+	'players.seatsHint': 'You act for “You” seats · 👁 picks the view',
+	'players.viewColumn': 'Seat the game shows',
+	'players.seat': 'Seat',
+	'players.playedBy': 'Played by',
+	'players.turn': 'Turn',
+	'players.botSeat': '🤖 Bot',
+	'players.humanSeat': 'Human',
+	'players.bot': 'Bot',
+	'players.you': 'You',
+	'players.yours': '… yours',
+	'players.switch': '👁 Switch',
+	'players.waiting': '… waiting',
+	'players.now': '▶ now',
+	'players.giveTurn': 'Give turn',
+	'players.viewingYou': 'Viewing {seat} · you act as {seat}',
+	'players.viewingBot': 'Viewing {seat} · read-only (a bot plays this seat)',
+	'players.viewingNobody': 'Nobody viewed',
+	'players.whoPlays': 'Who plays {seat}',
+	'players.nowYou': '{seat} is now played by you',
+	'players.nowBot': '{seat} is now played by a bot',
+	'players.viewSeat': 'View as {seat}',
+	'players.giveTurnTitle': 'End the turn and give it to {seat}',
+	'players.turnGiven': 'Turn given to {seat}',
+	'edit.apply': 'Apply',
+	'edit.pick': '⌖ Pick',
+	'edit.payload': '{action} payload',
+	'edit.none': 'No edits for this match.',
+	'edit.player': 'Player',
+	'edit.playerHint': 'default: current player',
+	'edit.otherGroup': 'Other',
+	'rules.sandbox': 'Sandbox rules',
+	'rules.sandboxHint': 'Off by default: the game’s own rules',
+	'rules.game': 'Game settings',
+	'rules.set': 'Set',
+	'states.scenarios': 'Match scenarios',
+	'states.scenariosHint': 'Load replaces the current match',
+	'states.replaceWith': 'Replace the match with “{scenario}”',
+	'states.needsLocal': 'Needs a local match',
+	'states.load': 'Load',
+	'states.loaded': 'Loaded “{scenario}”',
+	'states.none': 'No scenarios for this match.',
+	'states.files': 'Save and load',
+	'states.filesHint': 'Whole match as a JSON file',
+	'states.export': 'Export',
+	'states.importTitle': 'Replace the match with a saved one',
+	'states.import': 'Import',
+	'states.importedReplay': 'Imported (replayed from the log)',
+	'states.importedRaw': 'Imported from raw state: {error}',
+	'history.loading': 'Loading history…',
+	'history.setup': 'setup',
+	'history.now': 'now',
+	'history.steps': 'Steps',
+	'history.stepsHint': '{count} moves · click to scrub',
+	'history.forkTitle':
+		'Replace the match with its history up to the selected step',
+	'history.fork': 'Fork here',
+	'history.forked': 'Forked at #{step}',
+	'history.checkTitle':
+		'Replay the history twice and compare with the stored match',
+	'history.check': 'Replay check',
+	'history.replayOk': 'Replay consistent ✓',
+	'history.replayDiverged': 'Replay diverged at #{step}: {detail}',
+	'history.diff': 'What changed #{from} → #{to}',
+	'history.noChange': 'No state change',
+	'history.moreDiffs': '… {count} more',
+	'inspect.search': 'Search keys and values…',
+	'inspect.searchLabel': 'Search state',
+	'inspect.live': 'live',
+	'inspect.step': 'step #{step}',
+	'inspect.changed': 'changed',
+	'inspect.matches': '{count} matches',
+	'inspect.copyPath': 'Copy path',
+	'inspect.copyValue': 'Copy value',
+	'inspect.copied': 'Copied {what}',
+	'network.latency': 'Latency',
+	'network.ms': '{ms} ms',
+	'network.failNext': 'Fail next',
+	'network.saves': 'saves',
+	'network.offline': 'Offline',
+	'network.presence': 'Presence',
+	'network.presenceOf': 'Presence of {seat}',
+	'network.real': 'real',
+	'network.status.online': 'online',
+	'network.status.away': 'away',
+	'network.status.offline': 'offline',
+	'network.reset': 'Reset network',
+	'form.all': 'All',
+	'form.allTo': 'All to',
+	'form.me': '(me)',
+	'form.json': 'JSON',
 } as const;
+
+export type DevtoolsMessageKey = keyof typeof en;
+
+/** The panel's own text, in English (the fallback for every other language). */
+export const devtoolsMessages = {
+	en: { devtools: en },
+} satisfies MessageCatalogs;
+
+/** Merge catalogs per locale and namespace; later sources win per key. */
+export function mergeMessageCatalogs(
+	...sources: (MessageCatalogs | undefined)[]
+): MessageCatalogs {
+	const out: MessageCatalogs = {};
+	for (const source of sources)
+		for (const [locale, namespaces] of Object.entries(source ?? {})) {
+			out[locale] ??= {};
+			const target = out[locale];
+			for (const [ns, dictionary] of Object.entries(namespaces))
+				target[ns] = {
+					...target[ns],
+					...dictionary,
+				} as MessageCatalogDictionary;
+		}
+	return out;
+}
+
+/** Replace `{ playerId }` parameters (also nested) with seat names. */
+export function nameSeats(text: Text, name: (id: string) => string): Text {
+	if (!isMessageReference(text) || !text.params) return text;
+	const value = (param: MessageValue): MessageValue => {
+		if (Array.isArray(param)) return param.map(value);
+		if (typeof param !== 'object' || param === null) return param;
+		if ('playerId' in param) return name(param.playerId);
+		return nameSeats(param, name) as MessageValue;
+	};
+	return {
+		...text,
+		params: Object.fromEntries(
+			Object.entries(text.params).map(([k, v]) => [k, value(v)]),
+		),
+	};
+}
 
 /** `'INVALID_AMOUNT'` → `'Invalid amount'` (readable fallback for untranslated codes). */
 export function humanizeCode(code: string): string {

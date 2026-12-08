@@ -136,23 +136,29 @@ export interface CreateMessageResolverOptions {
 }
 
 /**
- * Zero-dependency message resolver for `{ locale -> { namespace -> dictionary } }`
- * catalogs supporting `ns:key` prefixes, nested dot keys, and `{param}` / `{{param}}` interpolation.
+ * Resolve player-facing text; `undefined` means there is no translation, so
+ * callers chain their own fallbacks without comparing strings.
  */
-export function createMessageResolver(
+export type Translate = (
+	text: Text,
+	params?: Record<string, MessageValue>,
+) => string | undefined;
+
+type CatalogFinder = (
+	rawKey: string,
+	params: Record<string, string | number>,
+	ns?: string | readonly string[],
+) => string | undefined;
+
+function catalogFinder(
 	catalogs: MessageCatalogs,
 	options: CreateMessageResolverOptions,
-): (value: Text, params?: Record<string, MessageValue>) => string {
+): CatalogFinder {
 	const defaultNamespaces = options.namespaces ?? [];
 	const locales = options.fallbackLocale
 		? [options.locale, options.fallbackLocale]
 		: [options.locale];
-
-	const translate = (
-		rawKey: string,
-		params: Record<string, string | number>,
-		ns?: string | readonly string[],
-	): string => {
+	return (rawKey, params, ns) => {
 		let explicitNs: string | undefined;
 		let key = rawKey;
 		const colonIndex = rawKey.indexOf(':');
@@ -178,14 +184,46 @@ export function createMessageResolver(
 				}
 			}
 		}
-		return rawKey;
+		return undefined;
 	};
+}
 
-	return (value, params) =>
-		resolveMessage(value, {
-			translate,
+/**
+ * Like `createMessageResolver`, but a missing top-level key returns
+ * `undefined`. Nested references that miss render their key.
+ */
+export function createMessageLookup(
+	catalogs: MessageCatalogs,
+	options: CreateMessageResolverOptions,
+): Translate {
+	const find = catalogFinder(catalogs, options);
+	return (value, params) => {
+		// Nested references resolve first; the last lookup is the top-level one.
+		let missing = false;
+		const out = resolveMessage(value, {
+			translate: (key, values, ns) => {
+				const hit = find(key, values, ns);
+				missing = hit === undefined;
+				return hit ?? key;
+			},
 			params,
-			namespaces: defaultNamespaces,
+			namespaces: options.namespaces ?? [],
 			playerName: options.playerName,
 		});
+		return missing ? undefined : out;
+	};
+}
+
+/**
+ * Zero-dependency message resolver for `{ locale -> { namespace -> dictionary } }`
+ * catalogs supporting `ns:key` prefixes, nested dot keys, and `{param}` / `{{param}}` interpolation.
+ * Missing keys render as the key (see `createMessageLookup`).
+ */
+export function createMessageResolver(
+	catalogs: MessageCatalogs,
+	options: CreateMessageResolverOptions,
+): (value: Text, params?: Record<string, MessageValue>) => string {
+	const lookup = createMessageLookup(catalogs, options);
+	return (value, params) =>
+		lookup(value, params) ?? toMessageReference(value).key;
 }

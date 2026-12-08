@@ -13,3 +13,4 @@ export {
 	type SandboxOptionDescriptor,
 	type SandboxPluginCompatibility,
 } from './game.js';
+export * from './messages.js';

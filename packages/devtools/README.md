@@ -64,7 +64,9 @@ const host: DevtoolsHost = {
   history: runtimeHistory(sandboxGame, runtime.matches, matchId),                   // History, Inspect; runtime from createBame({ allowMatchLoad: true })
   network: true,                                  // Network: only for online matches (the runtime is wrapped with withNetworkSimulation)
   scenarios: (players) => myScenarios(players),   // States: defineScenario(...) results for these seats (their `description` is shown)
-  translate: (label) => t(label),
+  translate: (text, params) => lookup(text, params), // player text; return undefined when missing
+  locale: 'es',                                   // panel language (default 'en', also the fallback)
+  messages: { es: { devtools: panelEs } },        // add or override languages (see below)
 };
 const devtools = mountDevtools({ store: ui, host });
 devtools.setHost(nextHost); // new match, same panel state
@@ -84,11 +86,17 @@ Tabs appear only for the capabilities the host provides (or the slots you fill):
 
 Pause and Step sit in the panel header; the result of the last action (or its readable error) is one feedback line at the bottom. Light-DOM children with `slot="rules"` or `slot="lab"` render inside those tabs and get the panel's look: plain `button` (`primary`, `ghost`, `active`), `input`, `select`, `textarea`, `fieldset`/`legend`, `details`/`summary`, `h3`, `p` and the helper classes `row`, `grid`, `group`, `button-list`, `hint`, `field`/`label`, `check`, `muted`, `mono`, `notice` and `error` are styled for you, so game tools need little or no CSS of their own. `Shift+D` toggles the panel; `Esc` cancels a pick or scrub.
 
+### Text and languages
+
+The panel's own text is the `devtools` catalog (`devtoolsMessages`, English; keys typed as `DevtoolsMessageKey`). `@bame/sandbox` ships the English of its built-in actions and error codes (`sandboxMessages`: `sandbox` and `errors` namespaces). Hosts pass `locale` and add or override any of them through `messages` (`{ [locale]: { [namespace]: { key: 'text with {param}' } } }`); a missing key falls back to English per key. `useDevtools` re-renders the panel when `locale` or `messages` change, so it can follow the app language.
+
+Player-facing text (`Text`: sandbox labels, choices, groups, scenarios) and error codes (`{ ns: 'errors', key: CODE, params }`) go through one chain: the host's `translate(text, params?)`, then the bundled catalogs, then the key (error codes: humanized, `INVALID_AMOUNT` → `Invalid amount`). `translate` returns `undefined` when it has no translation, so nothing compares strings; `{ playerId }` parameters arrive as seat names. Errors with `params.field` name the field by its label.
+
 While scrubbing, the store's `timeline.preview` holds the projected view of the scrubbed step for the viewer; render it instead of the live view. While picking, call `resolvePick({ game, view, activeTool, edit, endPick })` to learn which board target to make clickable.
 
 ## React (`@bame/devtools/react`)
 
-`useDevtools` does the wiring above for a React match (React is an optional peer dependency). Capabilities (`sandbox`, `history`, `scenarios`, `translate`) have the same shapes as in `DevtoolsHost`:
+`useDevtools` does the wiring above for a React match (React is an optional peer dependency). Capabilities (`sandbox`, `history`, `scenarios`, `translate`, `locale`, `messages`) have the same shapes as in `DevtoolsHost`:
 
 ```tsx
 import { useDevtools } from '@bame/devtools/react';

@@ -15,7 +15,7 @@ export function networkTab(ctx: TabContext) {
 	const set = (key: string, value: unknown) => store.setOverride(key, value);
 	const players = ctx.view?.players ?? [];
 	return html`<div class="grid">
-			<label class="field" for="bd-latency"><span class="label">Latency</span></label>
+			<label class="field" for="bd-latency"><span class="label">${ctx.msg('network.latency')}</span></label>
 			<span class="row">
 				<input
 					id="bd-latency"
@@ -29,9 +29,9 @@ export function networkTab(ctx: TabContext) {
 						set(NETWORK_OVERRIDES.latencyMs, ms > 0 ? ms : undefined);
 					}}
 				/>
-				<span class="mono">${latency} ms</span>
+				<span class="mono">${ctx.msg('network.ms', { ms: latency })}</span>
 			</span>
-			<label class="field" for="bd-fail"><span class="label">Fail next</span></label>
+			<label class="field" for="bd-fail"><span class="label">${ctx.msg('network.failNext')}</span></label>
 			<span class="row">
 				<input
 					id="bd-fail"
@@ -44,9 +44,9 @@ export function networkTab(ctx: TabContext) {
 						set(NETWORK_OVERRIDES.failNext, n > 0 ? n : undefined);
 					}}
 				/>
-				<span class="muted">saves</span>
+				<span class="muted">${ctx.msg('network.saves')}</span>
 			</span>
-			<label class="field" for="bd-offline"><span class="label">Offline</span></label>
+			<label class="field" for="bd-offline"><span class="label">${ctx.msg('network.offline')}</span></label>
 			<input
 				id="bd-offline"
 				type="checkbox"
@@ -60,7 +60,7 @@ export function networkTab(ctx: TabContext) {
 			/>
 		</div>
 		<section class="group">
-			<h3>presence</h3>
+			<h3>${ctx.msg('network.presence')}</h3>
 			${players.map(({ id }) => {
 				const key = `${NETWORK_OVERRIDES.presencePrefix}${id}`;
 				const value = overrides[key];
@@ -68,17 +68,19 @@ export function networkTab(ctx: TabContext) {
 					<span class="name">${ctx.seatName(id)}</span>
 					<span class="spacer"></span>
 					<select
-						aria-label=${`Presence of ${ctx.seatName(id)}`}
+						aria-label=${ctx.msg('network.presenceOf', { seat: ctx.seatName(id) })}
 						@change=${(e: Event) => {
 							const v = (e.currentTarget as HTMLSelectElement).value;
 							set(key, v === '' ? undefined : v);
 						}}
 					>
-						<option value="" ?selected=${value === undefined}>real</option>
+						<option value="" ?selected=${value === undefined}>
+							${ctx.msg('network.real')}
+						</option>
 						${PRESENCE.map(
 							(status) =>
 								html`<option value=${status} ?selected=${value === status}>
-									${status}
+									${ctx.msg(`network.status.${status}`)}
 								</option>`,
 						)}
 					</select>
@@ -91,7 +93,7 @@ export function networkTab(ctx: TabContext) {
 				?disabled=${Object.keys(overrides).length === 0}
 				@click=${() => store.resetOverrides()}
 			>
-				Reset network
+				${ctx.msg('network.reset')}
 			</button>
 		</div>`;
 }

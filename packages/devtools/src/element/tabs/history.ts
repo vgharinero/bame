@@ -1,7 +1,7 @@
 import { checkReplayConsistency } from '@bame/core/testing';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import type { TabContext } from '../context.js';
-import { MESSAGES } from '../messages.js';
+
 import { section } from './shared.js';
 
 /** Most recent steps listed; older ones stay reachable through the scrub bar. */
@@ -29,7 +29,7 @@ export function fork(ctx: TabContext, step: number) {
 	ctx.run('fork', async () => {
 		await history.loadMatch(loaded.timeline.fork(step));
 		ctx.ui.selected = null;
-		ctx.ui.notice = MESSAGES.forked(step);
+		ctx.ui.notice = ctx.msg('history.forked', { step });
 		ctx.store.returnToLive();
 	});
 }
@@ -38,7 +38,8 @@ export function historyTab(ctx: TabContext) {
 	const history = ctx.host.history;
 	const loaded = ctx.timeline;
 	if (!history) return nothing;
-	if (!loaded) return html`<div class="empty">Loading history…</div>`;
+	if (!loaded)
+		return html`<div class="empty">${ctx.msg('history.loading')}</div>`;
 	const { match, timeline } = loaded;
 	const { store, ui } = ctx;
 	const length = timeline.length;
@@ -65,9 +66,9 @@ export function historyTab(ctx: TabContext) {
 						? html`<span>${ctx.seatName(record.playerId)}</span>
 								<span class="mono">${record.move}</span>
 								<span class="mono muted">${record.args.map(short).join(' ')}</span>`
-						: html`<span class="muted">setup</span>`
+						: html`<span class="muted">${ctx.msg('history.setup')}</span>`
 				}
-				${step === length ? html`<span class="now">now</span>` : nothing}
+				${step === length ? html`<span class="now">${ctx.msg('history.now')}</span>` : nothing}
 				${
 					broken.has(step)
 						? html`<span class="waiting" title=${broken.get(step) ?? ''}>⚠</span>`
@@ -84,8 +85,8 @@ export function historyTab(ctx: TabContext) {
 		ctx,
 		{
 			key: 'history:steps',
-			title: 'Steps',
-			hint: `${MESSAGES.moves(length)} · click to scrub`,
+			title: ctx.msg('history.steps'),
+			hint: ctx.msg('history.stepsHint', { count: length }),
 		},
 		() => html`<ol class="steps">
 				${rows}
@@ -94,32 +95,33 @@ export function historyTab(ctx: TabContext) {
 				<button
 					type="button"
 					class="primary"
-					title="Replace the match with its history up to the selected step"
+					title=${ctx.msg('history.forkTitle')}
 					?disabled=${selected === null || selected === length || ctx.pending}
 					@click=${() => fork(ctx, selected ?? length)}
 				>
-					Fork here
+					${ctx.msg('history.fork')}
 				</button>
 				<span class="spacer"></span>
 				<button
 					type="button"
-					title="Replay the history twice and compare with the stored match"
+					title=${ctx.msg('history.checkTitle')}
 					@click=${() =>
 						ctx.run('check', async () => {
 							const report = checkReplayConsistency(history.game, match);
 							ui.notice = report.ok
-								? MESSAGES.replayOk
-								: MESSAGES.replayDiverged(
-										report.step ?? 0,
-										report.error ??
+								? ctx.msg('history.replayOk')
+								: ctx.msg('history.replayDiverged', {
+										step: report.step ?? 0,
+										detail:
+											report.error ??
 											report.diff
 												.slice(0, 3)
 												.map((d) => d.path.join('.'))
 												.join(', '),
-									);
+									});
 						})}
 				>
-					Replay check
+					${ctx.msg('history.check')}
 				</button>
 			</div>`,
 	)}
@@ -129,12 +131,15 @@ export function historyTab(ctx: TabContext) {
 						ctx,
 						{
 							key: 'history:diff',
-							title: MESSAGES.diffTitle(selected - 1, selected),
+							title: ctx.msg('history.diff', {
+								from: selected - 1,
+								to: selected,
+							}),
 						},
 						() => html`<div class="diff">
 							${
 								diffs.length === 0
-									? html`<div class="muted">No state change</div>`
+									? html`<div class="muted">${ctx.msg('history.noChange')}</div>`
 									: diffs.slice(0, MAX_DIFFS).map(
 											(d) =>
 												html`<div class="mono">
@@ -144,7 +149,7 @@ export function historyTab(ctx: TabContext) {
 							}
 							${
 								diffs.length > MAX_DIFFS
-									? html`<div class="muted">${MESSAGES.moreDiffs(diffs.length - MAX_DIFFS)}</div>`
+									? html`<div class="muted">${ctx.msg('history.moreDiffs', { count: diffs.length - MAX_DIFFS })}</div>`
 									: nothing
 							}
 						</div>`,
