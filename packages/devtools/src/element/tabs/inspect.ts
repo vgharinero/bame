@@ -1,7 +1,7 @@
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { live } from 'lit-html/directives/live.js';
 import type { TabContext } from '../context.js';
-import { MESSAGES } from '../messages.js';
+
 import { short } from './history.js';
 
 /** Children rendered per object/array before "… more". */
@@ -23,7 +23,7 @@ const isBranch = (value: unknown): value is object =>
 function copy(ctx: TabContext, text: string, what: string) {
 	void navigator.clipboard?.writeText(text).then(
 		() => {
-			ctx.ui.notice = MESSAGES.copied(what);
+			ctx.ui.notice = ctx.msg('inspect.copied', { what });
 			ctx.invalidate();
 		},
 		() => undefined,
@@ -73,13 +73,13 @@ function changedPaths(ctx: TabContext): Set<string> {
 function copyButtons(ctx: TabContext, path: Path, value: unknown) {
 	const text = pathText(path);
 	return html`<span class="copy">
-		<button type="button" class="ghost" title="Copy path" @click=${() => copy(ctx, text, text)}>
+		<button type="button" class="ghost" title=${ctx.msg('inspect.copyPath')} @click=${() => copy(ctx, text, text)}>
 			path
 		</button>
 		<button
 			type="button"
 			class="ghost"
-			title="Copy value"
+			title=${ctx.msg('inspect.copyValue')}
 			@click=${() => copy(ctx, JSON.stringify(value, null, 2) ?? 'undefined', text)}
 		>
 			value
@@ -133,7 +133,7 @@ function node(
 							.map(([k, v]) => node(ctx, k, v, [...path, k], changed))}
 						${
 							entries.length > MAX_CHILDREN
-								? html`<div class="muted">${MESSAGES.moreDiffs(entries.length - MAX_CHILDREN)}</div>`
+								? html`<div class="muted">${ctx.msg('history.moreDiffs', { count: entries.length - MAX_CHILDREN })}</div>`
 								: nothing
 						}
 					</div>`
@@ -168,21 +168,22 @@ function search(root: unknown, query: string) {
 
 export function inspectTab(ctx: TabContext) {
 	const root = rootOf(ctx);
-	if (!root) return html`<div class="empty">Waiting for the match…</div>`;
+	if (!root)
+		return html`<div class="empty">${ctx.msg('panel.waitingMatch')}</div>`;
 	const { inspect } = ctx.ui;
 	const query = inspect.query.trim();
 	const changed = changedPaths(ctx);
 	const source =
 		ctx.snapshot.panelMode === 'scrubbing'
-			? `step #${ctx.snapshot.timeline.index ?? '?'}`
-			: 'live';
+			? ctx.msg('inspect.step', { step: ctx.snapshot.timeline.index ?? '?' })
+			: ctx.msg('inspect.live');
 	const matches = query ? search(root, query) : [];
 	return html`<div class="row inspect-bar">
 			<input
 				type="search"
 				class="grow"
-				placeholder="Search keys and values…"
-				aria-label="Search state"
+				placeholder=${ctx.msg('inspect.search')}
+				aria-label=${ctx.msg('inspect.searchLabel')}
 				.value=${live(inspect.query)}
 				@input=${(e: Event) => {
 					inspect.query = (e.currentTarget as HTMLInputElement).value;
@@ -190,12 +191,12 @@ export function inspectTab(ctx: TabContext) {
 				}}
 			/>
 			<span class="muted">${source}</span>
-			${changed.size ? html`<span class="changed-legend">changed</span>` : nothing}
+			${changed.size ? html`<span class="changed-legend">${ctx.msg('inspect.changed')}</span>` : nothing}
 		</div>
 		<div class="tree mono">
 			${
 				query
-					? html`<div class="muted">${MESSAGES.matches(matches.length)}</div>
+					? html`<div class="muted">${ctx.msg('inspect.matches', { count: matches.length })}</div>
 							${matches.map(
 								({ path, value }) =>
 									html`<div class=${`leaf${changed.has(pathText(path)) ? ' changed' : ''}`}>

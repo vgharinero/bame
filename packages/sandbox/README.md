@@ -26,8 +26,8 @@ const setArmies = defineSandboxAction({
 	label: 'Set armies',
 	behavior: 'pick-on-board',
 	fields: {
-		territory: targetField('territory'),
-		armies: { ...numberField({ min: 1, max: 99 }), default: 10 },
+		territory: { ...targetField('territory'), label: 'Territory' },
+		armies: { ...numberField({ min: 1, max: 99 }), default: 10, label: 'Armies' },
 	},
 	execute(ctx: SandboxContext<RiskState>, { territory, armies }) {
 		ctx.state.territories[territory].armies = armies;
@@ -43,7 +43,7 @@ export const riskSandbox = defineSandboxPlugin<RiskState>({
 			id: 'risk:set-phase',
 			label: 'Jump to phase',
 			reset: 'phase',
-			fields: { phase: choiceField({ options: ['reinforce', 'attack', 'fortify'] }) },
+			fields: { phase: { ...choiceField({ options: ['reinforce', 'attack', 'fortify'] }), label: 'Phase' } },
 			execute(ctx: SandboxContext<RiskState>, { phase }) { ctx.state.phase = phase; },
 		}),
 	],
@@ -79,7 +79,7 @@ Validation runs in `validateArgs`/`checkMove` (clients) **and** again in the mov
 
 ### Payload fields
 
-`fields` uses the core field builders (`numberField`, `choiceField`, `booleanField`, `textField`, `listField`, `targetField`), optionally extended with `label`, `default` or `optional: true`, so validation and UI metadata come from one definition and payload types are inferred. Any Standard Schema (Valibot, Zod, ...) is accepted instead of a field map. Fields declared with `targetField('player')` are checked against the match's seats; by convention, actions that target a player take an optional `playerId` field and default to the caller.
+`fields` uses the core field builders (`numberField`, `choiceField`, `booleanField`, `textField`, `listField`, `targetField`), extended with a `label` (required: UIs never show the field key) and optionally `default` or `optional: true`, so validation and UI metadata come from one definition and payload types are inferred. Any Standard Schema (Valibot, Zod, ...) is accepted instead of a field map. Fields declared with `targetField('player')` are checked against the match's seats; by convention, actions that target a player take an optional `playerId` field and default to the caller.
 
 Sandbox fields can also take match-dependent UI data, resolved from the caller's view:
 
@@ -145,7 +145,7 @@ defineSandboxPlugin({
 
 ### UI data
 
-`listSandboxActions(game, view, { subject? })` and `listSandboxOptions(game, view)` return plain, JSON-serializable descriptors (id, label, group, submit, behavior, field metadata with resolved `choices` / `initial`, availability / current value) for any UI. Labels are `string | MessageReference`. `isSandboxState(state)` detects a sandbox slice.
+`listSandboxActions(game, view, { subject? })` and `listSandboxOptions(game, view)` return plain, JSON-serializable descriptors (id, label, group, submit, behavior, field metadata with resolved `choices` / `initial`, availability / current value) for any UI. Labels are `Text` (`string | MessageReference`). Built-in `sandbox:*` actions use references into `sandboxMessages` (English, `sandbox` namespace; sandbox error codes under `errors`); hosts merge it into their catalogs and add other languages under the same keys. `isSandboxState(state)` detects a sandbox slice.
 
 ## License
 

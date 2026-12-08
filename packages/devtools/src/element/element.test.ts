@@ -3,8 +3,10 @@ import { createBame, defineGame, type Match, type MatchView } from '@bame/core';
 import {
 	booleanField,
 	defineSettings,
+	isMessageReference,
 	numberField,
 	setting,
+	type Text,
 	targetField,
 	textField,
 } from '@bame/core/patterns';
@@ -69,7 +71,7 @@ const game = createSandboxGame(
 				label: 'Erase mark',
 				group: 'Marks',
 				continuous: true,
-				fields: { mark: targetField('mark') },
+				fields: { mark: { ...targetField('mark'), label: 'Mark' } },
 				execute(ctx, { mark }) {
 					const state = ctx.state as CounterState;
 					state.marks = state.marks.filter((m) => m !== mark);
@@ -89,7 +91,11 @@ const game = createSandboxGame(
 								label: m.toUpperCase(),
 							})),
 					},
-					playerId: { ...targetField('player'), subject: true },
+					playerId: {
+						...targetField('player'),
+						subject: true,
+						label: 'Player',
+					},
 				},
 				execute(ctx, { mark, playerId }) {
 					const state = ctx.state as CounterState;
@@ -360,7 +366,9 @@ describe('<bame-devtools>', () => {
 		expect(host.view.setPlayerId).toHaveBeenCalledWith('c');
 		$('[data-control="pause"]').click();
 		await flush();
-		expect($('.feedback.error').textContent?.trim()).toBe('✗ Sandbox paused');
+		expect($('.feedback.error').textContent?.trim()).toBe(
+			'✗ The game is paused.',
+		);
 	});
 
 	it('shows badges and resets overrides from the pill', async () => {
@@ -778,5 +786,101 @@ describe('<bame-devtools>', () => {
 		search.value = '';
 		search.dispatchEvent(new Event('input'));
 		await flush();
+	});
+
+	describe('text and languages', () => {
+		it('chains host translate, bundled English and humanized codes without comparing strings', async () => {
+			const { host, edit } = await fixture();
+			const translate = vi.fn((text: Text) =>
+				isMessageReference(text) && text.key === 'SANDBOX_PAUSED'
+					? 'SANDBOX_PAUSED'
+					: undefined,
+			);
+			edit
+				.mockResolvedValueOnce({ ok: false, code: 'SANDBOX_PAUSED' })
+				.mockResolvedValueOnce({ ok: false, code: 'TOO_MANY_MARKS' });
+			await mount({ ...host, translate });
+			store.open();
+			await flush();
+			// Missing in the host: bundled sandbox English.
+			expect(button('⏸ Pause bots').getAttribute('title')).toBe(
+				'Pause every seat a bot plays',
+			);
+			$('[data-control="pause"]').click();
+			await flush();
+			// A translation equal to its key is still a translation.
+			expect($('.feedback.error').textContent?.trim()).toBe('✗ SANDBOX_PAUSED');
+			expect(translate).toHaveBeenCalledWith({
+				ns: 'errors',
+				key: 'SANDBOX_PAUSED',
+				params: {},
+			});
+			$('[data-control="pause"]').click();
+			await flush();
+			expect($('.feedback.error').textContent?.trim()).toBe('✗ Too many marks');
+		});
+
+		it('renders the panel in the host locale, falling back to English per key', async () => {
+			const { host } = await fixture();
+			await mount({
+				...host,
+				locale: 'es',
+				messages: {
+					es: {
+						devtools: {
+							'tab.players': 'Jugadores',
+							'players.viewingYou': 'Viendo a {seat}',
+						},
+						sandbox: { 'pause.label': 'Pausar' },
+					},
+				},
+			});
+			store.open();
+			await flush();
+			expect(tabs()).toEqual(['Jugadores', 'Edit', 'Rules', 'Inspect']);
+			expect($('.viewing').textContent).toBe('Viendo a Alice');
+			$('[data-control="pause"]').click();
+			await flush();
+			expect($('.feedback').textContent?.trim()).toBe('Bots paused');
+		});
+
+		it('names seats in message parameters', async () => {
+			const { host } = await fixture({ history: true });
+			const scenario = defineScenario(game, {
+				id: 'owned',
+				label: { ns: 'game', key: 'owned', params: { who: { playerId: 'a' } } },
+				players: ['a', 'b', 'c'],
+				script: [],
+			});
+			await mount({
+				...host,
+				scenarios: () => [scenario],
+				messages: { en: { game: { owned: 'Owned by {who}' } } },
+			});
+			store.open();
+			store.setTab('states');
+			await flush();
+			expect($('[data-scenario="owned"] .scenario-text span').textContent).toBe(
+				'Owned by Alice',
+			);
+		});
+
+		it('names the bad field by its label', async () => {
+			const { host, edit } = await fixture();
+			edit.mockResolvedValueOnce({
+				ok: false,
+				code: 'SANDBOX_INVALID_PAYLOAD',
+				params: { field: 'count' },
+			});
+			await mount(host);
+			store.open();
+			store.setTab('edit');
+			await flush();
+			button('Set').click();
+			await flush();
+			expect($('.feedback.error').textContent?.trim()).toBe(
+				'✗ Invalid edit. · Invalid value: Count',
+			);
+		});
 	});
 });

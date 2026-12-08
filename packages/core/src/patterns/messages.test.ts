@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	createMessageLookup,
 	createMessageResolver,
 	isMessageReference,
 	resolveMessage,
@@ -59,5 +60,32 @@ describe('@bame/core/patterns messages', () => {
 				},
 			),
 		).toBe('custom:greeting:Player(p1)');
+	});
+
+	it('looks messages up with undefined for a missing top-level key', () => {
+		const catalogs = {
+			en: { app: { hello: 'Hello {name}', wood: 'Wood', same: 'same' } },
+			es: { app: { hello: 'Hola {name}' } },
+		};
+		const lookup = createMessageLookup(catalogs, {
+			locale: 'es',
+			fallbackLocale: 'en',
+			namespaces: ['app'],
+		});
+		expect(lookup({ key: 'hello', params: { name: 'Ana' } })).toBe('Hola Ana');
+		expect(lookup('wood')).toBe('Wood');
+		// A translation equal to its key is still a hit.
+		expect(lookup('same')).toBe('same');
+		expect(lookup('missing')).toBeUndefined();
+		expect(lookup({ key: 'other:wood' })).toBeUndefined();
+		// Nested misses render their key; only the top level decides.
+		expect(lookup({ key: 'hello', params: { name: { key: 'nope' } } })).toBe(
+			'Hola nope',
+		);
+		expect(
+			createMessageResolver(catalogs, { locale: 'en', namespaces: ['app'] })(
+				'app:missing',
+			),
+		).toBe('app:missing');
 	});
 });

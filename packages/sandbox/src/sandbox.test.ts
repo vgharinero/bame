@@ -11,9 +11,12 @@ import {
 import {
 	booleanField,
 	choiceField,
+	createMessageLookup,
 	defineSettings,
+	isMessageReference,
 	numberField,
 	setting,
+	type Text,
 	targetField,
 	withCheckpointUndo,
 } from '@bame/core/patterns';
@@ -28,7 +31,10 @@ import {
 	isSandboxState,
 	listSandboxActions,
 	listSandboxOptions,
+	SANDBOX_ERROR_CODES,
 	type SandboxContext,
+	sandboxMessages,
+	sandboxText,
 } from './index.js';
 
 interface Territory {
@@ -110,8 +116,12 @@ const setArmies = defineSandboxAction({
 	behavior: 'pick-on-board',
 	undo: 'checkpoint',
 	fields: {
-		territory: targetField('territory'),
-		armies: { ...numberField({ min: 0, max: 99 }), default: 10 },
+		territory: { ...targetField('territory'), label: 'Territory' },
+		armies: {
+			...numberField({ min: 0, max: 99 }),
+			default: 10,
+			label: 'Armies',
+		},
 	},
 	canPerform: (view, { territory }) =>
 		Object.hasOwn(view.state.territories, territory) || {
@@ -127,7 +137,10 @@ const setPhase = defineSandboxAction({
 	label: { key: 'sandbox.phase', ns: 'risk' },
 	reset: 'phase',
 	fields: {
-		phase: choiceField({ options: ['reinforce', 'attack', 'fortify'] }),
+		phase: {
+			...choiceField({ options: ['reinforce', 'attack', 'fortify'] }),
+			label: 'Phase',
+		},
 	},
 	execute(ctx: SandboxContext<RiskState>, { phase }) {
 		ctx.state.phase = phase;
@@ -138,8 +151,8 @@ const giveCard = defineSandboxAction({
 	id: 'risk:give',
 	label: 'Give territory',
 	fields: {
-		territory: targetField('territory'),
-		playerId: { ...targetField('player'), optional: true },
+		territory: { ...targetField('territory'), label: 'Territory' },
+		playerId: { ...targetField('player'), optional: true, label: 'Player' },
 	},
 	execute(ctx: SandboxContext<RiskState>, { territory, playerId }) {
 		ctx.state.territories[territory].owner = playerId ?? ctx.player.id;
@@ -179,8 +192,8 @@ const setCapital = defineSandboxAction({
 	id: 'capitals:set',
 	label: 'Set capital',
 	fields: {
-		territory: targetField('territory'),
-		playerId: targetField('player'),
+		territory: { ...targetField('territory'), label: 'Territory' },
+		playerId: { ...targetField('player'), label: 'Player' },
 	},
 	available: (view) =>
 		view.state.phase === 'reinforce' || { code: 'WRONG_PHASE' },
@@ -532,7 +545,7 @@ describe('createSandboxGame', () => {
 						id: 'plain:set',
 						label: 'Set',
 						undo: 'checkpoint',
-						fields: { n: numberField() },
+						fields: { n: { ...numberField(), label: 'N' } },
 						execute(ctx: SandboxContext<{ n: number }>, { n }) {
 							ctx.state.n = n;
 						},
@@ -769,14 +782,14 @@ describe('plugins', () => {
 			fields: [
 				{
 					key: 'territory',
-					label: 'territory',
+					label: 'Territory',
 					type: 'target',
 					target: 'territory',
 					optional: false,
 				},
 				{
 					key: 'armies',
-					label: 'armies',
+					label: 'Armies',
 					type: 'number',
 					min: 0,
 					max: 99,
@@ -801,6 +814,30 @@ describe('plugins', () => {
 		expect(() => listSandboxActions(risk, sim.view('a'))).toThrow(
 			/Not a sandbox game/,
 		);
+	});
+
+	it('names built-in actions and sandbox errors through its catalog', () => {
+		const lookup = createMessageLookup(sandboxMessages, { locale: 'en' });
+		const sim = simulate(game, { players: ['a', 'b'] });
+		const builtins = listSandboxActions(game, sim.view('a')).filter((a) =>
+			a.id.startsWith('sandbox:'),
+		);
+		expect(builtins).toHaveLength(6);
+		const texts: Text[] = builtins.flatMap((action) => [
+			action.label,
+			...(action.description ? [action.description] : []),
+			...(action.fields ?? []).flatMap((field) => [
+				field.label,
+				...(field.description ? [field.description] : []),
+			]),
+		]);
+		for (const text of texts) {
+			expect(isMessageReference(text)).toBe(true);
+			expect(lookup(text)).toEqual(expect.any(String));
+		}
+		for (const code of Object.values(SANDBOX_ERROR_CODES))
+			expect(lookup({ ns: 'errors', key: code })).toEqual(expect.any(String));
+		expect(lookup(sandboxText('pause.label'))).toBe('Pause');
 	});
 
 	it('throws on id and option collisions', () => {

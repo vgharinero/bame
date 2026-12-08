@@ -15,6 +15,11 @@ export type {
 	DevtoolsSeat,
 	EditResult,
 } from './host.js';
+export {
+	type DevtoolsMessageKey,
+	devtoolsMessages,
+	humanizeCode,
+} from './messages.js';
 export { type DevPick, resolvePick } from './pick.js';
 
 /** Register the `<bame-devtools>` custom element (idempotent, browser-only). */

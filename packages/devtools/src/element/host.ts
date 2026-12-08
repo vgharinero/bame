@@ -1,5 +1,5 @@
 import type { Game, MatchView } from '@bame/core';
-import type { MessageReference } from '@bame/core/patterns';
+import type { MessageCatalogs, Translate } from '@bame/core/patterns';
 import type { Scenario } from '@bame/core/replay';
 import type { DevtoolsHistory } from '../history.js';
 
@@ -54,6 +54,21 @@ export interface DevtoolsHost {
 	network?: true;
 	/** Authored match scenarios for the current seats (loaded through `history.loadMatch`). */
 	scenarios?(players: readonly string[]): readonly AnyScenario[];
-	/** Resolve action/option labels and error codes; falls back to the key. */
-	translate?(label: string | MessageReference): string;
+	/**
+	 * Resolve player-facing text: sandbox labels and choices, scenarios, and
+	 * error codes as `{ ns: 'errors', key: CODE, params }`. Return `undefined`
+	 * when there is no translation; the panel then tries its bundled catalogs
+	 * (`devtoolsMessages`, `sandboxMessages`, `messages`) and finally the key
+	 * (error codes: a humanized code). `{ playerId }` parameters arrive as seat
+	 * names already.
+	 */
+	translate?: Translate;
+	/** Language of the panel and of the bundled catalogs (default `'en'`, also the fallback). */
+	locale?: string;
+	/**
+	 * Extra languages or overrides for the bundled catalogs, by locale and
+	 * namespace: `devtools` (panel text, see `DevtoolsMessageKey`), `sandbox`
+	 * and `errors` (see `sandboxMessages`).
+	 */
+	messages?: MessageCatalogs;
 }

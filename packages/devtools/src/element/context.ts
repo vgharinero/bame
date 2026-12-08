@@ -1,9 +1,10 @@
 import type { Match, MatchView } from '@bame/core';
-import type { MessageReference } from '@bame/core/patterns';
+import type { Text } from '@bame/core/patterns';
 import type { Timeline } from '@bame/core/replay';
 import type { SandboxActionDescriptor, SandboxSlice } from '@bame/sandbox';
 import type { DevtoolsSnapshot, DevtoolsStore } from '../store.js';
 import type { DevtoolsHost } from './host.js';
+import type { DevtoolsMessageKey } from './messages.js';
 
 export interface EditError {
 	/** Action id or operation (`'fork'`, `'import'`, ...). */
@@ -64,7 +65,18 @@ export interface TabContext {
 	): void;
 	/** Run any async devtools operation with the same pending/error handling. */
 	run(action: string, task: () => Promise<unknown>): void;
-	t(label: string | MessageReference): string;
+	/**
+	 * Player-facing text (sandbox labels, scenarios, error codes): the host's
+	 * `translate`, then the bundled catalogs; `undefined` when both miss.
+	 */
+	lookup(text: Text): string | undefined;
+	/** `lookup`, falling back to the key. */
+	text(text: Text): string;
+	/** The panel's own text (`devtools` catalog, host locale, English fallback). */
+	msg(
+		key: DevtoolsMessageKey,
+		params?: Record<string, string | number>,
+	): string;
 	seatName(id: string): string;
 	/** The view the game shows: the scrubbed step while scrubbing, else live. */
 	shown: MatchView<unknown> | null;

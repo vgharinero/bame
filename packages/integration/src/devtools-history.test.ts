@@ -62,8 +62,8 @@ const setScore = defineSandboxAction({
 	id: 'race:set-score',
 	label: 'Set score',
 	fields: {
-		playerId: targetField('player'),
-		score: numberField({ max: GOAL - 1 }),
+		playerId: { ...targetField('player'), label: 'Player' },
+		score: { ...numberField({ max: GOAL - 1 }), label: 'Score' },
 	},
 	execute(ctx: SandboxContext<RaceState>, { playerId, score }) {
 		ctx.state.score[playerId] = score;

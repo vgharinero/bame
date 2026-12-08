@@ -20,11 +20,11 @@ function options(ctx: TabContext): SandboxOptionDescriptor[] {
 
 function option(ctx: TabContext, descriptor: SandboxOptionDescriptor) {
 	const disabled = ctx.pending || ctx.availability('sandbox:option') !== true;
-	const label = ctx.t(descriptor.label);
+	const label = ctx.text(descriptor.label);
 	const set = (value: unknown) =>
 		ctx.edit('sandbox:option', { key: descriptor.key, value }, () => {});
 	const hint = descriptor.description
-		? html`<div class="hint muted">${ctx.t(descriptor.description)}</div>`
+		? html`<div class="hint muted">${ctx.text(descriptor.description)}</div>`
 		: nothing;
 	if (descriptor.type === 'boolean')
 		return html`<div class="option" data-option=${descriptor.key}>
@@ -56,7 +56,7 @@ function option(ctx: TabContext, descriptor: SandboxOptionDescriptor) {
 				{ id: `bd-option-${descriptor.key}`, disabled },
 			)}
 			<button type="button" ?disabled=${disabled} @click=${() => set(draft.value)}>
-				Set
+				${ctx.msg('rules.set')}
 			</button>
 		</div>
 		${hint}
@@ -71,8 +71,8 @@ export function rulesTab(ctx: TabContext, hasSlot: boolean) {
 					ctx,
 					{
 						key: 'rules:sandbox',
-						title: 'Sandbox rules',
-						hint: 'Off by default: the game’s own rules',
+						title: ctx.msg('rules.sandbox'),
+						hint: ctx.msg('rules.sandboxHint'),
 					},
 					() =>
 						html`${list.map((descriptor) => option(ctx, descriptor))}
@@ -86,7 +86,7 @@ export function rulesTab(ctx: TabContext, hasSlot: boolean) {
 						ctx,
 						{
 							key: 'rules:game',
-							title: 'Game settings',
+							title: ctx.msg('rules.game'),
 							className: 'slotted',
 						},
 						() => html`<slot name="rules"></slot>`,

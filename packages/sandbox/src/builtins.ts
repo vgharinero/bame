@@ -12,6 +12,7 @@ import {
 	type SandboxPluginDefinition,
 	type SandboxSlice,
 } from './define.js';
+import { sandboxText } from './messages.js';
 
 const anyValue = createStandardSchema<unknown, unknown>((value) => ({ value }));
 const anyObject = createStandardSchema<
@@ -50,9 +51,11 @@ export function builtinActions(runtime: BuiltinRuntime): SandboxAction[] {
 	return [
 		defineSandboxAction({
 			id: 'sandbox:pause',
-			label: 'Pause',
-			description: 'Pause every seat that is not controlled.',
-			fields: { paused: { ...booleanField(), label: 'Paused' } },
+			label: sandboxText('pause.label'),
+			description: sandboxText('pause.description'),
+			fields: {
+				paused: { ...booleanField(), label: sandboxText('pause.paused') },
+			},
 			execute(ctx, { paused }) {
 				ctx.state.sandbox.paused = paused;
 				if (!paused) ctx.state.sandbox.stepBudget = 0;
@@ -60,11 +63,11 @@ export function builtinActions(runtime: BuiltinRuntime): SandboxAction[] {
 		}),
 		defineSandboxAction({
 			id: 'sandbox:control',
-			label: 'Control seats',
+			label: sandboxText('control.label'),
 			fields: {
 				playerIds: {
 					...targetField('player', { multiple: true, allowEmpty: true }),
-					label: 'Players',
+					label: sandboxText('control.players'),
 				},
 			},
 			execute(ctx, { playerIds }) {
@@ -73,20 +76,23 @@ export function builtinActions(runtime: BuiltinRuntime): SandboxAction[] {
 		}),
 		defineSandboxAction({
 			id: 'sandbox:takeTurn',
-			label: 'Take turn',
-			description: 'End the current turn and hand it to a player.',
+			label: sandboxText('takeTurn.label'),
+			description: sandboxText('takeTurn.description'),
 			reset: 'turn',
 			fields: {
-				playerId: { ...targetField('player'), label: 'Player' },
+				playerId: {
+					...targetField('player'),
+					label: sandboxText('takeTurn.player'),
+				},
 				exclusive: {
 					...booleanField(),
-					label: 'Control only this seat',
+					label: sandboxText('takeTurn.exclusive'),
 					default: false,
 				},
 				control: {
 					...booleanField(),
-					label: 'Control this seat',
-					description: 'Off: who plays each seat stays as it is.',
+					label: sandboxText('takeTurn.control'),
+					description: sandboxText('takeTurn.controlHint'),
 					default: true,
 				},
 			},
@@ -100,8 +106,8 @@ export function builtinActions(runtime: BuiltinRuntime): SandboxAction[] {
 		}),
 		defineSandboxAction({
 			id: 'sandbox:step',
-			label: 'Step',
-			description: 'Let one paused seat make a single move.',
+			label: sandboxText('step.label'),
+			description: sandboxText('step.description'),
 			fields: {},
 			execute(ctx) {
 				ctx.state.sandbox.stepBudget = 1;
@@ -109,10 +115,17 @@ export function builtinActions(runtime: BuiltinRuntime): SandboxAction[] {
 		}),
 		defineSandboxAction({
 			id: 'sandbox:option',
-			label: 'Set option',
+			label: sandboxText('option.label'),
 			fields: {
-				key: { ...textField({ minLength: 1 }), label: 'Option' },
-				value: { schema: anyValue, type: 'unknown', label: 'Value' },
+				key: {
+					...textField({ minLength: 1 }),
+					label: sandboxText('option.key'),
+				},
+				value: {
+					schema: anyValue,
+					type: 'unknown',
+					label: sandboxText('option.value'),
+				},
 			},
 			canPerform(view, { key, value }) {
 				const schema = optionField(runtime, view.state.sandbox, key);
@@ -138,7 +151,7 @@ export function builtinActions(runtime: BuiltinRuntime): SandboxAction[] {
 		}),
 		defineSandboxAction({
 			id: 'sandbox:configure',
-			label: 'Configure',
+			label: sandboxText('configure.label'),
 			fields: anyObject,
 			available: (view) =>
 				configurer(view.state.sandbox)

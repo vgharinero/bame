@@ -34,7 +34,7 @@ const game = createSandboxGame(
 			defineSandboxAction({
 				id: 'marks:erase',
 				label: 'Erase',
-				fields: { mark: targetField('mark') },
+				fields: { mark: { ...targetField('mark'), label: 'Mark' } },
 				execute(ctx, { mark }) {
 					const state = ctx.state as { marks: string[] };
 					state.marks = state.marks.filter((m) => m !== mark);
@@ -61,6 +61,7 @@ async function setup(extra: Partial<UseDevtoolsOptions> = {}, enabled = true) {
 	const store = createDevtoolsStore();
 	const edit = vi.fn(async () => ({ ok: true }));
 	const binding: { current: DevtoolsBinding | null } = { current: null };
+	let options = extra;
 	function Probe(): ReactNode {
 		const dev = useDevtools(
 			enabled && {
@@ -70,7 +71,7 @@ async function setup(extra: Partial<UseDevtoolsOptions> = {}, enabled = true) {
 				viewer: ['a', vi.fn()],
 				sandbox: { game, edit },
 				history: runtimeHistory(game, bame.matches, id),
-				...extra,
+				...options,
 			},
 		);
 		binding.current = dev;
@@ -89,7 +90,11 @@ async function setup(extra: Partial<UseDevtoolsOptions> = {}, enabled = true) {
 		await act(async () => {
 			await new Promise((r) => setTimeout(r, 20));
 		});
-	return { store, edit, binding };
+	const update = async (next: Partial<UseDevtoolsOptions>) => {
+		options = next;
+		await act(async () => root?.render(createElement(Probe)));
+	};
+	return { store, edit, binding, update };
 }
 
 describe('useDevtools', () => {
@@ -139,6 +144,28 @@ describe('useDevtools', () => {
 		});
 		const slotted = document.querySelector('bame-devtools > [slot="lab"]');
 		expect(slotted?.querySelector('.previews')?.textContent).toBe('Dice');
+	});
+
+	it('follows the language it is given', async () => {
+		const { store, update } = await setup({ locale: 'en' });
+		act(() => store.open());
+		const tab = () =>
+			document
+				.querySelector('bame-devtools')
+				?.shadowRoot?.querySelector('[role="tab"]')
+				?.textContent?.trim();
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		expect(tab()).toBe('Players');
+		await update({
+			locale: 'es',
+			messages: { es: { devtools: { 'tab.players': 'Jugadores' } } },
+		});
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		expect(tab()).toBe('Jugadores');
 	});
 
 	it('does nothing when disabled', async () => {

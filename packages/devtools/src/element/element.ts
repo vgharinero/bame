@@ -1,11 +1,18 @@
 import { type MatchView, viewFor } from '@bame/core';
-import { isMessageReference, type MessageReference } from '@bame/core/patterns';
+import {
+	createMessageLookup,
+	isMessageReference,
+	type MessageCatalogs,
+	type Text,
+	type Translate,
+} from '@bame/core/patterns';
 import { createTimeline } from '@bame/core/replay';
 import {
 	isSandboxState,
 	listSandboxActions,
 	type SandboxActionDescriptor,
 	type SandboxSlice,
+	sandboxMessages,
 } from '@bame/sandbox';
 import { html, nothing, render, type TemplateResult } from 'lit-html';
 import { NETWORK_OVERRIDES } from '../network.js';
@@ -27,7 +34,12 @@ import { SLOTTED_STYLES, STYLES } from './styles.js';
 
 const SLOTTED_STYLE_ID = 'bame-devtools-slotted';
 
-import { MESSAGES } from './messages.js';
+import {
+	type DevtoolsMessageKey,
+	devtoolsMessages,
+	mergeMessageCatalogs,
+	nameSeats,
+} from './messages.js';
 import { editSubject, editTab } from './tabs/edit.js';
 import { fork, historyTab, play } from './tabs/history.js';
 import { inspectTab } from './tabs/inspect.js';
@@ -35,21 +47,12 @@ import { labTab } from './tabs/lab.js';
 import { networkTab } from './tabs/network.js';
 import { playersTab } from './tabs/players.js';
 import { rulesTab } from './tabs/rules.js';
-import { describeError, feedback } from './tabs/shared.js';
+import { describeError, feedback, reasonText } from './tabs/shared.js';
 import { statesTab } from './tabs/states.js';
 
 export const DEFAULT_TAG_NAME = 'bame-devtools';
 
-const TAB_LABELS: Record<DevtoolsTab, string> = {
-	players: 'Players',
-	edit: 'Edit',
-	rules: 'Rules',
-	states: 'States',
-	history: 'History',
-	inspect: 'Inspect',
-	lab: 'UI Lab',
-	network: 'Network',
-};
+const FALLBACK_LOCALE = 'en';
 
 /** Public surface of the element instance (beyond `HTMLElement`). */
 export interface DevtoolsElement extends HTMLElement {
@@ -122,6 +125,11 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 		#suppressClick = false;
 		#playback: ReturnType<typeof setTimeout> | null = null;
 		#observer: MutationObserver | null = null;
+		#catalog: {
+			locale: string;
+			messages: MessageCatalogs | undefined;
+			lookup: Translate;
+		} | null = null;
 
 		constructor() {
 			super();
@@ -234,15 +242,41 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			}
 		};
 
-		#t = (label: string | MessageReference): string => {
+		/** Bundled catalogs (panel, sandbox, host additions) for the host's locale. */
+		#bundled(): Translate {
+			const locale = this.#host?.locale ?? FALLBACK_LOCALE;
+			const messages = this.#host?.messages;
+			const cached = this.#catalog;
+			if (cached?.locale === locale && cached.messages === messages)
+				return cached.lookup;
+			const lookup = createMessageLookup(
+				mergeMessageCatalogs(devtoolsMessages, sandboxMessages, messages),
+				{ locale, fallbackLocale: FALLBACK_LOCALE },
+			);
+			this.#catalog = { locale, messages, lookup };
+			return lookup;
+		}
+
+		#seatName = (id: string) => this.#host?.view.seat?.(id)?.name ?? id;
+
+		#lookup = (text: Text): string | undefined => {
+			const named = nameSeats(text, this.#seatName);
 			try {
-				const out = this.#host?.translate?.(label);
-				if (out) return out;
+				const out = this.#host?.translate?.(named);
+				if (out !== undefined) return out;
 			} catch {
-				// Fall back to the key below.
+				// A failing host lookup counts as a miss.
 			}
-			return isMessageReference(label) ? label.key : label;
+			return this.#bundled()(named);
 		};
+
+		#text = (text: Text): string =>
+			this.#lookup(text) ?? (isMessageReference(text) ? text.key : text);
+
+		#msg = (
+			key: DevtoolsMessageKey,
+			params?: Record<string, string | number>,
+		): string => this.#bundled()({ ns: 'devtools', key, params }) ?? key;
 
 		#view(): MatchView<unknown> | null {
 			try {
@@ -304,7 +338,9 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				if (outcome.ok) {
 					const text = then?.();
 					this.#ui.notice =
-						typeof text === 'string' ? text : MESSAGES.done(label);
+						typeof text === 'string'
+							? text
+							: this.#msg('feedback.done', { action: label });
 				} else
 					this.#error = {
 						action: actionId,
@@ -426,10 +462,12 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 					return action ? reason(action.available) : 'unknown';
 				},
 				edit: (id, payload, then) =>
-					this.#edit(id, payload, then, this.#t(byId.get(id)?.label ?? id)),
+					this.#edit(id, payload, then, this.#text(byId.get(id)?.label ?? id)),
 				run: (action, task) => this.#run(action, task),
-				t: this.#t,
-				seatName: (id) => host.view.seat?.(id)?.name ?? id,
+				lookup: this.#lookup,
+				text: this.#text,
+				msg: this.#msg,
+				seatName: this.#seatName,
 				shown:
 					snapshot.panelMode === 'scrubbing' && snapshot.timeline.preview
 						? (snapshot.timeline.preview as MatchView<unknown>)
@@ -478,8 +516,8 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				<button
 					type="button"
 					class="open"
-					aria-label="Open Bame devtools (Shift+D)"
-					title="Open devtools (Shift+D) — drag to move"
+					aria-label=${ctx.msg('pill.open')}
+					title=${ctx.msg('pill.openTitle')}
 					@click=${() => {
 						if (this.#suppressClick) this.#suppressClick = false;
 						else store.open();
@@ -487,20 +525,20 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				>
 					<span class="dot" data-state=${this.#status(ctx)}></span>Bame
 				</button>
-				${sandbox?.paused ? html`${sep}<span class="badge" title="Bots paused">⏸</span>` : nothing}
+				${sandbox?.paused ? html`${sep}<span class="badge" title=${ctx.msg('pill.paused')}>⏸</span>` : nothing}
 				${
 					sandbox && sandbox.stepBudget > 0
-						? html`${sep}<span class="badge" title="Step budget">step ${sandbox.stepBudget}</span>`
+						? html`${sep}<span class="badge" title=${ctx.msg('pill.stepBudget')}>${ctx.msg('pill.step', { count: sandbox.stepBudget })}</span>`
 						: nothing
 				}
-				${offline ? html`${sep}<span class="badge" title="Simulated offline">offline</span>` : nothing}
+				${offline ? html`${sep}<span class="badge" title=${ctx.msg('pill.offline')}>${ctx.msg('pill.offlineBadge')}</span>` : nothing}
 				${
 					count > 0
 						? html`${sep}<button
 								type="button"
 								class="badge overrides ghost"
-								title=${`${count} active override${count === 1 ? '' : 's'} — click to reset`}
-								aria-label=${`Reset ${count} devtools overrides`}
+								title=${count === 1 ? ctx.msg('pill.overrideOne') : ctx.msg('pill.overrides', { count })}
+								aria-label=${ctx.msg('pill.resetOverrides', { count })}
 								@pointerdown=${(e: PointerEvent) => e.stopPropagation()}
 								@click=${(e: MouseEvent) => {
 									e.stopPropagation();
@@ -570,20 +608,24 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			const turn =
 				view?.status === 'active'
 					? [
-							`turn ${view.turn.number}`,
+							ctx.msg('context.turn', { number: view.turn.number }),
 							waiting.length
-								? `waiting ${waiting.map(ctx.seatName).join(', ')}`
-								: `▶ ${ctx.seatName(view.turn.currentPlayerId)}`,
+								? ctx.msg('context.waiting', {
+										seats: waiting.map(ctx.seatName).join(', '),
+									})
+								: ctx.msg('context.current', {
+										seat: ctx.seatName(view.turn.currentPlayerId),
+									}),
 						]
 					: view
-						? [view.status]
+						? [ctx.msg('status.finished')]
 						: [];
 			const context = [host.label, ...turn].filter(Boolean).join(' · ');
 			return html`<div
 				class=${`panel surface${this.#ui.tall ? ' tall' : ''}`}
 				role="dialog"
 				aria-modal="false"
-				aria-label="Bame devtools"
+				aria-label=${ctx.msg('panel.label')}
 			>
 				<div class="header">
 					<span class="dot" data-state=${this.#status(ctx)}></span>
@@ -593,8 +635,8 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 						<button
 							type="button"
 							class="ghost"
-							title=${this.#ui.tall ? 'Shorter panel' : 'Taller panel'}
-							aria-label="Toggle panel height"
+							title=${ctx.msg(this.#ui.tall ? 'panel.shorter' : 'panel.taller')}
+							aria-label=${ctx.msg('panel.toggleHeight')}
 							aria-pressed=${String(this.#ui.tall)}
 							@click=${() => {
 								this.#ui.tall = !this.#ui.tall;
@@ -606,8 +648,8 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 						<button
 							type="button"
 							class="ghost"
-							title="Minimize (Shift+D)"
-							aria-label="Minimize devtools"
+							title=${ctx.msg('panel.minimizeTitle')}
+							aria-label=${ctx.msg('panel.minimize')}
 							@click=${() => store.minimize()}
 						>
 							_
@@ -615,7 +657,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 					</span>
 				</div>
 				${this.#globalControls(ctx)}
-				<div class="tabs" role="tablist" aria-label="Devtools tabs">
+				<div class="tabs" role="tablist" aria-label=${ctx.msg('panel.tabs')}>
 					${tabs.map(
 						(id) =>
 							html`<button
@@ -628,7 +670,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 								@click=${() => store.setTab(id)}
 								@keydown=${(e: KeyboardEvent) => this.#tabKey(e, tabs, tab)}
 							>
-								${TAB_LABELS[id]}
+								${ctx.msg(`tab.${id}`)}
 							</button>`,
 					)}
 				</div>
@@ -657,31 +699,32 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 					data-control="pause"
 					aria-pressed=${String(sandbox.paused)}
 					?disabled=${ctx.pending || pause !== true}
-					title=${pause === true ? 'Pause every seat a bot plays' : pause}
-					@click=${() =>
-						ctx.edit('sandbox:pause', { paused: !sandbox.paused }, () =>
-							sandbox.paused ? 'Bots resumed' : 'Bots paused',
-						)}
-				>
-					${sandbox.paused ? '▶ Resume bots' : '⏸ Pause bots'}
+					title=${pause === true ? ctx.msg('pause.title') : reasonText(ctx, pause)}
+				@click=${() =>
+					ctx.edit('sandbox:pause', { paused: !sandbox.paused }, () =>
+						ctx.msg(sandbox.paused ? 'pause.resumed' : 'pause.paused'),
+					)}
+			>
+				${ctx.msg(sandbox.paused ? 'pause.resume' : 'pause.pause')}
 				</button>
 				<button
 					type="button"
 					data-control="step"
 					title=${
 						!sandbox.paused
-							? 'Pause the bots first'
+							? ctx.msg('step.needsPause')
 							: step === true
-								? 'Let one paused seat make a single move'
-								: step
+								? ctx.msg('step.title')
+								: reasonText(ctx, step)
 					}
-					?disabled=${ctx.pending || !sandbox.paused || step !== true}
-					@click=${() => ctx.edit('sandbox:step', {}, () => 'One move allowed')}
-				>
-					Step 1
-				</button>
-				<span class="spacer"></span>
-				<span class="muted">${MESSAGES.stepBudget(sandbox.stepBudget)}</span>
+				?disabled=${ctx.pending || !sandbox.paused || step !== true}
+				@click=${() =>
+					ctx.edit('sandbox:step', {}, () => ctx.msg('step.allowed'))}
+			>
+				${ctx.msg('step.button')}
+			</button>
+			<span class="spacer"></span>
+			<span class="muted">${ctx.msg('step.budget', { count: sandbox.stepBudget })}</span>
 			</div>`;
 		}
 
@@ -727,13 +770,13 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			const action = actions.get(id);
 			return html`<div class="pick surface" role="status" aria-live="polite">
 				<span class="target" aria-hidden="true">⌖</span>
-				<span>${action ? ctx.t(action.label) : id}</span>
-				<span class="hint">— click the board</span>
+				<span>${action ? ctx.text(action.label) : id}</span>
+				<span class="hint">${ctx.msg('pick.hint')}</span>
 				<button type="button" class="primary" @click=${() => store.endPick()}>
-					Done
+					${ctx.msg('pick.done')}
 				</button>
-				<button type="button" title="Cancel (Esc)" @click=${() => store.endPick()}>
-					Esc
+				<button type="button" title=${ctx.msg('pick.cancel')} @click=${() => store.endPick()}>
+					${ctx.msg('pick.esc')}
 				</button>
 				${
 					ctx.error
@@ -753,17 +796,17 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				this.#ui.selected = step;
 				store.scrub(step, length);
 			};
-			return html`<div class="scrub surface" role="toolbar" aria-label="Timeline scrubber">
-				<button type="button" class="ghost" aria-label="Previous step" ?disabled=${at <= 0} @click=${() => go(at - 1)}>
+			return html`<div class="scrub surface" role="toolbar" aria-label=${ctx.msg('scrub.label')}>
+				<button type="button" class="ghost" aria-label=${ctx.msg('scrub.previous')} ?disabled=${at <= 0} @click=${() => go(at - 1)}>
 					◀
 				</button>
-				<button type="button" class="ghost" aria-label="Next step" ?disabled=${at >= length} @click=${() => go(at + 1)}>
+				<button type="button" class="ghost" aria-label=${ctx.msg('scrub.next')} ?disabled=${at >= length} @click=${() => go(at + 1)}>
 					▶
 				</button>
 				<button
 					type="button"
 					class="ghost"
-					aria-label=${playing ? 'Pause playback' : 'Play'}
+					aria-label=${ctx.msg(playing ? 'scrub.pause' : 'scrub.play')}
 					aria-pressed=${String(playing)}
 					?disabled=${!playing && at >= length}
 					@click=${() => (playing ? store.pause() : play(ctx, length))}
@@ -775,7 +818,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 					min="0"
 					max=${length}
 					.value=${String(at)}
-					aria-label="Timeline step"
+					aria-label=${ctx.msg('scrub.step')}
 					@input=${(e: Event) => go(Number((e.currentTarget as HTMLInputElement).value))}
 				/>
 				<span class="position">${at}/${length}</span>
@@ -783,16 +826,16 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 					ctx.host.history
 						? html`<button
 								type="button"
-								title="Replace the match with its history up to this step"
+								title=${ctx.msg('scrub.forkTitle')}
 								?disabled=${at >= length || ctx.pending || !this.#timeline}
 								@click=${() => fork(ctx, at)}
 							>
-								Fork
+								${ctx.msg('scrub.fork')}
 							</button>`
 						: nothing
 				}
-				<button type="button" @click=${() => store.returnToLive()}>Live</button>
-				<button type="button" class="ghost" aria-label="Close timeline" @click=${() => store.minimize()}>
+				<button type="button" @click=${() => store.returnToLive()}>${ctx.msg('scrub.live')}</button>
+				<button type="button" class="ghost" aria-label=${ctx.msg('scrub.close')} @click=${() => store.minimize()}>
 					✕
 				</button>
 			</div>`;

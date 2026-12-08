@@ -105,10 +105,10 @@ function stepper(
 /** Field options as `[value, label]` (match `choices` first, then static `options`). */
 function optionsOf(ctx: TabContext, field: SandboxFieldDescriptor) {
 	if (field.choices)
-		return field.choices.map((c) => [c.value, ctx.t(c.label)] as const);
+		return field.choices.map((c) => [c.value, ctx.text(c.label)] as const);
 	return (field.options ?? []).map(
 		(option) =>
-			[option, ctx.t(field.optionLabels?.[option] ?? option)] as const,
+			[option, ctx.text(field.optionLabels?.[option] ?? option)] as const,
 	);
 }
 
@@ -123,7 +123,7 @@ export function fieldControl(
 	onChange: (value: unknown) => void,
 	options: { id?: string; disabled?: boolean } = {},
 ): TemplateResult {
-	const label = ctx.t(field.label);
+	const label = ctx.text(field.label);
 	const id = options.id ?? `bd-field-${field.key}`;
 	const disabled = options.disabled ?? false;
 	const players = ctx.view?.players.map((p) => p.id) ?? [];
@@ -135,11 +135,11 @@ export function fieldControl(
 			${(field.choices ?? []).map(
 				(choice) =>
 					html`<span class="count">
-						<span class="label">${ctx.t(choice.label)}</span>
+						<span class="label">${ctx.text(choice.label)}</span>
 						${stepper(
 							field,
 							`${id}-${choice.value}`,
-							ctx.t(choice.label),
+							ctx.text(choice.label),
 							counts[choice.value],
 							(n) => onChange({ ...counts, [choice.value]: n ?? 0 }),
 							disabled,
@@ -147,11 +147,11 @@ export function fieldControl(
 					</span>`,
 			)}
 			<span class="count all">
-				<span class="label">All</span>
+				<span class="label">${ctx.msg('form.all')}</span>
 				<span class="row">
 					<input
 						type="number"
-						aria-label="All to"
+						aria-label=${ctx.msg('form.allTo')}
 						min=${field.min ?? nothing}
 						max=${field.max ?? nothing}
 						?disabled=${disabled}
@@ -295,7 +295,7 @@ export function fieldControl(
 		>
 			${
 				field.optional
-					? html`<option value="" ?selected=${!value}>(me)</option>`
+					? html`<option value="" ?selected=${!value}>${ctx.msg('form.me')}</option>`
 					: nothing
 			}
 			${players.map(
@@ -325,7 +325,7 @@ export function fieldControl(
 		type="text"
 		aria-label=${label}
 		?disabled=${disabled}
-		placeholder="JSON"
+		placeholder=${ctx.msg('form.json')}
 		.value=${live(value === undefined || value === null ? '' : JSON.stringify(value))}
 		@input=${(e: Event) =>
 			onChange(parseJson((e.currentTarget as HTMLInputElement).value))}
@@ -342,7 +342,7 @@ export function fieldInput(
 ): TemplateResult {
 	const id = options.id ?? `bd-field-${field.key}`;
 	return html`<label class="field" for=${id}
-			><span class="label">${ctx.t(field.label)}</span></label
+			><span class="label">${ctx.text(field.label)}</span></label
 		>${fieldControl(ctx, field, value, onChange, { ...options, id })}`;
 }
 

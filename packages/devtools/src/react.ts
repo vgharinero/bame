@@ -37,6 +37,10 @@ export interface UseDevtoolsOptions {
 	network?: boolean;
 	scenarios?: DevtoolsHost['scenarios'];
 	translate?: DevtoolsHost['translate'];
+	/** Panel language; re-renders the panel when it changes. */
+	locale?: string;
+	/** Extra languages or overrides for the bundled catalogs (see `DevtoolsHost.messages`). */
+	messages?: DevtoolsHost['messages'];
 	/** Game UI rendered inside the Rules / UI Lab tabs (keeps the game's CSS). */
 	slots?: { rules?: ReactNode; lab?: ReactNode };
 }
@@ -110,9 +114,13 @@ function createHost(
 		...(options.scenarios
 			? { scenarios: (players) => current().scenarios?.(players) ?? [] }
 			: {}),
-		translate: (label) =>
-			current().translate?.(label) ??
-			(typeof label === 'string' ? label : label.key),
+		translate: (text, params) => current().translate?.(text, params),
+		get locale() {
+			return current().locale;
+		},
+		get messages() {
+			return current().messages;
+		},
 	};
 }
 
@@ -191,10 +199,12 @@ export function useDevtools(
 
 	const view = enabled?.view ?? null;
 	const viewer = enabled?.viewer[0] ?? null;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: notify on view/viewer changes
+	const locale = enabled?.locale;
+	const messages = enabled?.messages;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: notify on view/viewer/language changes
 	useEffect(() => {
 		for (const listener of [...listeners]) listener();
-	}, [view, viewer, listeners]);
+	}, [view, viewer, locale, messages, listeners]);
 
 	useEffect(() => () => store?.setBusy(ARENA_BUSY, false), [store]);
 	const setArenaBusy = useCallback(
