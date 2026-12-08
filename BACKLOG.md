@@ -7,7 +7,7 @@ Independent workstreams ready to pick up **one topic per fresh agent/run**. Each
 ## Track 1: Replay, `@bame/sandbox` & `@bame/devtools` (+ Midgatan sandbox and creative mode)
 **Goal:** Game-agnostic building blocks instead of Midgatan's bespoke sandbox: `extendGame` and replay/snapshot/scenario tools in `@bame/core`, a shippable `@bame/sandbox` (edits, pause, seats, plugins), a dev-only `@bame/devtools` (store, network simulation, `<bame-devtools>` panel), and on top of them Midgatan's player-facing **creative** mode.
 
-- **Phases 1A, 1B, 1H1 and 1H2 — done.** State, decisions still in force, known gaps and testing notes: **[docs/plans/track-1-status.md](./docs/plans/track-1-status.md)**. Read it before any Track 1 work.
+- **Phases 1A, 1B, 1H1, 1H2 and 1H2b — done.** State, decisions still in force, known gaps and testing notes: **[docs/plans/track-1-status.md](./docs/plans/track-1-status.md)**. Read it before any Track 1 work.
 - **Next, in this order, one session each.** Both repos, on `main`, no branches. Don't commit until the owner has validated the result. Each step ends with bame `pnpm build && pnpm check && pnpm typecheck && pnpm test` and Midgatan `pnpm check && pnpm test && pnpm build` passing, plus a short report of what to try in the app.
 
 ### 1H1 — Tests that catch real breakage *(Completed)*
@@ -16,11 +16,11 @@ Flaky tests fixed (leaked storage mocks in Midgatan, now `blockStorage()` and an
 ### 1H2 — `MatchArena` without dev code *(Completed)*
 Production components read no devtools: sessions pass `dev.present(live)` (state, turn, `canMove`, moves, error, notifications, plus `key` and `animate`) to the arena, and UI Lab previews and scrub substitute those inputs; notifications are a controlled feed (`useMatchNotifications`); sandbox options arrive as `unlimitedResources`/`buildingRules`/`boardPick` props; `?seed`/`?autoplay`/`?botDelay` via `useLocalMatchOverrides`; `src/devtools/scenarios/` → `previews/`; the architecture check blocks devtools imports from `src/components/`.
 
-### 1H2b — Devtools usability pass
-The owner found the panel hard to use (seat View/Control break the game flow, free-text action fields, tools of modules not in the match, Network has no effect locally, Scenarios mixes match states and UI Lab). Agreed design, tab by tab: **[docs/plans/track-1h-devtools-usability.md](./docs/plans/track-1h-devtools-usability.md)**. Before 1H3, so 1H3 translates the final panel.
+### 1H2b — Devtools usability pass *(Completed)*
+Tabs Players / Edit / Rules / States / History / Inspect / UI Lab / Network (online only). "Played by" (You / Bot) is `sandbox.controlled`, every other seat is a bot, viewing a bot seat is read-only; Pause/Step in the header; Edit forms from field `choices`/`initial`/`subject` and action `group`/`submit`/`visible` (module tools hidden when the module is off); scenarios with descriptions, filtered by module; History diff; searchable Inspect tree; UI Lab reorganized (one-click states, no production/ticker previews). Details in the status doc.
 
 ### 1H3 — Player-facing text (i18n contract) for sandbox and devtools
-Creative mode shows sandbox actions to players, in their language. Today field labels fall back to schema keys, error codes show raw, devtools chrome is English-only, and Midgatan detects missing translations by comparing strings.
+Creative mode shows sandbox actions to players, in their language. Today some field labels still fall back to schema keys, untranslated error codes show humanized, devtools chrome is English-only (strings with parameters already in `element/messages.ts`), and Midgatan detects missing translations by comparing strings.
 1. Every player-visible string in sandbox data is `Text`: field labels (no raw keys), option labels, action descriptions. Error codes resolve as messages (`errors:<CODE>` + params) with a readable fallback.
 2. One translate contract for hosts: `translate(text, params?) => string | undefined` (`undefined` = missing, so fallbacks chain without string comparison).
 3. Devtools chrome through a catalog (`devtools` namespace): bame ships English, hosts add or override languages and pass `locale`; the panel follows the app language. Midgatan provides Spanish.

@@ -30,6 +30,7 @@ import {
 } from './define.js';
 import {
 	describeFields,
+	invalidChoiceField,
 	invalidPlayerField,
 	parsePayload,
 	type SandboxFieldDescriptor,
@@ -210,6 +211,8 @@ export function createSandboxGame<
 		)
 			return fail(SANDBOX_ERROR_CODES.unknownAction, { id });
 		const { action } = entry;
+		if (action.visible && !action.visible(view))
+			return fail(SANDBOX_ERROR_CODES.unavailable);
 		const available = action.available?.(view) ?? true;
 		if (available !== true) return available;
 		if (probe) return true;
@@ -223,6 +226,9 @@ export function createSandboxGame<
 			});
 		const field = invalidPlayerField(action.fields, parsed.value, view.players);
 		if (field) return fail(SANDBOX_ERROR_CODES.invalidPayload, { field });
+		const choice = invalidChoiceField(action.fields, parsed.value, view);
+		if (choice)
+			return fail(SANDBOX_ERROR_CODES.invalidPayload, { field: choice });
 		return action.canPerform?.(view, parsed.value) ?? true;
 	};
 
@@ -463,6 +469,8 @@ export interface SandboxActionDescriptor {
 	plugin: string | null;
 	label: SandboxAction['label'];
 	description?: SandboxAction['description'];
+	group?: SandboxAction['group'];
+	submit?: SandboxAction['submit'];
 	behavior?: SandboxAction['behavior'];
 	continuous?: boolean;
 	reset?: string;
@@ -480,17 +488,29 @@ function registryOf(game: object): Registry {
 	return registry;
 }
 
-/** Plain-data list of the actions available in this match, for any UI. */
+export interface ListSandboxActionsOptions {
+	/** Player the UI edits (resolves fields' `initial` values); default the viewer. */
+	subject?: string | null;
+}
+
+/**
+ * Plain-data list of the actions of this match, for any UI. Actions hidden
+ * by `visible(view)` are left out; fields carry resolved `choices`/`initial`.
+ */
 export function listSandboxActions(
 	game: object,
 	view: MatchView<unknown>,
+	options: ListSandboxActionsOptions = {},
 ): SandboxActionDescriptor[] {
 	const registry = registryOf(game);
 	const state = view.state;
 	if (!isSandboxState(state)) return [];
+	const sandboxView = view as MatchView<AnyState>;
+	const context = { subject: options.subject ?? view.playerId };
 	const out: SandboxActionDescriptor[] = [];
 	for (const [id, { action, part }] of registry.actions) {
 		if (part !== null && !state.sandbox.plugins.includes(part)) continue;
+		if (action.visible && !action.visible(sandboxView)) continue;
 		out.push({
 			id,
 			plugin: part,
@@ -498,13 +518,15 @@ export function listSandboxActions(
 			...(action.description !== undefined
 				? { description: action.description }
 				: {}),
+			...(action.group !== undefined ? { group: action.group } : {}),
+			...(action.submit !== undefined ? { submit: action.submit } : {}),
 			...(action.behavior ? { behavior: action.behavior } : {}),
 			...(action.continuous ? { continuous: true } : {}),
 			...(action.reset ? { reset: action.reset } : {}),
 			...(action.undo ? { undo: action.undo } : {}),
 			...(action.audience ? { audience: [...action.audience] } : {}),
-			fields: describeFields(action.fields),
-			available: registry.edit(view as MatchView<AnyState>, id, undefined, {
+			fields: describeFields(action.fields, sandboxView, context),
+			available: registry.edit(sandboxView, id, undefined, {
 				probe: true,
 			}),
 		});

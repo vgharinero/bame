@@ -7,6 +7,19 @@ import {
 	safeParseSchema,
 	type Text,
 } from '@bame/core/patterns';
+import type { SandboxActionView } from './define.js';
+
+/** One allowed value of a field whose options depend on the match. */
+export interface SandboxChoice {
+	value: string;
+	label: Text;
+}
+
+/** What field callbacks see: the caller's view and the panel's selected player. */
+export interface SandboxFieldContext {
+	/** Player the UI edits (its player picker); `null` when it has none. */
+	subject: string | null;
+}
 
 /**
  * One payload field: a core field builder result (`numberField()`,
@@ -22,6 +35,21 @@ export type SandboxField = Partial<
 	default?: unknown;
 	/** The field may be omitted (and has no default). */
 	optional?: boolean;
+	/**
+	 * Allowed values for this match (e.g. its phases or cards), validated like
+	 * a choice: a string must be one of them, a list may only hold them and a
+	 * record (`type: 'counts'`) may only use them as keys. UIs render a select.
+	 */
+	// biome-ignore lint/suspicious/noExplicitAny: any game view
+	choices?: (view: SandboxActionView<any>) => readonly SandboxChoice[];
+	/** UI start value for this match (e.g. a player's current counts); never used to fill payloads. */
+	initial?: (
+		// biome-ignore lint/suspicious/noExplicitAny: any game view
+		view: SandboxActionView<any>,
+		context: SandboxFieldContext,
+	) => unknown;
+	/** `targetField('player')`: UIs fill it from their player picker instead of showing it. */
+	subject?: boolean;
 };
 
 export type SandboxFields = Record<string, SandboxField>;
@@ -54,11 +82,18 @@ export type PayloadOf<T> = T extends StandardSchema
 		: never;
 
 /** Plain, JSON-serializable description of one field for UIs (no schema). */
-export type SandboxFieldDescriptor = Omit<SandboxField, 'schema' | 'label'> & {
+export type SandboxFieldDescriptor = Omit<
+	SandboxField,
+	'schema' | 'label' | 'choices' | 'initial'
+> & {
 	key: string;
 	label: Text;
 	type: string;
 	optional: boolean;
+	/** Resolved `choices(view)` (only when described for a view). */
+	choices?: SandboxChoice[];
+	/** Resolved `initial(view, context)` (only when described for a view). */
+	initial?: unknown;
 };
 
 export const isStandardSchema = (value: unknown): value is StandardSchema =>
@@ -109,21 +144,64 @@ export function parsePayload(
 	return issues.length > 0 ? { issues } : { value };
 }
 
-/** Describe fields as plain data (labels default to the field key). */
+/**
+ * Describe fields as plain data (labels default to the field key). With a
+ * view, match-dependent `choices` and `initial` values are resolved too.
+ */
 export function describeFields(
 	fields: SandboxFields | StandardSchema,
+	// biome-ignore lint/suspicious/noExplicitAny: any game view
+	view?: SandboxActionView<any>,
+	context: SandboxFieldContext = { subject: view?.playerId ?? null },
 ): SandboxFieldDescriptor[] | null {
 	if (isStandardSchema(fields)) return null;
 	return Object.entries(fields).map(([key, field]) => {
-		const { schema: _schema, label, optional, ...rest } = field;
-		return {
+		const {
+			schema: _schema,
+			label,
+			optional,
+			choices,
+			initial,
+			...rest
+		} = field;
+		const described: SandboxFieldDescriptor = {
 			...structuredClone(rest),
 			key,
 			label: label ?? key,
 			type: field.type ?? 'unknown',
 			optional: Boolean(optional) && !Object.hasOwn(field, 'default'),
 		};
+		if (view && choices)
+			described.choices = choices(view).map((choice) => ({ ...choice }));
+		if (view && initial) {
+			const value = initial(view, context);
+			if (value !== undefined) described.initial = structuredClone(value);
+		}
+		return described;
 	});
+}
+
+/** First field whose value is not one of its `choices` for this view. */
+export function invalidChoiceField(
+	fields: SandboxFields | StandardSchema,
+	payload: unknown,
+	// biome-ignore lint/suspicious/noExplicitAny: any game view
+	view: SandboxActionView<any>,
+): string | undefined {
+	if (isStandardSchema(fields) || !isRecord(payload)) return undefined;
+	for (const [key, field] of Object.entries(fields)) {
+		const value = payload[key];
+		if (!field.choices || value === undefined || value === null) continue;
+		const allowed = new Set(field.choices(view).map((choice) => choice.value));
+		const used = Array.isArray(value)
+			? value
+			: isRecord(value)
+				? Object.keys(value)
+				: [value];
+		if (used.some((item) => typeof item !== 'string' || !allowed.has(item)))
+			return key;
+	}
+	return undefined;
 }
 
 /** Player-target fields (`targetField('player')`) are checked against the match's seats (`null` = no player). */

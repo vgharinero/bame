@@ -6,6 +6,7 @@ import {
 	numberField,
 	setting,
 	targetField,
+	textField,
 } from '@bame/core/patterns';
 import { defineScenario } from '@bame/core/replay';
 import {
@@ -50,7 +51,15 @@ const game = createSandboxGame(
 			defineSandboxAction({
 				id: 'counter:set',
 				label: 'Set count',
-				fields: { count: numberField({ min: 0 }) },
+				group: 'Counter',
+				submit: 'Set',
+				fields: {
+					count: {
+						...numberField({ min: 0 }),
+						label: 'Count',
+						initial: (view) => (view.state as CounterState).count,
+					},
+				},
 				execute(ctx, { count }) {
 					(ctx.state as CounterState).count = count;
 				},
@@ -58,12 +67,43 @@ const game = createSandboxGame(
 			defineSandboxAction({
 				id: 'counter:erase',
 				label: 'Erase mark',
+				group: 'Marks',
 				continuous: true,
 				fields: { mark: targetField('mark') },
 				execute(ctx, { mark }) {
 					const state = ctx.state as CounterState;
 					state.marks = state.marks.filter((m) => m !== mark);
 				},
+			}),
+			defineSandboxAction({
+				id: 'counter:tag',
+				label: 'Tag mark',
+				group: 'Marks',
+				fields: {
+					mark: {
+						...textField(),
+						label: 'Mark',
+						choices: (view) =>
+							(view.state as CounterState).marks.map((m) => ({
+								value: m,
+								label: m.toUpperCase(),
+							})),
+					},
+					playerId: { ...targetField('player'), subject: true },
+				},
+				execute(ctx, { mark, playerId }) {
+					const state = ctx.state as CounterState;
+					state.marks = state.marks.map((m) =>
+						m === mark ? `${m}@${playerId}` : m,
+					);
+				},
+			}),
+			defineSandboxAction({
+				id: 'counter:hidden',
+				label: 'Hidden tool',
+				visible: () => false,
+				fields: {},
+				execute() {},
 			}),
 		],
 	}),
@@ -181,6 +221,13 @@ async function mount(host: DevtoolsHost) {
 	await flush();
 }
 
+const tabs = () => $$('[role="tab"]').map((t) => t.textContent?.trim());
+const seatRow = (id: string) => $(`tr[data-seat="${id}"]`);
+const playedBy = (id: string, who: 'bot' | 'you') =>
+	seatRow(id).querySelector(`[data-played-by="${who}"]`) as HTMLButtonElement;
+const pressed = (id: string) =>
+	playedBy(id, 'you').getAttribute('aria-pressed') === 'true' ? 'you' : 'bot';
+
 describe('<bame-devtools>', () => {
 	it('renders a pill that opens a panel with only the available tabs', async () => {
 		const { host } = await fixture({ sandbox: false });
@@ -190,56 +237,117 @@ describe('<bame-devtools>', () => {
 		await flush();
 		expect(store.getSnapshot().panelMode).toBe('open');
 		expect($('[role="dialog"]')).not.toBeNull();
-		expect($$('[role="tab"]').map((t) => t.textContent?.trim())).toEqual([
-			'Table',
-		]);
-		expect($('.context').textContent).toBe("local · turn 1 · Alice's turn");
-		// Read-only without the sandbox capability.
-		expect(
-			$$('button').some((b) => b.textContent?.trim() === 'Take turn'),
-		).toBe(false);
+		expect(tabs()).toEqual(['Players', 'Inspect']);
+		expect($('.context').textContent).toBe('local · turn 1 · ▶ Alice');
+		// Read-only without the sandbox capability: no Played by, no Give turn, no header controls.
+		expect($$('[data-played-by]')).toHaveLength(0);
+		expect($('.give-turn')).toBeNull();
+		expect($('[data-control="pause"]')).toBeNull();
+		expect(seatRow('b').textContent).toContain('🤖 Bot');
 	});
 
-	it('shows sandbox tabs and edits through the host', async () => {
+	it('keeps Pause and Step in the header on every tab', async () => {
+		const { host, edit } = await fixture({ history: true });
+		await mount(host);
+		store.open();
+		await flush();
+		expect(tabs()).toEqual([
+			'Players',
+			'Edit',
+			'Rules',
+			'States',
+			'History',
+			'Inspect',
+		]);
+		store.setTab('inspect');
+		await flush();
+		$('[data-control="pause"]').click();
+		await flush();
+		expect(edit).toHaveBeenLastCalledWith('sandbox:pause', { paused: true });
+		expect($('[data-control="pause"]').textContent?.trim()).toBe(
+			'▶ Resume bots',
+		);
+		expect($('.feedback').textContent?.trim()).toBe('Bots paused');
+		$('[data-control="step"]').click();
+		await flush();
+		expect(edit).toHaveBeenLastCalledWith('sandbox:step', {});
+		expect(root().textContent).toContain('step budget 1');
+	});
+
+	it('gives the turn without changing who plays the seat', async () => {
 		const { host, edit } = await fixture();
 		await mount(host);
 		store.open();
 		await flush();
-		expect($$('[role="tab"]').map((t) => t.textContent?.trim())).toEqual([
-			'Table',
-			'Actions',
-			'Rules',
-		]);
-		button('⏸ Pause').click();
-		await flush();
-		expect(edit).toHaveBeenLastCalledWith('sandbox:pause', { paused: true });
-		expect(button('▶ Resume')).toBeTruthy();
-		button('Step 1').click();
-		await flush();
-		expect(edit).toHaveBeenLastCalledWith('sandbox:step', {});
-		expect(root().textContent).toContain('budget 1');
-		const takeTurn = $$('button').filter(
-			(b) => b.textContent?.trim() === 'Take turn',
-		);
-		expect(takeTurn).toHaveLength(2);
-		takeTurn[0].click();
+		expect(['a', 'b', 'c'].map(pressed)).toEqual(['you', 'bot', 'bot']);
+		const give = $$('.give-turn');
+		expect(give).toHaveLength(2);
+		give[0].click();
 		await flush();
 		expect(edit).toHaveBeenLastCalledWith('sandbox:takeTurn', {
 			playerId: 'b',
-			exclusive: true,
+			control: false,
 		});
-		expect(host.view.setPlayerId).toHaveBeenCalledWith('b');
-		expect($('.context').textContent).toBe("local · turn 2 · b's turn");
-		const controls = $$('input[type="checkbox"]') as HTMLInputElement[];
-		expect(controls.map((c) => c.checked)).toEqual([false, true, false]);
-		controls[2].click();
-		await flush();
-		expect(edit).toHaveBeenLastCalledWith('sandbox:control', {
-			playerIds: ['b', 'c'],
-		});
+		// b is a bot seat: the bot plays it, the view stays on yours.
+		expect(host.view.setPlayerId).not.toHaveBeenCalled();
+		expect(['a', 'b', 'c'].map(pressed)).toEqual(['you', 'bot', 'bot']);
+		expect($('.context').textContent).toBe('local · turn 2 · ▶ b');
+		expect($('.feedback').textContent?.trim()).toBe('Turn given to b');
 	});
 
-	it('switches the viewed seat and renders edit errors inline', async () => {
+	it('Played by: taking over the seat the game waits on views it (no stall)', async () => {
+		const { host, edit } = await fixture();
+		await mount(host);
+		store.open();
+		await flush();
+		$$('.give-turn')[0].click();
+		await flush();
+		playedBy('b', 'you').click();
+		await flush();
+		expect(edit).toHaveBeenLastCalledWith('sandbox:control', {
+			playerIds: ['a', 'b'],
+		});
+		expect(host.view.setPlayerId).toHaveBeenLastCalledWith('b');
+		expect(host.view.playerId()).toBe('b');
+		expect(['a', 'b', 'c'].map(pressed)).toEqual(['you', 'you', 'bot']);
+		expect($('.viewing').textContent).toBe('Viewing b · you act as b');
+		// A seat you play that is not current does not steal the view.
+		playedBy('c', 'you').click();
+		await flush();
+		expect(host.view.playerId()).toBe('b');
+	});
+
+	it('Played by: handing your seat to a bot never leaves you acting for it (no race)', async () => {
+		const { host, edit } = await fixture();
+		await mount(host);
+		store.open();
+		await flush();
+		playedBy('c', 'you').click();
+		await flush();
+		playedBy('a', 'bot').click();
+		await flush();
+		expect(edit).toHaveBeenLastCalledWith('sandbox:control', {
+			playerIds: ['c'],
+		});
+		// The view moves to a seat you still play.
+		expect(host.view.playerId()).toBe('c');
+		playedBy('c', 'bot').click();
+		await flush();
+		expect($('.feedback')?.textContent?.trim()).toBe(
+			'c is now played by a bot',
+		);
+		// No seat left: you stay as a read-only spectator.
+		expect(host.view.playerId()).toBe('c');
+		expect($('.viewing').textContent).toBe(
+			'Viewing c · read-only (a bot plays this seat)',
+		);
+		// Taking a seat back while spectating views it.
+		playedBy('b', 'you').click();
+		await flush();
+		expect(host.view.playerId()).toBe('b');
+	});
+
+	it('switches the viewed seat and shows readable errors in the feedback line', async () => {
 		const { host, edit } = await fixture();
 		edit.mockResolvedValueOnce({ ok: false, code: 'SANDBOX_PAUSED' });
 		await mount(host);
@@ -250,9 +358,9 @@ describe('<bame-devtools>', () => {
 		radios[2].click();
 		await flush();
 		expect(host.view.setPlayerId).toHaveBeenCalledWith('c');
-		button('⏸ Pause').click();
+		$('[data-control="pause"]').click();
 		await flush();
-		expect($('.error').textContent).toContain('SANDBOX_PAUSED');
+		expect($('.feedback.error').textContent?.trim()).toBe('✗ Sandbox paused');
 	});
 
 	it('shows badges and resets overrides from the pill', async () => {
@@ -413,17 +521,12 @@ describe('<bame-devtools>', () => {
 		await mount(host);
 		store.open();
 		await flush();
-		expect($$('[role="tab"]').map((t) => t.textContent?.trim())).toEqual([
-			'Table',
-		]);
+		expect(tabs()).toEqual(['Players', 'Inspect']);
 		const slotted = document.createElement('div');
-		slotted.slot = 'scenarios';
+		slotted.slot = 'lab';
 		mounted?.element.appendChild(slotted);
 		await flush();
-		expect($$('[role="tab"]').map((t) => t.textContent?.trim())).toEqual([
-			'Table',
-			'Scenarios',
-		]);
+		expect(tabs()).toEqual(['Players', 'Inspect', 'UI Lab']);
 	});
 
 	it('swaps hosts and unmounts cleanly', async () => {
@@ -434,9 +537,7 @@ describe('<bame-devtools>', () => {
 		await flush();
 		mounted?.setHost(second.host);
 		await flush();
-		expect($$('[role="tab"]').map((t) => t.textContent?.trim())).toEqual([
-			'Table',
-		]);
+		expect(tabs()).toEqual(['Players', 'Inspect']);
 		const element = mounted?.element;
 		mounted?.destroy();
 		mounted = null;
@@ -444,39 +545,72 @@ describe('<bame-devtools>', () => {
 		expect(document.querySelector('bame-devtools')).toBeNull();
 	});
 
-	it('renders action forms from field descriptors and starts board picks', async () => {
+	it('renders Edit sections with match choices, start values and the player picker', async () => {
 		const { host, edit } = await fixture();
 		await mount(host);
 		store.open();
-		store.setTab('actions');
+		store.setTab('edit');
 		await flush();
-		expect($$('section.group h3').map((h) => h.textContent)).toEqual([
-			'sandbox',
-			'counter',
+		// Built-ins and hidden actions are not listed; groups are sections.
+		expect(
+			$$('[data-section] .section-title').map((h) => h.textContent),
+		).toEqual(['Counter', 'Marks']);
+		expect($$('[data-action]').map((a) => a.dataset.action)).toEqual([
+			'counter:set',
+			'counter:erase',
+			'counter:tag',
 		]);
-		button('Set count ▸').click();
+		const count = $('#bd-counter-set-count') as HTMLInputElement;
+		// The start value follows the match.
+		expect(count.value).toBe('0');
+		$('[data-action="counter:set"] button[aria-label="Count +1"]').click();
 		await flush();
-		const input = $('#bd-field-count') as HTMLInputElement;
-		expect(input.type).toBe('number');
-		input.value = '7';
-		input.dispatchEvent(new Event('input'));
-		button('Apply').click();
+		button('Set').click();
 		await flush();
-		expect(edit).toHaveBeenLastCalledWith('counter:set', { count: 7 });
-		expect(host.view.get()?.state).toMatchObject({ count: 7 });
-		button('Erase mark ⌖').click();
+		expect(edit).toHaveBeenLastCalledWith('counter:set', { count: 1 });
+		expect(host.view.get()?.state).toMatchObject({ count: 1 });
+		expect($('.feedback').textContent?.trim()).toBe('✓ Set count');
+		// Choices come from the match and are a select; the player comes from the picker.
+		const mark = $('#bd-counter-tag-mark') as HTMLSelectElement;
+		expect([...mark.options].map((o) => o.textContent?.trim())).toEqual([
+			'M1',
+			'M2',
+		]);
+		const subject = $('#bd-subject') as HTMLSelectElement;
+		expect(subject.value).toBe('a');
+		subject.value = 'c';
+		subject.dispatchEvent(new Event('change'));
+		mark.value = 'm2';
+		mark.dispatchEvent(new Event('change'));
+		await flush();
+		$('[data-action="counter:tag"] button[type="submit"]').click();
+		await flush();
+		expect(edit).toHaveBeenLastCalledWith('counter:tag', {
+			mark: 'm2',
+			playerId: 'c',
+		});
+		expect($('.feedback').textContent?.trim()).toBe('✓ Tag mark · c');
+		$('[data-action="counter:erase"] button').click();
 		expect(store.getSnapshot()).toMatchObject({
 			panelMode: 'picking',
 			activeTool: 'counter:erase',
 		});
-		store.endPick();
-		const filter = $('input.filter') as HTMLInputElement;
-		filter.value = 'erase';
-		filter.dispatchEvent(new Event('input'));
-		await flush();
-		expect($$('button.action').map((b) => b.textContent?.trim())).toEqual([
-			'Erase mark ⌖',
-		]);
+	});
+
+	it('rejects values outside a field’s choices and hides invisible actions', async () => {
+		const { host } = await fixture();
+		const view = host.view.get() as MatchView<unknown>;
+		const { listSandboxActions } = await import('@bame/sandbox');
+		expect(listSandboxActions(game, view).map((a) => a.id)).not.toContain(
+			'counter:hidden',
+		);
+		expect(
+			await host.sandbox?.edit('counter:tag', { mark: 'nope', playerId: 'a' }),
+		).toMatchObject({ ok: false, code: 'SANDBOX_INVALID_PAYLOAD' });
+		expect(await host.sandbox?.edit('counter:hidden', {})).toMatchObject({
+			ok: false,
+			code: 'SANDBOX_UNAVAILABLE',
+		});
 	});
 
 	it('resolves board picks to the action target field', async () => {
@@ -511,6 +645,10 @@ describe('<bame-devtools>', () => {
 		store.open();
 		store.setTab('rules');
 		await flush();
+		expect($('[data-control="pause"]')).not.toBeNull();
+		expect($$('label.switch').map((l) => l.textContent?.trim())).toEqual([
+			'Double adds',
+		]);
 		const double = $$('label.switch').find((l) =>
 			l.textContent?.includes('Double adds'),
 		);
@@ -530,7 +668,7 @@ describe('<bame-devtools>', () => {
 		await move('b', 3);
 		await mount(host);
 		store.open();
-		store.setTab('timeline');
+		store.setTab('history');
 		await flush();
 		const steps = $$('button.step');
 		expect(
@@ -555,11 +693,18 @@ describe('<bame-devtools>', () => {
 			panelMode: 'open',
 			timeline: { index: null, preview: null },
 		});
-		expect($('.notice').textContent?.trim()).toBe('Forked at #1');
+		expect($('.feedback').textContent?.trim()).toBe('Forked at #1');
 		expect($$('button.step')).toHaveLength(2);
-		button('Check').click();
+		$$('button.step')[0].click();
 		await flush();
-		expect($('.notice').textContent?.trim()).toBe('Replay consistent ✓');
+		store.returnToLive();
+		await flush();
+		expect($('[data-section="history:diff"]').textContent).toContain(
+			'count: 0 → 2',
+		);
+		button('Replay check').click();
+		await flush();
+		expect($('.feedback').textContent?.trim()).toBe('Replay consistent ✓');
 	});
 
 	it('drives network overrides from the Network tab', async () => {
@@ -587,19 +732,51 @@ describe('<bame-devtools>', () => {
 		const { host, loadMatch, matchId } = await fixture({ history: true });
 		await mount(host);
 		store.open();
-		store.setTab('scenarios');
+		store.setTab('states');
 		await flush();
+		expect($('[data-section="states:scenarios"]').textContent).toContain(
+			'Load replaces the current match',
+		);
 		button('Load').click();
 		await flush();
 		expect(loadMatch).toHaveBeenCalledWith(
 			expect.objectContaining({ id: matchId }),
 		);
 		expect(host.view.get()?.state).toMatchObject({ count: 42 });
-		expect($('.notice').textContent?.trim()).toBe('Loaded “Big count”');
-		store.setTab('table');
+		expect($('.feedback').textContent?.trim()).toBe('Loaded “Big count”');
+		store.setTab('players');
 		await flush();
-		store.setTab('scenarios');
+		store.setTab('states');
 		await flush();
-		expect($('.notice')).toBeNull();
+		expect($('.feedback')).toBeNull();
+	});
+
+	it('inspects the shown state: expand, search and changed paths', async () => {
+		const { host, move } = await fixture({ history: true });
+		await move('a', 2);
+		await mount(host);
+		store.open();
+		store.setTab('inspect');
+		await flush();
+		// `state` starts expanded; the last step changed `count`.
+		const count = $('[data-path="state.count"]');
+		expect(count.textContent).toContain('2');
+		expect(count.classList.contains('changed')).toBe(true);
+		expect($('[data-path="state.marks"]').classList.contains('changed')).toBe(
+			false,
+		);
+		const search = $('input[type="search"]') as HTMLInputElement;
+		search.value = 'm2';
+		search.dispatchEvent(new Event('input'));
+		await flush();
+		expect($('.tree').textContent).toContain('state.marks[1]');
+		// Scrubbing inspects the scrubbed step.
+		store.scrub(0, 1);
+		await flush();
+		store.open();
+		store.setTab('inspect');
+		search.value = '';
+		search.dispatchEvent(new Event('input'));
+		await flush();
 	});
 });

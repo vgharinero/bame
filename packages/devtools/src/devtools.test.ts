@@ -90,16 +90,16 @@ describe('createDevtoolsStore', () => {
 	it('persists the selected tab and playback speed', () => {
 		const storage = memoryStorage();
 		const store = createDevtoolsStore({ storage });
-		expect(store.getSnapshot().panelTab).toBe('table');
+		expect(store.getSnapshot().panelTab).toBe('players');
 		expect(store.getSnapshot().timeline.speedMs).toBe(500);
-		store.setTab('timeline');
+		store.setTab('history');
 		store.setSpeed(5);
 		expect(store.getSnapshot().timeline.speedMs).toBe(16);
 		store.setSpeed(250);
 		expect(() => store.setTab('nope' as never)).toThrow(/Unknown devtools tab/);
 		const again = createDevtoolsStore({ storage });
 		expect(again.getSnapshot()).toMatchObject({
-			panelTab: 'timeline',
+			panelTab: 'history',
 			timeline: { speedMs: 250 },
 		});
 		const broken = createDevtoolsStore({
@@ -108,7 +108,7 @@ describe('createDevtoolsStore', () => {
 			}),
 		});
 		expect(broken.getSnapshot()).toMatchObject({
-			panelTab: 'table',
+			panelTab: 'players',
 			timeline: { speedMs: 500 },
 		});
 	});

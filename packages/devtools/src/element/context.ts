@@ -14,13 +14,20 @@ export interface EditError {
 
 /** Element-local UI state (not persisted, not in the store). */
 export interface UiState {
-	filter: string;
-	expanded: string | null;
+	/** Form values per draft key (action id, option key, ...). */
 	drafts: Record<string, Record<string, unknown>>;
-	inspectorOpen: boolean;
+	/** Fields the user changed per draft key; untouched fields follow the match. */
+	touched: Record<string, Set<string>>;
+	/** Player the Edit tab targets (`null`: the current player). */
+	subject: string | null;
+	/** Open state of collapsible sections, by section key. */
+	sections: Record<string, boolean>;
+	/** Inspect tab: expanded paths and search text. */
+	inspect: { open: Set<string>; query: string };
 	tall: boolean;
 	/** Timeline step whose diff is shown. */
 	selected: number | null;
+	/** The panel's feedback line (results); errors come from `error`. */
 	notice: string | null;
 }
 
@@ -45,11 +52,24 @@ export interface TabContext {
 	timeline: LoadedTimeline | null;
 	/** `true`, or the rejection code. */
 	availability(actionId: string): true | string;
-	/** Run a sandbox edit; failures render inline. `then` runs on success. */
-	edit(actionId: string, payload?: unknown, then?: () => void): void;
+	/**
+	 * Run a sandbox edit; the result shows in the feedback line. `then` runs on
+	 * success and may return the feedback text (default: the action's label).
+	 */
+	edit(
+		actionId: string,
+		payload?: unknown,
+		// biome-ignore lint/suspicious/noConfusingVoidType: optional feedback
+		then?: () => string | void,
+	): void;
 	/** Run any async devtools operation with the same pending/error handling. */
 	run(action: string, task: () => Promise<unknown>): void;
 	t(label: string | MessageReference): string;
 	seatName(id: string): string;
+	/** The view the game shows: the scrubbed step while scrubbing, else live. */
+	shown: MatchView<unknown> | null;
+	/** Whether a collapsible section is open (`fallback` until toggled). */
+	isOpen(key: string, fallback: boolean): boolean;
+	setOpen(key: string, open: boolean): void;
 	invalidate(): void;
 }

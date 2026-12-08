@@ -60,10 +60,10 @@ import { mountDevtools, type DevtoolsHost } from '@bame/devtools/element';
 const host: DevtoolsHost = {
   label: 'local',
   view: { get: () => view, subscribe: onViewChange, playerId: () => me, setPlayerId: switchSeat },
-  sandbox: { game: sandboxGame, edit: (id, payload) => sandboxEdit(id, payload) }, // Actions, Rules
-  history: runtimeHistory(sandboxGame, runtime.matches, matchId),                   // Timeline; runtime from createBame({ allowMatchLoad: true })
-  network: true,                                  // Network: the runtime is wrapped with withNetworkSimulation
-  scenarios: (players) => myScenarios(players),   // Scenarios: defineScenario(...) results for these seats
+  sandbox: { game: sandboxGame, edit: (id, payload) => sandboxEdit(id, payload) }, // Players' "Played by", Edit, Rules
+  history: runtimeHistory(sandboxGame, runtime.matches, matchId),                   // History, Inspect; runtime from createBame({ allowMatchLoad: true })
+  network: true,                                  // Network: only for online matches (the runtime is wrapped with withNetworkSimulation)
+  scenarios: (players) => myScenarios(players),   // States: defineScenario(...) results for these seats (their `description` is shown)
   translate: (label) => t(label),
 };
 const devtools = mountDevtools({ store: ui, host });
@@ -71,7 +71,18 @@ devtools.setHost(nextHost); // new match, same panel state
 devtools.destroy();
 ```
 
-Tabs appear only for the capabilities the host provides: **Table** (seats, turn, inspector), **Actions** (every `listSandboxActions` entry as a form; board-target fields start a pick), **Rules** (pause, plugin options), **Timeline** (steps, diff, scrub/playback, fork, export/import, replay check), **Network** and **Scenarios**. Light-DOM children with `slot="rules"` or `slot="scenarios"` render inside those tabs and get the panel's look: plain `button` (`primary`, `ghost`, `active`), `input`, `select`, `textarea`, `fieldset`/`legend`, `h3`, `p` and the helper classes `row`, `grid`, `field`/`label`, `check`, `muted`, `mono`, `notice` and `error` are styled for you, so game tools need little or no CSS of their own. `Shift+D` toggles the panel; `Esc` cancels a pick or scrub.
+Tabs appear only for the capabilities the host provides (or the slots you fill):
+
+- **Players**: seats with *Played by* (You / Bot, the sandbox `controlled` list), the viewed seat (👁) and *Give turn*. Viewing a seat a bot plays is read-only for the game to render (spectator).
+- **Edit**: every `listSandboxActions` entry as a form, grouped by the action's `group` in collapsible sections, with a player picker for `subject` fields. Fields use their `choices` (selects) and `initial` values; counts get steppers and *Fill*; board-target fields start a pick. Built-in `sandbox:*` actions are not listed (they live in the header and Players).
+- **Rules**: plugin options with their hints, plus `slot="rules"`.
+- **States**: scenarios (name, description, Load) and export/import.
+- **History**: steps, scrub/playback, fork, replay check and what changed.
+- **Inspect**: the view as a searchable tree; copy path or value; changed values are highlighted.
+- **UI Lab**: `slot="lab"` (game preview tools).
+- **Network**: latency, failures, offline, presence.
+
+Pause and Step sit in the panel header; the result of the last action (or its readable error) is one feedback line at the bottom. Light-DOM children with `slot="rules"` or `slot="lab"` render inside those tabs and get the panel's look: plain `button` (`primary`, `ghost`, `active`), `input`, `select`, `textarea`, `fieldset`/`legend`, `details`/`summary`, `h3`, `p` and the helper classes `row`, `grid`, `group`, `button-list`, `hint`, `field`/`label`, `check`, `muted`, `mono`, `notice` and `error` are styled for you, so game tools need little or no CSS of their own. `Shift+D` toggles the panel; `Esc` cancels a pick or scrub.
 
 While scrubbing, the store's `timeline.preview` holds the projected view of the scrubbed step for the viewer; render it instead of the live view. While picking, call `resolvePick({ game, view, activeTool, edit, endPick })` to learn which board target to make clickable.
 
@@ -89,7 +100,7 @@ const dev = useDevtools(import.meta.env.DEV && {
   sandbox: { game: sandboxGame, edit: moves.sandboxEdit },
   history: matchId ? runtimeHistory(sandboxGame, runtime.matches, matchId) : undefined,
   network: true,
-  slots: { scenarios: <MyPreviews /> },
+  slots: { lab: <MyPreviews /> },           // also `rules`
 });
 const shown = dev.preview ?? view;                   // scrubbed step, or live
 const botsEnabled = !dev.busy;                       // picking, scrubbing or any busy source

@@ -37,8 +37,8 @@ export interface UseDevtoolsOptions {
 	network?: boolean;
 	scenarios?: DevtoolsHost['scenarios'];
 	translate?: DevtoolsHost['translate'];
-	/** Game UI rendered inside the Rules / Scenarios tabs (keeps the game's CSS). */
-	slots?: { rules?: ReactNode; scenarios?: ReactNode };
+	/** Game UI rendered inside the Rules / UI Lab tabs (keeps the game's CSS). */
+	slots?: { rules?: ReactNode; lab?: ReactNode };
 }
 
 export interface DevtoolsBinding {
@@ -60,7 +60,7 @@ export interface DevtoolsBinding {
 }
 
 const ARENA_BUSY = 'arena';
-const SLOTS = ['rules', 'scenarios'] as const;
+const SLOTS = ['rules', 'lab'] as const;
 const modules = new WeakMap<object, typeof ElementModule>();
 const noopSubscribe = () => () => {};
 const noop = () => {};
@@ -217,17 +217,17 @@ export function useDevtools(
 	);
 	const slots = enabled?.slots;
 	const hasRules = Boolean(slots?.rules);
-	const hasScenarios = Boolean(slots?.scenarios);
+	const hasLab = Boolean(slots?.lab);
 	useEffect(() => {
 		const element = mounted?.element;
 		if (!element || !containers) return;
-		const wanted = { rules: hasRules, scenarios: hasScenarios };
+		const wanted = { rules: hasRules, lab: hasLab };
 		for (const name of SLOTS) {
 			const div = containers[name];
 			if (wanted[name] && div.parentNode !== element) element.appendChild(div);
 			if (!wanted[name] && div.parentNode) div.remove();
 		}
-	}, [mounted, containers, hasRules, hasScenarios]);
+	}, [mounted, containers, hasRules, hasLab]);
 
 	const activeTool = snapshot?.activeTool ?? null;
 	const pickGame = enabled?.sandbox?.game;
@@ -266,9 +266,7 @@ export function useDevtools(
 						Fragment,
 						null,
 						slots?.rules ? createPortal(slots.rules, containers.rules) : null,
-						slots?.scenarios
-							? createPortal(slots.scenarios, containers.scenarios)
-							: null,
+						slots?.lab ? createPortal(slots.lab, containers.lab) : null,
 					)
 				: null,
 	};

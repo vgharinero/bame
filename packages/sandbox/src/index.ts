@@ -3,6 +3,7 @@ export * from './fields.js';
 export {
 	createSandboxGame,
 	isSandboxState,
+	type ListSandboxActionsOptions,
 	listSandboxActions,
 	listSandboxOptions,
 	type SandboxActionDescriptor,

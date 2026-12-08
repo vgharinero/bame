@@ -6,12 +6,14 @@ export type DevtoolsCorner =
 	| 'top-right';
 
 export type DevtoolsTab =
-	| 'table'
-	| 'actions'
+	| 'players'
+	| 'edit'
 	| 'rules'
-	| 'timeline'
-	| 'network'
-	| 'scenarios';
+	| 'states'
+	| 'history'
+	| 'inspect'
+	| 'lab'
+	| 'network';
 
 export interface DevtoolsTimelineState {
 	/** `null` means live (not scrubbing). */
@@ -83,13 +85,16 @@ const CORNERS: readonly DevtoolsCorner[] = [
 	'top-left',
 	'top-right',
 ];
+/** Tabs in display order (by how often a developer needs them). */
 export const DEVTOOLS_TABS: readonly DevtoolsTab[] = [
-	'table',
-	'actions',
+	'players',
+	'edit',
 	'rules',
-	'timeline',
+	'states',
+	'history',
+	'inspect',
+	'lab',
 	'network',
-	'scenarios',
 ];
 const DEFAULT_KEY = 'bame.devtools';
 const DEFAULT_SPEED_MS = 500;
@@ -147,7 +152,7 @@ export function createDevtoolsStore(
 	let panelMode: DevtoolsPanelMode = 'minimized';
 	let corner: DevtoolsCorner =
 		persisted.corner ?? options.defaultCorner ?? 'bottom-right';
-	let panelTab: DevtoolsTab = persisted.panelTab ?? 'table';
+	let panelTab: DevtoolsTab = persisted.panelTab ?? 'players';
 	let activeTool: string | null = null;
 	let overrides: Record<string, unknown> = {};
 	let timeline: DevtoolsTimelineState = {
