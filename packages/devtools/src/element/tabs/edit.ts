@@ -45,25 +45,62 @@ export function editSubject(ctx: {
 	return view.turn.currentPlayerId ?? view.players[0]?.id ?? null;
 }
 
+/** DOM id prefix of an action's field controls (also keys their helper drafts). */
+const fieldIdPrefix = (actionId: string) =>
+	`bd-${actionId.replace(/[^A-Za-z0-9_-]/g, '-')}-`;
+
+/**
+ * Point the Edit tab at another player. Values the user typed for the previous
+ * player are dropped: every field follows the new player's match state again,
+ * and drafts of actions that target the subject are discarded.
+ */
+export function setEditSubject(ctx: TabContext, subject: string | null) {
+	const { ui } = ctx;
+	if (subject === ui.subject) return;
+	ui.subject = subject;
+	ui.touched = {};
+	for (const action of ctx.actions) {
+		if (!action.fields?.some(isSubjectField)) continue;
+		delete ui.drafts[action.id];
+		const prefix = fieldIdPrefix(action.id);
+		for (const key of Object.keys(ui.drafts))
+			if (key.startsWith(prefix)) delete ui.drafts[key];
+	}
+	ctx.invalidate();
+}
+
+/**
+ * The live draft and touched set of an action. Handlers look them up when they
+ * run (not at render), so a reset in between (new player, new match) is never
+ * written back through a stale object.
+ */
+const draftOf = (ctx: TabContext, actionId: string) => {
+	ctx.ui.drafts[actionId] ??= {};
+	return ctx.ui.drafts[actionId];
+};
+const touchedOf = (ctx: TabContext, actionId: string) => {
+	ctx.ui.touched[actionId] ??= new Set();
+	return ctx.ui.touched[actionId];
+};
+
 /** Current form values: touched fields keep the user's value, others follow the match. */
 function valuesOf(ctx: TabContext, action: SandboxActionDescriptor) {
-	ctx.ui.drafts[action.id] ??= {};
-	ctx.ui.touched[action.id] ??= new Set();
-	const draft = ctx.ui.drafts[action.id];
-	const touched = ctx.ui.touched[action.id];
-	const viewer = ctx.host.view.playerId();
+	const draft = draftOf(ctx, action.id);
+	const touched = touchedOf(ctx, action.id);
+	// Defaults that name a player name the Edit tab's player, not the viewer.
+	const subject = editSubject(ctx);
 	const values: Record<string, unknown> = {};
 	if (action.fields === null) {
 		draft[JSON_DRAFT] ??= '{}';
-		return { draft, touched, values };
+		return { draft, values };
 	}
 	for (const field of action.fields) {
 		if (isSubjectField(field) || isPickField(field)) continue;
 		values[field.key] = touched.has(field.key)
 			? draft[field.key]
-			: initialValue(field, viewer);
+			: initialValue(field, subject);
 	}
-	return { draft, touched, values };
+	return { draft, values };
 }
 
 function actionRow(
@@ -91,21 +128,23 @@ function actionRow(
 				</button>
 			</div>
 			${reasonLine(ctx, available)}`;
-	const { draft, touched, values } = valuesOf(ctx, action);
+	const { draft, values } = valuesOf(ctx, action);
 	const fields = (action.fields ?? []).filter(
 		(f) => !isSubjectField(f) && !isPickField(f),
 	);
 	const subjectField = action.fields?.find(isSubjectField);
 	const set = (key: string) => (value: unknown) => {
-		draft[key] = value;
-		touched.add(key);
+		draftOf(ctx, action.id)[key] = value;
+		touchedOf(ctx, action.id).add(key);
 		ctx.invalidate();
 	};
 	const submit = () => {
 		let payload: unknown;
 		if (action.fields === null)
 			try {
-				payload = JSON.parse(String(draft[JSON_DRAFT] ?? '{}'));
+				payload = JSON.parse(
+					String(draftOf(ctx, action.id)[JSON_DRAFT] ?? '{}'),
+				);
 			} catch {
 				ctx.run(action.id, () => Promise.reject(new Error('INVALID_JSON')));
 				return;
@@ -136,11 +175,13 @@ function actionRow(
 					?disabled=${disabled}
 					.value=${live(String(draft[JSON_DRAFT] ?? ''))}
 					@input=${(e: Event) => {
-						draft[JSON_DRAFT] = (e.currentTarget as HTMLTextAreaElement).value;
+						draftOf(ctx, action.id)[JSON_DRAFT] = (
+							e.currentTarget as HTMLTextAreaElement
+						).value;
 					}}
 				></textarea>`
 			: fields.map((field) => {
-					const id = `bd-${action.id.replace(/[^A-Za-z0-9_-]/g, '-')}-${field.key}`;
+					const id = `${fieldIdPrefix(action.id)}${field.key}`;
 					const control = fieldControl(
 						ctx,
 						field,
@@ -207,10 +248,8 @@ export function editTab(ctx: TabContext) {
 					>
 					<select
 						id="bd-subject"
-						@change=${(e: Event) => {
-							ctx.ui.subject = (e.currentTarget as HTMLSelectElement).value;
-							ctx.invalidate();
-						}}
+						@change=${(e: Event) =>
+							setEditSubject(ctx, (e.currentTarget as HTMLSelectElement).value)}
 					>
 						${view.players.map(
 							({ id }) =>

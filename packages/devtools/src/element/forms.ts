@@ -10,9 +10,13 @@ export const isPickField = (field: SandboxFieldDescriptor) =>
 /** Number fields with few values render as a select (e.g. a die: 1–6). */
 const SMALL_RANGE = 12;
 
+/**
+ * A field's starting value. Player targets default to `player` (the Edit tab's
+ * subject), so a form for another seat never starts on the viewer.
+ */
 export function initialValue(
 	field: SandboxFieldDescriptor,
-	viewer: string | null,
+	player: string | null,
 ): unknown {
 	if (Object.hasOwn(field, 'initial')) return structuredClone(field.initial);
 	if (Object.hasOwn(field, 'default')) return structuredClone(field.default);
@@ -33,10 +37,10 @@ export function initialValue(
 		case 'target':
 			return field.target === 'player'
 				? field.multiple
-					? viewer
-						? [viewer]
+					? player
+						? [player]
 						: []
-					: (viewer ?? '')
+					: (player ?? '')
 				: (field.choices?.[0]?.value ?? '');
 		case 'text':
 			return field.choices?.[0]?.value ?? '';
@@ -129,8 +133,13 @@ export function fieldControl(
 	const players = ctx.view?.players.map((p) => p.id) ?? [];
 	if (field.type === 'counts') {
 		const counts = (value ?? {}) as Record<string, number>;
-		const draft = ctx.ui.drafts[`${id}:all`] ?? {};
-		ctx.ui.drafts[`${id}:all`] = draft;
+		const allKey = `${id}:all`;
+		// Looked up when handlers run, so a reset in between isn't written back.
+		const allDraft = () => {
+			ctx.ui.drafts[allKey] ??= {};
+			return ctx.ui.drafts[allKey];
+		};
+		const draft = allDraft();
 		return html`<div class="counts" id=${id}>
 			${(field.choices ?? []).map(
 				(choice) =>
@@ -158,14 +167,14 @@ export function fieldControl(
 						.value=${live(draft.n === undefined ? '' : String(draft.n))}
 						@input=${(e: Event) => {
 							const raw = (e.currentTarget as HTMLInputElement).value;
-							draft.n = raw === '' ? undefined : Number(raw);
+							allDraft().n = raw === '' ? undefined : Number(raw);
 						}}
 					/>
 					<button
 						type="button"
 						?disabled=${disabled}
 						@click=${() => {
-							const n = clamp(field, Number(draft.n ?? 0));
+							const n = clamp(field, Number(allDraft().n ?? 0));
 							onChange(
 								Object.fromEntries(
 									(field.choices ?? []).map((c) => [c.value, n]),
@@ -173,7 +182,7 @@ export function fieldControl(
 							);
 						}}
 					>
-						Fill
+						${ctx.msg('form.fill')}
 					</button>
 				</span>
 			</span>

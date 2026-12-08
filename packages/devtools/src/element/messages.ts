@@ -20,6 +20,9 @@ const en = {
 	'panel.toggleHeight': 'Toggle panel height',
 	'panel.minimizeTitle': 'Minimize (Shift+D)',
 	'panel.minimize': 'Minimize devtools',
+	'panel.dock': 'Dock to the side',
+	'panel.undock': 'Float in a corner',
+	'panel.resize': 'Resize panel',
 	'panel.waitingMatch': 'Waiting for the match…',
 	'tab.players': 'Players',
 	'tab.edit': 'Edit',
@@ -145,6 +148,8 @@ const en = {
 	'inspect.copyPath': 'Copy path',
 	'inspect.copyValue': 'Copy value',
 	'inspect.copied': 'Copied {what}',
+	'inspect.path': 'path',
+	'inspect.value': 'value',
 	'network.latency': 'Latency',
 	'network.ms': '{ms} ms',
 	'network.failNext': 'Fail next',
@@ -161,6 +166,9 @@ const en = {
 	'form.allTo': 'All to',
 	'form.me': '(me)',
 	'form.json': 'JSON',
+	'form.fill': 'Fill',
+	'confirm.replace': 'Replace match?',
+	'confirm.title': 'Click again to replace the current match',
 } as const;
 
 export type DevtoolsMessageKey = keyof typeof en;

@@ -107,3 +107,56 @@ export function reasonLine(ctx: TabContext, reason: true | string) {
 	if (reason === true) return nothing;
 	return html`<div class="reason muted">ⓘ ${reasonText(ctx, reason)}</div>`;
 }
+
+/** How long an armed destructive button waits for its second click. */
+export const CONFIRM_MS = 4000;
+let disarmTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * A two-click guard for actions that replace the whole match (load, import,
+ * fork): the first click arms the button (it asks to confirm), the second runs
+ * `run`. It disarms after `CONFIRM_MS`, on a tab change or a new match.
+ */
+export function confirmButton(
+	ctx: TabContext,
+	options: {
+		/** Unique per control, e.g. `'fork'`, `'scenario:<id>'`. */
+		key: string;
+		label: string;
+		title?: string;
+		disabled?: boolean;
+		className?: string;
+	},
+	run: () => void,
+) {
+	const { key, label, title, disabled, className } = options;
+	const armed = ctx.ui.confirm === key;
+	return html`<button
+		type="button"
+		class=${`${className ?? ''}${armed ? ' confirm' : ''}`.trim()}
+		data-guard=${key}
+		data-armed=${armed ? 'true' : 'false'}
+		?disabled=${disabled ?? false}
+		title=${armed ? ctx.msg('confirm.title') : (title ?? nothing)}
+		@click=${() => {
+			if (disarmTimer !== null) clearTimeout(disarmTimer);
+			disarmTimer = null;
+			if (ctx.ui.confirm === key) {
+				ctx.ui.confirm = null;
+				run();
+				ctx.invalidate();
+				return;
+			}
+			ctx.ui.confirm = key;
+			disarmTimer = setTimeout(() => {
+				disarmTimer = null;
+				if (ctx.ui.confirm !== key) return;
+				ctx.ui.confirm = null;
+				ctx.invalidate();
+			}, CONFIRM_MS);
+			ctx.invalidate();
+		}}
+	>
+		${armed ? ctx.msg('confirm.replace') : label}
+	</button>`;
+}

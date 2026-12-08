@@ -2,7 +2,7 @@ import { checkReplayConsistency } from '@bame/core/testing';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import type { TabContext } from '../context.js';
 
-import { section } from './shared.js';
+import { confirmButton, section } from './shared.js';
 
 /** Most recent steps listed; older ones stay reachable through the scrub bar. */
 const MAX_ROWS = 300;
@@ -92,15 +92,17 @@ export function historyTab(ctx: TabContext) {
 				${rows}
 			</ol>
 			<div class="row">
-				<button
-					type="button"
-					class="primary"
-					title=${ctx.msg('history.forkTitle')}
-					?disabled=${selected === null || selected === length || ctx.pending}
-					@click=${() => fork(ctx, selected ?? length)}
-				>
-					${ctx.msg('history.fork')}
-				</button>
+				${confirmButton(
+					ctx,
+					{
+						key: `fork:${selected}`,
+						label: ctx.msg('history.fork'),
+						className: 'primary',
+						title: ctx.msg('history.forkTitle'),
+						disabled: selected === null || selected === length || ctx.pending,
+					},
+					() => fork(ctx, selected ?? length),
+				)}
 				<span class="spacer"></span>
 				<button
 					type="button"

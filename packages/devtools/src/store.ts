@@ -15,6 +15,14 @@ export type DevtoolsTab =
 	| 'lab'
 	| 'network';
 
+/** How the open panel sits on the page. Persisted. */
+export interface DevtoolsPanelLayout {
+	/** Docked to the side of the viewport (full height) instead of floating in a corner. */
+	docked: boolean;
+	/** Panel width in CSS pixels (clamped to the viewport when rendered). */
+	width: number;
+}
+
 export interface DevtoolsTimelineState {
 	/** `null` means live (not scrubbing). */
 	index: number | null;
@@ -36,6 +44,8 @@ export interface DevtoolsSnapshot {
 	corner: DevtoolsCorner;
 	/** Selected panel tab. Persisted. */
 	panelTab: DevtoolsTab;
+	/** Floating or docked, and the panel width. Persisted. */
+	panelLayout: DevtoolsPanelLayout;
 	/** Sandbox action id being picked on the board. */
 	activeTool: string | null;
 	/** Plain key/value overrides (e.g. `'network.latencyMs'`, `'presence.p2'`). */
@@ -54,6 +64,8 @@ export interface DevtoolsStore {
 	minimize(): void;
 	setCorner(corner: DevtoolsCorner): void;
 	setTab(tab: DevtoolsTab): void;
+	/** Dock or float the panel and/or set its width (clamped to 320–1200 px). */
+	setLayout(layout: Partial<DevtoolsPanelLayout>): void;
 	pick(actionId: string): void;
 	endPick(): void;
 	scrub(index: number, length: number): void;
@@ -72,7 +84,7 @@ export interface DevtoolsStore {
 }
 
 export interface CreateDevtoolsStoreOptions {
-	/** e.g. `localStorage`; persists the panel corner, tab and playback speed. */
+	/** e.g. `localStorage`; persists the panel corner, tab, layout and playback speed. */
 	storage?: Pick<Storage, 'getItem' | 'setItem'>;
 	key?: string;
 	/** Corner used until the user drags the pill elsewhere (default `'bottom-right'`). */
@@ -98,6 +110,9 @@ export const DEVTOOLS_TABS: readonly DevtoolsTab[] = [
 ];
 const DEFAULT_KEY = 'bame.devtools';
 const DEFAULT_SPEED_MS = 500;
+export const PANEL_MIN_WIDTH = 320;
+export const PANEL_MAX_WIDTH = 1200;
+const DEFAULT_LAYOUT: DevtoolsPanelLayout = { docked: false, width: 480 };
 const MIN_SPEED_MS = 16;
 const MAX_SPEED_MS = 10_000;
 
@@ -105,10 +120,24 @@ interface Persisted {
 	corner?: DevtoolsCorner;
 	panelTab?: DevtoolsTab;
 	speedMs?: number;
+	panelLayout?: Partial<DevtoolsPanelLayout>;
 }
+
+const clampWidth = (px: number) =>
+	Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, Math.round(px)));
 
 const clampSpeed = (ms: number) =>
 	Math.max(MIN_SPEED_MS, Math.min(MAX_SPEED_MS, Math.round(ms)));
+
+function readLayout(raw: object): Partial<DevtoolsPanelLayout> {
+	const { docked, width } = raw as Record<string, unknown>;
+	return {
+		...(typeof docked === 'boolean' ? { docked } : {}),
+		...(typeof width === 'number' && Number.isFinite(width)
+			? { width: clampWidth(width) }
+			: {}),
+	};
+}
 
 function readPersisted(
 	storage: CreateDevtoolsStoreOptions['storage'],
@@ -127,6 +156,9 @@ function readPersisted(
 				: {}),
 			...(typeof parsed.speedMs === 'number' && Number.isFinite(parsed.speedMs)
 				? { speedMs: clampSpeed(parsed.speedMs) }
+				: {}),
+			...(typeof parsed.panelLayout === 'object' && parsed.panelLayout !== null
+				? { panelLayout: readLayout(parsed.panelLayout) }
 				: {}),
 		};
 	} catch {
@@ -153,6 +185,10 @@ export function createDevtoolsStore(
 	let corner: DevtoolsCorner =
 		persisted.corner ?? options.defaultCorner ?? 'bottom-right';
 	let panelTab: DevtoolsTab = persisted.panelTab ?? 'players';
+	let panelLayout: DevtoolsPanelLayout = Object.freeze({
+		...DEFAULT_LAYOUT,
+		...persisted.panelLayout,
+	});
 	let activeTool: string | null = null;
 	let overrides: Record<string, unknown> = {};
 	let timeline: DevtoolsTimelineState = {
@@ -179,6 +215,7 @@ export function createDevtoolsStore(
 			panelMode,
 			corner,
 			panelTab,
+			panelLayout,
 			activeTool,
 			overrides,
 			timeline,
@@ -201,7 +238,12 @@ export function createDevtoolsStore(
 		try {
 			storage?.setItem(
 				key,
-				JSON.stringify({ corner, panelTab, speedMs: timeline.speedMs }),
+				JSON.stringify({
+					corner,
+					panelTab,
+					panelLayout,
+					speedMs: timeline.speedMs,
+				}),
 			);
 		} catch {
 			// Storage may be full or unavailable (private mode); these are cosmetic.
@@ -255,6 +297,19 @@ export function createDevtoolsStore(
 				throw new Error(`Unknown devtools tab: ${String(tab)}`);
 			if (tab === panelTab) return;
 			panelTab = tab;
+			persist();
+			commit();
+		},
+		setLayout(layout) {
+			const docked = layout.docked ?? panelLayout.docked;
+			let width = panelLayout.width;
+			if (layout.width !== undefined) {
+				if (!Number.isFinite(layout.width))
+					throw new Error(`Invalid panel width: ${String(layout.width)}`);
+				width = clampWidth(layout.width);
+			}
+			if (docked === panelLayout.docked && width === panelLayout.width) return;
+			panelLayout = Object.freeze({ docked, width });
 			persist();
 			commit();
 		},
