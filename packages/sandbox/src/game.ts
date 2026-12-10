@@ -24,6 +24,7 @@ import {
 	type SandboxPlugin,
 	type SandboxPluginDefinition,
 	type SandboxPluginTypes,
+	type SandboxSettingInput,
 	type SandboxSlice,
 	type SandboxState,
 	validateParts,
@@ -33,6 +34,7 @@ import {
 	invalidChoiceField,
 	invalidPlayerField,
 	parsePayload,
+	type SandboxChoice,
 	type SandboxFieldDescriptor,
 } from './fields.js';
 
@@ -560,4 +562,38 @@ export function listSandboxOptions(
 			} as SandboxOptionDescriptor;
 		}),
 	);
+}
+
+export interface SandboxSettingDescriptor
+	extends Omit<SandboxSettingInput, 'choices'> {
+	plugin: string;
+	optional: boolean;
+	choices?: SandboxChoice[];
+}
+
+/** Live game settings exposed by enabled plugins via `settings(view)`. */
+export function listSandboxSettings(
+	game: object,
+	view: MatchView<unknown>,
+): SandboxSettingDescriptor[] {
+	const registry = registryOf(game);
+	const state = view.state;
+	if (!isSandboxState(state)) return [];
+	const sandboxView = view as SandboxActionView<AnyState>;
+	return registry.enabled(state.sandbox).flatMap((part) => {
+		if (!part.settings) return [];
+		return part.settings(sandboxView).map((entry) => {
+			const {
+				schema: _schema,
+				choices,
+				...rest
+			} = entry as SandboxSettingInput & { schema?: unknown };
+			return {
+				...structuredClone(rest),
+				plugin: part.id,
+				optional: Boolean(entry.optional),
+				...(choices ? { choices: [...structuredClone(choices)] } : {}),
+			};
+		});
+	});
 }

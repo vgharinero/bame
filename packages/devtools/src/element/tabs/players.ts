@@ -6,13 +6,28 @@ import { reasonText, section } from './shared.js';
 
 const isUrl = (value: string) => /^(https?:|data:|blob:|\/)/.test(value);
 
-function avatar(text: string | undefined, name: string) {
-	return html`<span class="avatar" aria-hidden="true"
-		>${
-			text && isUrl(text)
-				? html`<img src=${text} alt="" />`
-				: text || name.slice(0, 1).toUpperCase()
-		}</span
+function avatar(
+	ctx: TabContext,
+	text: string | undefined,
+	name: string,
+	presence: unknown,
+) {
+	const status = typeof presence === 'string' ? presence : null;
+	const dot = status
+		? html`<span
+				class="presence-dot"
+				data-status=${status}
+				title=${`${ctx.msg('network.presence')}: ${ctx.msg(`network.status.${status as 'online' | 'away' | 'offline'}`)}`}
+			></span>`
+		: nothing;
+	return html`<span class="avatar-wrap"
+		><span class="avatar" aria-hidden="true"
+			>${
+				text && isUrl(text)
+					? html`<img src=${text} alt="" />`
+					: text || name.slice(0, 1).toUpperCase()
+			}</span
+		>${dot}</span
 	>`;
 }
 
@@ -24,6 +39,49 @@ export function actingSeats(ctx: TabContext): string[] {
 	return waiting.length ? [...waiting] : [view.turn.currentPlayerId];
 }
 
+function applyControlled(
+	ctx: TabContext,
+	controlled: string[],
+	message: string,
+	preferredViewer?: string,
+) {
+	const { host, sandbox } = ctx;
+	if (!sandbox) return;
+	const viewer = host.view.playerId();
+	const acting = actingSeats(ctx);
+	ctx.edit('sandbox:control', { playerIds: controlled }, () => {
+		const setView = host.view.setPlayerId;
+		if (setView) {
+			const actingControlled = acting.find((c) => controlled.includes(c));
+			if (preferredViewer && controlled.includes(preferredViewer)) {
+				if (
+					acting.includes(preferredViewer) ||
+					viewer === null ||
+					!sandbox.controlled.includes(viewer)
+				)
+					setView(preferredViewer);
+			} else if (
+				ctx.ui.followTurn &&
+				actingControlled &&
+				viewer !== actingControlled &&
+				!acting.includes(viewer ?? '')
+			) {
+				setView(actingControlled);
+			} else if (viewer && !controlled.includes(viewer)) {
+				const next = actingControlled ?? controlled[0];
+				if (next) setView(next);
+			} else if (
+				(viewer === null || !sandbox.controlled.includes(viewer)) &&
+				controlled.length > 0
+			) {
+				const next = actingControlled ?? controlled[0];
+				if (next) setView(next);
+			}
+		}
+		return message;
+	});
+}
+
 /**
  * Change who plays a seat. The view follows so the game never stalls and you
  * never act for a bot: taking over a seat the game waits on (or while you
@@ -31,41 +89,31 @@ export function actingSeats(ctx: TabContext): string[] {
  * to another seat you play, if any.
  */
 export function setPlayedBy(ctx: TabContext, id: string, you: boolean) {
-	const { sandbox, host } = ctx;
+	const { sandbox } = ctx;
 	if (!sandbox) return;
 	const controlled = you
 		? [...new Set([...sandbox.controlled, id])]
 		: sandbox.controlled.filter((c) => c !== id);
-	const viewer = host.view.playerId();
-	const acting = actingSeats(ctx);
-	ctx.edit('sandbox:control', { playerIds: controlled }, () => {
-		const setView = host.view.setPlayerId;
-		if (setView) {
-			if (you) {
-				if (
-					acting.includes(id) ||
-					viewer === null ||
-					!sandbox.controlled.includes(viewer)
-				)
-					setView(id);
-			} else if (viewer === id) {
-				const next =
-					controlled.find((c) => acting.includes(c)) ?? controlled[0];
-				if (next) setView(next);
-			}
-		}
-		const name = ctx.seatName(id);
-		return ctx.msg(you ? 'players.nowYou' : 'players.nowBot', { seat: name });
-	});
+	const name = ctx.seatName(id);
+	applyControlled(
+		ctx,
+		controlled,
+		ctx.msg(you ? 'players.nowYou' : 'players.nowBot', { seat: name }),
+		you ? id : undefined,
+	);
 }
 
 function playedBy(ctx: TabContext, id: string) {
 	const { sandbox } = ctx;
 	const seat = ctx.host.view.seat?.(id);
-	if (!sandbox)
-		return html`<span class="muted"
-			>${ctx.msg(seat?.bot ? 'players.botSeat' : 'players.humanSeat')}</span
-		>`;
+	if (!sandbox) {
+		const role = seat?.bot
+			? 'players.botSeat'
+			: ctx.host.view.playerId() === id
+				? 'players.you'
+				: 'players.humanSeat';
+		return html`<span class="seat-role">${ctx.msg(role)}</span>`;
+	}
 	const you = sandbox.controlled.includes(id);
 	const check = ctx.availability('sandbox:control');
 	const disabled = ctx.pending || check !== true;
@@ -97,45 +145,78 @@ function playedBy(ctx: TabContext, id: string) {
 	</span>`;
 }
 
-function turnCell(ctx: TabContext, id: string) {
+function turnBadge(ctx: TabContext, id: string) {
 	const { view, sandbox, host } = ctx;
-	if (!view || view.status !== 'active')
-		return html`<span class="muted">—</span>`;
+	if (!view || view.status !== 'active') return nothing;
 	const waiting = view.turn.waitingFor ?? [];
-	const yours = sandbox?.controlled.includes(id) ?? false;
-	const viewer = host.view.playerId();
-	if (waiting.includes(id)) {
-		if (yours && viewer !== id && host.view.setPlayerId)
-			return html`<span class="waiting yours">${ctx.msg('players.yours')}</span>
-				<button
-					type="button"
-					class="switch-view"
-					title=${ctx.msg('players.viewSeat', { seat: ctx.seatName(id) })}
-					@click=${() => host.view.setPlayerId?.(id)}
-				>
-					${ctx.msg('players.switch')}
-				</button>`;
-		return html`<span class="waiting">${ctx.msg('players.waiting')}</span>`;
-	}
+	const yours = sandbox
+		? sandbox.controlled.includes(id)
+		: host.view.playerId() === id;
+	if (waiting.includes(id))
+		return html`<span
+			class="turn-pill waiting"
+			title=${ctx.msg('players.waitingTitle', { seat: ctx.seatName(id) })}
+			>${ctx.msg(yours ? 'players.yours' : 'players.waiting')}</span
+		>`;
 	if (!waiting.length && view.turn.currentPlayerId === id)
-		return html`<span class="now">${ctx.msg('players.now')}</span>`;
-	if (!sandbox) return nothing;
-	const check = ctx.availability('sandbox:takeTurn');
+		return html`<span
+			class="turn-dot now"
+			title=${ctx.msg('players.now')}
+			aria-label=${ctx.msg('players.now')}
+		></span>`;
+	return nothing;
+}
+
+function actionCells(ctx: TabContext, id: string) {
+	const { view, sandbox, host } = ctx;
+	const viewer = host.view.playerId();
+	const isViewed = viewer === id;
 	const name = ctx.seatName(id);
-	return html`<button
-		type="button"
-		class="give-turn"
-		?disabled=${ctx.pending || check !== true}
-		title=${check === true ? ctx.msg('players.giveTurnTitle', { seat: name }) : reasonText(ctx, check)}
-		@click=${() =>
-			ctx.edit('sandbox:takeTurn', { playerId: id, control: false }, () => {
-				// You act for the seats you play: follow the turn there.
-				if (sandbox.controlled.includes(id)) host.view.setPlayerId?.(id);
-				return ctx.msg('players.turnGiven', { seat: name });
-			})}
-	>
-		${ctx.msg('players.giveTurn')}
-	</button>`;
+	const yours = sandbox?.controlled.includes(id) ?? false;
+	const waiting = view?.turn.waitingFor ?? [];
+	const urgent = yours && !isViewed && waiting.includes(id);
+	const viewButton = host.view.setPlayerId
+		? html`<button
+				type="button"
+				class=${`view-btn${isViewed ? ' active' : ' ghost'}${urgent ? ' urgent' : ''}`}
+				data-view-seat=${id}
+				aria-pressed=${String(isViewed)}
+				aria-label=${ctx.msg('players.viewSeat', { seat: name })}
+				title=${ctx.msg('players.viewSeat', { seat: name })}
+				@click=${() => host.view.setPlayerId?.(id)}
+			>
+				${ctx.msg(isViewed ? 'players.viewing' : 'players.view')}
+			</button>`
+		: isViewed
+			? html`<span class="seat-role">${ctx.msg('players.viewing')}</span>`
+			: nothing;
+	const isCurrent =
+		view?.status === 'active' &&
+		!waiting.length &&
+		view.turn.currentPlayerId === id;
+	const showGiveTurn =
+		Boolean(sandbox) &&
+		view?.status === 'active' &&
+		!isCurrent &&
+		!waiting.includes(id);
+	const check = ctx.availability('sandbox:takeTurn');
+	const giveTurnButton = showGiveTurn
+		? html`<button
+				type="button"
+				class="give-turn"
+				?disabled=${ctx.pending || check !== true}
+				title=${check === true ? ctx.msg('players.giveTurnTitle', { seat: name }) : reasonText(ctx, check)}
+				@click=${() =>
+					ctx.edit('sandbox:takeTurn', { playerId: id, control: false }, () => {
+						// You act for the seats you play: follow the turn there.
+						if (sandbox?.controlled.includes(id)) host.view.setPlayerId?.(id);
+						return ctx.msg('players.turnGiven', { seat: name });
+					})}
+			>
+				${ctx.msg('players.giveTurn')}
+			</button>`
+		: nothing;
+	return html`<div class="row">${giveTurnButton}${viewButton}</div>`;
 }
 
 export function playersTab(ctx: TabContext) {
@@ -152,71 +233,107 @@ export function playersTab(ctx: TabContext) {
 			const seat = host.view.seat?.(id);
 			const name = ctx.seatName(id);
 			const presence = overrides[`${NETWORK_OVERRIDES.presencePrefix}${id}`];
-			const yours = sandbox?.controlled.includes(id) ?? false;
+			const yours = sandbox ? sandbox.controlled.includes(id) : viewer === id;
 			const stalled =
-				yours && viewer !== id && (view.turn.waitingFor ?? []).includes(id);
+				Boolean(sandbox) &&
+				yours &&
+				viewer !== id &&
+				(view.turn.waitingFor ?? []).includes(id);
 			return html`<tr
 				class=${`${acting.includes(id) ? 'current' : ''}${stalled ? ' stalled' : ''}`}
 				data-seat=${id}
 			>
-				<td class="center">
-					<input
-						type="radio"
-						name="bd-view"
-						aria-label=${ctx.msg('players.viewSeat', { seat: name })}
-						title=${ctx.msg('players.viewSeat', { seat: name })}
-						.checked=${viewer === id}
-						?disabled=${!host.view.setPlayerId}
-						@change=${() => host.view.setPlayerId?.(id)}
-					/>
-				</td>
 				<td>
 					<div class="seat">
-						${avatar(seat?.avatar, name)}
-						<span class="name" title=${id}>${name}</span>
-						${
-							typeof presence === 'string'
-								? html`<span class="presence" data-status=${presence}
-										>${ctx.msg(`network.status.${presence as 'online' | 'away' | 'offline'}`)}</span
-									>`
-								: nothing
-						}
+						${avatar(ctx, seat?.avatar, name, presence)}
+						<div class="seat-info">
+							<span class="name" title=${id}>${name}</span>
+							${turnBadge(ctx, id)}
+						</div>
 					</div>
 				</td>
 				<td>${playedBy(ctx, id)}</td>
-				<td class="turn">${turnCell(ctx, id)}</td>
+				<td class="actions">${actionCells(ctx, id)}</td>
 			</tr>`;
 		},
 	);
-	const viewing =
-		viewer === null
-			? ctx.msg('players.viewingNobody')
-			: ctx.msg(
-					!sandbox || sandbox.controlled.includes(viewer)
-						? 'players.viewingYou'
-						: 'players.viewingBot',
-					{ seat: ctx.seatName(viewer) },
-				);
+	const controlCheck = ctx.availability('sandbox:control');
+	const controlDisabled = ctx.pending || controlCheck !== true;
+	const allIds = view.players.map((p) => p.id);
+	const allYou =
+		Boolean(sandbox) && allIds.every((id) => sandbox!.controlled.includes(id));
+	const allBot = Boolean(sandbox) && sandbox!.controlled.length === 0;
 	return section(
 		ctx,
 		{
 			key: 'players:seats',
 			title: ctx.msg('players.seats'),
-			hint: sandbox ? ctx.msg('players.seatsHint') : undefined,
 		},
-		() => html`<table class="seats">
+		() => html`${
+			sandbox && allIds.length > 1
+				? html`<div class="players-toolbar">
+						${
+							host.view.setPlayerId
+								? html`<label
+										class="follow"
+										title=${ctx.msg('players.followTurnTitle')}
+									>
+										<input
+											type="checkbox"
+											data-control="follow-turn"
+											.checked=${ctx.ui.followTurn}
+											@change=${(e: Event) => {
+												ctx.ui.followTurn = (
+													e.currentTarget as HTMLInputElement
+												).checked;
+												ctx.invalidate();
+											}}
+										/>
+										<span>${ctx.msg('players.followTurn')}</span>
+									</label>`
+								: html`<span></span>`
+						}
+						<span class="quick">
+							<button
+								type="button"
+								data-control="all-you"
+								?disabled=${controlDisabled || allYou}
+								@click=${() =>
+									applyControlled(
+										ctx,
+										allIds,
+										ctx.msg('players.allYou'),
+										acting.find((id) => allIds.includes(id)) ??
+											viewer ??
+											allIds[0],
+									)}
+							>
+								${ctx.msg('players.allYou')}
+							</button>
+							<button
+								type="button"
+								data-control="all-bot"
+								?disabled=${controlDisabled || allBot}
+								@click=${() =>
+									applyControlled(ctx, [], ctx.msg('players.allBot'))}
+							>
+								${ctx.msg('players.allBot')}
+							</button>
+						</span>
+					</div>`
+				: nothing
+		}
+			<table class="seats">
 				<thead>
 					<tr>
-						<th class="center" title=${ctx.msg('players.viewColumn')}>👁</th>
 						<th>${ctx.msg('players.seat')}</th>
 						<th>${ctx.msg('players.playedBy')}</th>
-						<th>${ctx.msg('players.turn')}</th>
+						<th class="right">${ctx.msg('players.actionsColumn')}</th>
 					</tr>
 				</thead>
 				<tbody>
 					${rows}
 				</tbody>
-			</table>
-			<div class="muted viewing">${viewing}</div>`,
+			</table>`,
 	);
 }

@@ -270,12 +270,13 @@ describe('<bame-devtools>', () => {
 		expect(store.getSnapshot().panelMode).toBe('open');
 		expect($('[role="dialog"]')).not.toBeNull();
 		expect(tabs()).toEqual(['Players', 'Inspect']);
-		expect($('.context').textContent).toBe('local · turn 1 · ▶ Alice');
+		expect($('.mode').textContent).toBe('local');
+		expect($('.context').textContent).toBe('Turn 1 · Alice');
 		// Read-only without the sandbox capability: no Played by, no Give turn, no header controls.
 		expect($$('[data-played-by]')).toHaveLength(0);
 		expect($('.give-turn')).toBeNull();
 		expect($('[data-control="pause"]')).toBeNull();
-		expect(seatRow('b').textContent).toContain('🤖 Bot');
+		expect(seatRow('b').textContent).toContain('Bot');
 	});
 
 	it('keeps Pause and Step in the header on every tab', async () => {
@@ -293,17 +294,19 @@ describe('<bame-devtools>', () => {
 		]);
 		store.setTab('inspect');
 		await flush();
+		expect($('[data-control="step"]')).toBeNull();
 		$('[data-control="pause"]').click();
 		await flush();
 		expect(edit).toHaveBeenLastCalledWith('sandbox:pause', { paused: true });
-		expect($('[data-control="pause"]').textContent?.trim()).toBe(
-			'▶ Resume bots',
-		);
+		expect($('[data-control="pause"]').textContent?.trim()).toBe('Resume bots');
 		expect($('.feedback').textContent?.trim()).toBe('Bots paused');
 		$('[data-control="step"]').click();
 		await flush();
 		expect(edit).toHaveBeenLastCalledWith('sandbox:step', {});
-		expect(root().textContent).toContain('step budget 1');
+		expect(($('[data-control="step"]') as HTMLButtonElement).disabled).toBe(
+			true,
+		);
+		expect($('[data-control="step"] .step-dot')).not.toBeNull();
 	});
 
 	it('gives the turn without changing who plays the seat', async () => {
@@ -323,7 +326,7 @@ describe('<bame-devtools>', () => {
 		// b is a bot seat: the bot plays it, the view stays on yours.
 		expect(host.view.setPlayerId).not.toHaveBeenCalled();
 		expect(['a', 'b', 'c'].map(pressed)).toEqual(['you', 'bot', 'bot']);
-		expect($('.context').textContent).toBe('local · turn 2 · ▶ b');
+		expect($('.context').textContent).toBe('Turn 2 · b');
 		expect($('.feedback').textContent?.trim()).toBe('Turn given to b');
 	});
 
@@ -342,7 +345,7 @@ describe('<bame-devtools>', () => {
 		expect(host.view.setPlayerId).toHaveBeenLastCalledWith('b');
 		expect(host.view.playerId()).toBe('b');
 		expect(['a', 'b', 'c'].map(pressed)).toEqual(['you', 'you', 'bot']);
-		expect($('.viewing').textContent).toBe('Viewing b · you act as b');
+		expect($('[data-view-seat="b"]').getAttribute('aria-pressed')).toBe('true');
 		// A seat you play that is not current does not steal the view.
 		playedBy('c', 'you').click();
 		await flush();
@@ -370,9 +373,7 @@ describe('<bame-devtools>', () => {
 		);
 		// No seat left: you stay as a read-only spectator.
 		expect(host.view.playerId()).toBe('c');
-		expect($('.viewing').textContent).toBe(
-			'Viewing c · read-only (a bot plays this seat)',
-		);
+		expect(pressed('c')).toBe('bot');
 		// Taking a seat back while spectating views it.
 		playedBy('b', 'you').click();
 		await flush();
@@ -385,15 +386,41 @@ describe('<bame-devtools>', () => {
 		await mount(host);
 		store.open();
 		await flush();
-		const radios = $$('input[type="radio"]') as HTMLInputElement[];
-		expect(radios.map((r) => r.checked)).toEqual([true, false, false]);
-		radios[2].click();
+		const viewButtons = $$('[data-view-seat]') as HTMLButtonElement[];
+		expect(
+			viewButtons.map((b) => b.getAttribute('aria-pressed') === 'true'),
+		).toEqual([true, false, false]);
+		viewButtons[2].click();
 		await flush();
 		expect(host.view.setPlayerId).toHaveBeenCalledWith('c');
 		$('[data-control="pause"]').click();
 		await flush();
 		expect($('.feedback.error').textContent?.trim()).toBe(
-			'✗ The game is paused.',
+			'The game is paused.',
+		);
+		expect($('.feedback.error svg')).not.toBeNull();
+	});
+
+	it('auto-follows turns across multiple controlled seats when followTurn is enabled', async () => {
+		const fx = await fixture();
+		await mount(fx.host);
+		store.open();
+		await flush();
+		playedBy('b', 'you').click();
+		await flush();
+		expect(fx.host.view.playerId()).toBe('a');
+		// Playing a real move advances turn a -> b (both controlled): view follows to b automatically.
+		await fx.move('a', 1);
+		await flush();
+		expect(fx.host.view.playerId()).toBe('b');
+		// Quick action "All You" hands every seat to you and disables pause/step.
+		$('[data-control="all-you"]').click();
+		await flush();
+		expect(($('[data-control="pause"]') as HTMLButtonElement).disabled).toBe(
+			true,
+		);
+		expect($('[data-control="pause"]').getAttribute('title')).toBe(
+			'All seats are played by you',
 		);
 	});
 
@@ -405,7 +432,8 @@ describe('<bame-devtools>', () => {
 		await flush();
 		expect($('.dot').dataset.state).toBe('offline');
 		const reset = $('.overrides');
-		expect(reset.textContent?.trim()).toBe('2 ⚑');
+		expect(reset.textContent?.trim()).toBe('2');
+		expect($('.overrides svg')).not.toBeNull();
 		reset.click();
 		await flush();
 		expect(store.getSnapshot().overrides).toEqual({});
@@ -427,7 +455,7 @@ describe('<bame-devtools>', () => {
 		store.scrub(1, 3);
 		await flush();
 		expect($('.scrub .position').textContent).toBe('1/3');
-		button('▶').click();
+		($('button[aria-label="Next step"]') as HTMLButtonElement).click();
 		expect(store.getSnapshot().timeline.index).toBe(2);
 		button('Live').click();
 		expect(store.getSnapshot()).toMatchObject({
@@ -604,15 +632,20 @@ describe('<bame-devtools>', () => {
 		await flush();
 		expect(edit).toHaveBeenLastCalledWith('counter:set', { count: 1 });
 		expect(host.view.get()?.state).toMatchObject({ count: 1 });
-		expect($('.feedback').textContent?.trim()).toBe('✓ Set count');
+		expect($('.feedback').textContent?.trim()).toBe('Set count');
+		expect($('.feedback svg')).not.toBeNull();
 		// Choices come from the match and are a select; the player comes from the picker.
 		const mark = $('#bd-counter-tag-mark') as HTMLSelectElement;
 		expect([...mark.options].map((o) => o.textContent?.trim())).toEqual([
 			'M1',
 			'M2',
 		]);
-		const subject = $('#bd-subject') as HTMLSelectElement;
+		const subject = $(
+			'[data-section="edit:Marks"] #bd-subject',
+		) as HTMLSelectElement;
 		expect(subject.value).toBe('a');
+		expect(subject.options[0]?.textContent?.trim()).toContain('(You)');
+		expect(subject.options[1]?.textContent?.trim()).toContain('(Bot)');
 		subject.value = 'c';
 		subject.dispatchEvent(new Event('change'));
 		mark.value = 'm2';
@@ -624,7 +657,8 @@ describe('<bame-devtools>', () => {
 			mark: 'm2',
 			playerId: 'c',
 		});
-		expect($('.feedback').textContent?.trim()).toBe('✓ Tag mark · c');
+		expect($('.feedback').textContent?.trim()).toBe('Tag mark · c');
+		expect($('.feedback svg')).not.toBeNull();
 		$('[data-action="counter:erase"] button').click();
 		expect(store.getSnapshot()).toMatchObject({
 			panelMode: 'picking',
@@ -695,6 +729,9 @@ describe('<bame-devtools>', () => {
 		$('[data-control="dock"]').click();
 		await flush();
 		expect(panel().classList.contains('docked')).toBe(true);
+		expect(
+			document.documentElement.style.getPropertyValue('--bd-dock-right'),
+		).toBe('min(480px, 100vw)');
 		const handle = $('.resize');
 		handle.dispatchEvent(
 			new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
@@ -706,8 +743,49 @@ describe('<bame-devtools>', () => {
 		});
 		expect(panel().style.getPropertyValue('--bd-width')).toBe('520px');
 		expect(
+			document.documentElement.style.getPropertyValue('--bd-dock-right'),
+		).toBe('min(520px, 100vw)');
+		expect(
 			JSON.parse(localStorage.getItem('bame.devtools') ?? '{}').panelLayout,
 		).toEqual({ docked: true, width: 520 });
+		$('[data-control="minimize"]').click();
+		await flush();
+		expect(
+			document.documentElement.style.getPropertyValue('--bd-dock-right'),
+		).toBe('');
+	});
+
+	it('hides side-docking and falls back to floating on compact viewports', async () => {
+		const { host } = await fixture();
+		await mount(host);
+		store.open();
+		store.setLayout({ docked: true });
+		await flush();
+		expect($('.panel').classList.contains('docked')).toBe(true);
+		expect($('[data-control="dock"]').hidden).toBe(false);
+
+		const originalWidth = window.innerWidth;
+		Object.defineProperty(window, 'innerWidth', {
+			value: 480,
+			configurable: true,
+		});
+		window.dispatchEvent(new Event('resize'));
+		await flush();
+		try {
+			expect($('.panel').classList.contains('docked')).toBe(false);
+			expect($('[data-control="dock"]').hidden).toBe(true);
+			expect(
+				document.documentElement.style.getPropertyValue('--bd-dock-right'),
+			).toBe('');
+		} finally {
+			Object.defineProperty(window, 'innerWidth', {
+				value: originalWidth,
+				configurable: true,
+			});
+			window.dispatchEvent(new Event('resize'));
+			await flush();
+		}
+		expect($('.panel').classList.contains('docked')).toBe(true);
 	});
 
 	it('rejects values outside a field’s choices and hides invisible actions', async () => {
@@ -786,7 +864,8 @@ describe('<bame-devtools>', () => {
 		const steps = $$('button.step');
 		expect(
 			steps.map((b) => b.textContent?.replace(/\s+/g, ' ').trim()),
-		).toEqual(['#2 b add 3 now', '#1 Alice add 2', '#0 setup']);
+		).toEqual(['#2 b add 3', '#1 Alice add 2', '#0 setup']);
+		expect(steps[0].querySelector('.turn-dot.now')).not.toBeNull();
 		steps[1].click();
 		await flush();
 		expect(store.getSnapshot()).toMatchObject({
@@ -798,6 +877,16 @@ describe('<bame-devtools>', () => {
 		expect(preview.state.count).toBe(2);
 		expect(preview.playerId).toBe('a');
 		expect($('.scrub .position').textContent).toBe('1/2');
+		// Panel stays open while scrubbing so diff and speed controls are right there,
+		// while live-only tabs are disabled until returning to live.
+		expect(($('#bd-tab-players') as HTMLButtonElement).disabled).toBe(true);
+		expect(($('#bd-tab-history') as HTMLButtonElement).disabled).toBe(false);
+		expect(($('#bd-tab-inspect') as HTMLButtonElement).disabled).toBe(false);
+		expect($('[data-section="history:diff"]').textContent).toContain(
+			'count: 0 → 2',
+		);
+		$('[data-control="scrub-speed"]').click();
+		expect(store.getSnapshot().timeline.speedMs).toBe(250);
 		// Replacing the match takes a second click.
 		button('Fork').click();
 		await flush();
@@ -821,7 +910,11 @@ describe('<bame-devtools>', () => {
 		);
 		button('Replay check').click();
 		await flush();
-		expect($('.feedback').textContent?.trim()).toBe('Replay consistent ✓');
+		expect($('[data-replay-status]').textContent?.trim()).toBe(
+			'Replay consistent',
+		);
+		expect($('[data-replay-status] svg')).not.toBeNull();
+		expect($('.feedback')).toBeNull();
 	});
 
 	it('drives network overrides from the Network tab', async () => {
@@ -841,8 +934,75 @@ describe('<bame-devtools>', () => {
 			'network.offline': true,
 			'presence.b': 'away',
 		});
+		expect(presence.value).toBe('away');
 		button('Reset network').click();
+		await flush();
 		expect(store.getSnapshot().overrides).toEqual({});
+		expect(presence.value).toBe('');
+	});
+
+	it('shows online seat roles, waiting turn state and presence names without sandbox', async () => {
+		const fx = await fixture({ sandbox: false, network: true });
+		const current = fx.host.view.get();
+		if (!current) throw new Error('missing view');
+		const waitingView: MatchView<unknown> = {
+			...current,
+			turn: { ...current.turn, waitingFor: ['a'] },
+		};
+		const onlineHost: DevtoolsHost = {
+			...fx.host,
+			label: 'online',
+			view: {
+				get: () => waitingView,
+				subscribe: fx.host.view.subscribe,
+				playerId: () => 'a',
+				seat: (id) =>
+					id === 'a'
+						? { name: 'Alice' }
+						: id === 'b'
+							? { bot: true }
+							: { name: 'Cara' },
+			},
+		};
+		await mount(onlineHost);
+		store.open();
+		await flush();
+		expect($$('[role="tab"]').map((t) => t.getAttribute('id'))).toEqual([
+			'bd-tab-players',
+			'bd-tab-inspect',
+			'bd-tab-network',
+		]);
+		const rowA = seatRow('a');
+		expect(rowA.textContent).toContain('Alice');
+		expect(rowA.textContent).toContain('You');
+		expect(rowA.textContent).toContain('Viewing');
+		expect(rowA.querySelector('.turn-pill.waiting')?.textContent?.trim()).toBe(
+			'Respond',
+		);
+		const rowB = seatRow('b');
+		expect(rowB.textContent).toContain('Bot');
+		expect(rowB.textContent).not.toContain('Viewing');
+		const rowC = seatRow('c');
+		expect(rowC.textContent).toContain('Cara');
+		expect(rowC.textContent).toContain('Human');
+
+		store.setTab('network');
+		await flush();
+		const alicePresence = $(
+			'select[aria-label="Presence of Alice"]',
+		) as HTMLSelectElement;
+		expect(alicePresence).toBeTruthy();
+		alicePresence.value = 'away';
+		alicePresence.dispatchEvent(new Event('change'));
+		await flush();
+
+		store.setTab('players');
+		await flush();
+		const dot = seatRow('a').querySelector(
+			'.avatar-wrap .presence-dot[data-status="away"]',
+		);
+		expect(dot).not.toBeNull();
+		expect(seatRow('a').querySelector('.seat-info .presence')).toBeNull();
 	});
 
 	it('loads authored scenarios for the current seats', async () => {
@@ -851,9 +1011,9 @@ describe('<bame-devtools>', () => {
 		store.open();
 		store.setTab('states');
 		await flush();
-		expect($('[data-section="states:scenarios"]').textContent).toContain(
-			'Load replaces the current match',
-		);
+		expect(
+			$('[data-section="states:scenarios"] h3').getAttribute('title'),
+		).toContain('Load replaces the current match');
 		button('Load').click();
 		await flush();
 		expect(loadMatch).not.toHaveBeenCalled();
@@ -874,6 +1034,39 @@ describe('<bame-devtools>', () => {
 		);
 		expect(host.view.get()?.state).toMatchObject({ count: 42 });
 		expect($('.feedback').textContent?.trim()).toBe('Loaded “Big count”');
+		// Cancelling the file picker must never leave the panel pending.
+		const origCreate = document.createElement.bind(document);
+		let createdInput: HTMLInputElement | null = null;
+		const spy = vi.spyOn(document, 'createElement').mockImplementation(((
+			tag: string,
+			options?: ElementCreationOptions,
+		) => {
+			const el = origCreate(tag, options);
+			if (tag === 'input') {
+				createdInput = el as HTMLInputElement;
+				vi.spyOn(createdInput, 'click').mockImplementation(() => {});
+			}
+			return el;
+		}) as typeof document.createElement);
+		try {
+			button('Import').click();
+			await flush();
+			button('Replace match?').click();
+			await flush();
+			createdInput?.dispatchEvent(new Event('cancel'));
+			await flush();
+		} finally {
+			spy.mockRestore();
+		}
+		expect((button('Export') as HTMLButtonElement).disabled).toBe(false);
+		// Reset to start returns to step #0 (disabled once already at #0).
+		button('Reset to start').click();
+		await flush();
+		button('Replace match?').click();
+		await flush();
+		expect(host.view.get()?.state).toMatchObject({ count: 0 });
+		expect($('.feedback').textContent?.trim()).toBe('Reset to start (#0)');
+		expect((button('Reset to start') as HTMLButtonElement).disabled).toBe(true);
 		store.setTab('players');
 		await flush();
 		store.setTab('states');
@@ -900,14 +1093,33 @@ describe('<bame-devtools>', () => {
 		search.dispatchEvent(new Event('input'));
 		await flush();
 		expect($('.tree').textContent).toContain('state.marks[1]');
-		// Scrubbing inspects the scrubbed step.
+		// Jumping from a search match clears the query, opens its ancestors and scrolls to it.
+		const scrolled = vi.fn();
+		HTMLElement.prototype.scrollIntoView = scrolled;
+		($('.jump-path') as HTMLButtonElement).click();
+		await flush();
+		expect(search.value).toBe('');
+		expect($('[data-path="state.marks"]').hasAttribute('open')).toBe(true);
+		expect(scrolled).toHaveBeenCalled();
+		expect(
+			$('[data-path="state.marks[1]"]').classList.contains('focused'),
+		).toBe(true);
+		// Collapse resets expanded branches back to `state`.
+		$('[data-control="inspect-collapse"]').click();
+		await flush();
+		expect($('[data-path="state.marks"]').hasAttribute('open')).toBe(false);
+		// Changed filter keeps only changed paths.
+		$('[data-control="inspect-changed"]').click();
+		await flush();
+		expect($('[data-path="state.count"]')).not.toBeNull();
+		expect($('[data-path="state.marks"]')).toBeNull();
+		$('[data-control="inspect-changed"]').click();
+		await flush();
+		// Scrubbing inspects the scrubbed step inside the same panel.
 		store.scrub(0, 1);
 		await flush();
-		store.open();
-		store.setTab('inspect');
-		search.value = '';
-		search.dispatchEvent(new Event('input'));
-		await flush();
+		expect($('.header .context').textContent).toBe('#0 · Turn 1 · Alice');
+		expect($('[data-path="state.count"]').textContent).toContain('0');
 	});
 
 	describe('text and languages', () => {
@@ -925,13 +1137,14 @@ describe('<bame-devtools>', () => {
 			store.open();
 			await flush();
 			// Missing in the host: bundled sandbox English.
-			expect(button('⏸ Pause bots').getAttribute('title')).toBe(
+			expect(button('Pause bots').getAttribute('title')).toBe(
 				'Pause every seat a bot plays',
 			);
 			$('[data-control="pause"]').click();
 			await flush();
 			// A translation equal to its key is still a translation.
-			expect($('.feedback.error').textContent?.trim()).toBe('✗ SANDBOX_PAUSED');
+			expect($('.feedback.error').textContent?.trim()).toBe('SANDBOX_PAUSED');
+			expect($('.feedback.error svg')).not.toBeNull();
 			expect(translate).toHaveBeenCalledWith({
 				ns: 'errors',
 				key: 'SANDBOX_PAUSED',
@@ -939,7 +1152,7 @@ describe('<bame-devtools>', () => {
 			});
 			$('[data-control="pause"]').click();
 			await flush();
-			expect($('.feedback.error').textContent?.trim()).toBe('✗ Too many marks');
+			expect($('.feedback.error').textContent?.trim()).toBe('Too many marks');
 		});
 
 		it('renders the panel in the host locale, falling back to English per key', async () => {
@@ -951,7 +1164,7 @@ describe('<bame-devtools>', () => {
 					es: {
 						devtools: {
 							'tab.players': 'Jugadores',
-							'players.viewingYou': 'Viendo a {seat}',
+							'players.viewing': 'Viendo',
 						},
 						sandbox: { 'pause.label': 'Pausar' },
 					},
@@ -960,7 +1173,7 @@ describe('<bame-devtools>', () => {
 			store.open();
 			await flush();
 			expect(tabs()).toEqual(['Jugadores', 'Edit', 'Rules', 'Inspect']);
-			expect($('.viewing').textContent).toBe('Viendo a Alice');
+			expect($('[data-view-seat="a"]').textContent?.trim()).toBe('Viendo');
 			$('[data-control="pause"]').click();
 			await flush();
 			expect($('.feedback').textContent?.trim()).toBe('Bots paused');
@@ -1001,8 +1214,415 @@ describe('<bame-devtools>', () => {
 			button('Set').click();
 			await flush();
 			expect($('.feedback.error').textContent?.trim()).toBe(
-				'✗ Invalid edit. · Invalid value: Count',
+				'Invalid edit. · Invalid value: Count',
 			);
+			expect($('.feedback.error svg')).not.toBeNull();
+		});
+
+		it('renders native sandbox settings with entity cards, percent steppers and comma lists', async () => {
+			interface SettingsState {
+				discardRolls: number[];
+				discardFraction: number;
+				entities: {
+					wood: {
+						bankRate: number;
+						harborRate: number;
+						cost: Record<string, number>;
+					};
+				};
+			}
+			const sBase = defineGame({
+				name: 'native-settings',
+				players: { min: 1, max: 2 },
+				setup: (): SettingsState => ({
+					discardRolls: [7],
+					discardFraction: 0.5,
+					entities: { wood: { bankRate: 4, harborRate: 2, cost: { wood: 1 } } },
+				}),
+				moves: {},
+			});
+			const sGame = createSandboxGame(
+				sBase,
+				defineSandboxPlugin<SettingsState>({
+					id: 'native',
+					configure(ctx, patch) {
+						const p = patch as {
+							discardRolls?: number[];
+							discardFraction?: number;
+							entities?: { wood?: Partial<SettingsState['entities']['wood']> };
+						};
+						if (p.discardRolls) ctx.state.discardRolls = p.discardRolls;
+						if (p.discardFraction !== undefined)
+							ctx.state.discardFraction = p.discardFraction;
+						if (p.entities?.wood)
+							Object.assign(ctx.state.entities.wood, p.entities.wood);
+					},
+					settings(view) {
+						return [
+							{
+								key: 'discardRolls',
+								path: ['discardRolls'],
+								group: 'General',
+								label: 'Discard rolls',
+								type: 'list',
+								meta: { itemType: 'number' },
+								value: view.state.discardRolls,
+							},
+							{
+								key: 'discardFraction',
+								path: ['discardFraction'],
+								group: 'General',
+								label: 'Discard share',
+								...numberField({
+									min: 0,
+									max: 1,
+									integer: false,
+									step: 5,
+									unit: 'percent',
+								}),
+								value: view.state.discardFraction,
+							},
+							{
+								key: 'wood:bankRate',
+								path: ['entities', 'wood', 'bankRate'],
+								group: 'Economy',
+								subgroup: 'Wood',
+								label: 'Bank rate',
+								...numberField({ min: 1 }),
+								value: view.state.entities.wood.bankRate,
+							},
+							{
+								key: 'wood:harborRate',
+								path: ['entities', 'wood', 'harborRate'],
+								group: 'Economy',
+								subgroup: 'Wood',
+								label: 'Harbor rate',
+								...numberField({ min: 1 }),
+								value: view.state.entities.wood.harborRate,
+							},
+							{
+								key: 'wood:cost',
+								path: ['entities', 'wood', 'cost'],
+								group: 'Economy',
+								subgroup: 'Wood',
+								label: 'Cost',
+								type: 'counts',
+								choices: [{ value: 'wood', label: 'Wood' }],
+								value: view.state.entities.wood.cost,
+							},
+						];
+					},
+				}),
+			);
+			const sBame = createBame({ games: [sGame] });
+			const lobby = await sBame.lobbies.create({
+				userId: 'a',
+				game: sGame.name,
+			});
+			const match = await sBame.lobbies.start({
+				userId: 'a',
+				lobbyId: lobby.id,
+			});
+			let current = (await sBame.matches.get(
+				match.id,
+				'a',
+			)) as MatchView<unknown>;
+			const listeners = new Set<() => void>();
+			const refresh = async () => {
+				current = (await sBame.matches.get(
+					match.id,
+					'a',
+				)) as MatchView<unknown>;
+				for (const listener of listeners) listener();
+			};
+			const edit = vi.fn(async (id: string, payload?: unknown) => {
+				const res = await sBame.matches.move({
+					userId: 'a',
+					matchId: match.id,
+					move: 'sandboxEdit',
+					args: payload === undefined ? [id] : [id, payload],
+				});
+				await refresh();
+				return res.ok
+					? { ok: true as const }
+					: { ok: false as const, code: res.code };
+			});
+			await mount({
+				label: 'local',
+				view: {
+					get: () => current,
+					subscribe: (listener) => {
+						listeners.add(listener);
+						return () => listeners.delete(listener);
+					},
+					playerId: () => 'a',
+					setPlayerId: () => {},
+				},
+				sandbox: { game: sGame, edit },
+			});
+			store.open();
+			store.setTab('rules');
+			await flush();
+
+			// Comma list renders "7" and Apply stays hidden until edited.
+			const rollsInput = $('#bd-setting-discardRolls') as HTMLInputElement;
+			const generalCard = $('[data-setting="discardRolls"]').closest(
+				'form',
+			) as HTMLFormElement;
+			const generalApply = () =>
+				generalCard.querySelector<HTMLButtonElement>('button[type="submit"]');
+			expect(rollsInput.value).toBe('7');
+			expect(generalApply()).toBeNull();
+			rollsInput.value = '7, 11';
+			rollsInput.dispatchEvent(new Event('input'));
+			await flush();
+			expect(generalApply()?.disabled).toBe(false);
+			generalApply()!.click();
+			await flush();
+			expect(edit).toHaveBeenLastCalledWith('sandbox:configure', {
+				discardRolls: [7, 11],
+			});
+			expect(generalApply()).toBeNull();
+
+			// Percent 0.5 displays as 50% and steps by 5% -> 0.55.
+			const shareInput = $('#bd-setting-discardFraction') as HTMLInputElement;
+			expect(shareInput.value).toBe('50');
+			$(
+				'[data-setting="discardFraction"] button[aria-label="Discard share +5"]',
+			).click();
+			await flush();
+			expect(shareInput.value).toBe('55');
+			generalApply()!.click();
+			await flush();
+			expect(edit).toHaveBeenLastCalledWith('sandbox:configure', {
+				discardFraction: 0.55,
+			});
+
+			// Economy group starts collapsed (only first group open); expanding it shows the Wood entity card.
+			$('[data-section="rules:group:Economy"] summary').click();
+			await flush();
+			const woodCard = $('[data-entity="Wood"]');
+			expect(woodCard.querySelector('.counts-all')).toBeNull();
+			const entityApply = () =>
+				woodCard.querySelector<HTMLButtonElement>('button[type="submit"]');
+			expect(entityApply()).toBeNull();
+			(
+				woodCard.querySelector(
+					'[data-setting="wood:bankRate"] button[aria-label="Bank rate +1"]',
+				) as HTMLButtonElement
+			).click();
+			await flush();
+			expect(entityApply()?.disabled).toBe(false);
+			entityApply()!.click();
+			await flush();
+			expect(edit).toHaveBeenLastCalledWith('sandbox:configure', {
+				entities: { wood: { bankRate: 5 } },
+			});
+		});
+
+		it('renders declarative Lab groups with subgroups, settings, and collapses on collapse-preview triggers and edits', async () => {
+			let scenario = 'live';
+			let diceOpen = false;
+			let die1 = 3;
+			let speedMs = 240;
+			let actor = 'a';
+			const listeners = new Set<() => void>();
+			const current = {
+				id: 'lab-match',
+				version: 1,
+				status: 'active',
+				playerId: 'a',
+				players: [{ id: 'a' }, { id: 'b' }],
+				state: {
+					sandbox: {
+						paused: false,
+						controlled: ['a'],
+						editors: 'all',
+						stepBudget: 0,
+						plugins: ['labgame'],
+						options: {},
+					},
+				},
+				turn: { number: 1, currentPlayerId: 'a' },
+			};
+			const notify = () => {
+				for (const listener of listeners) listener();
+			};
+			const labBase = defineGame({
+				name: 'lab-preview-test',
+				players: { min: 1, max: 2 },
+				setup: () => ({}),
+				moves: {},
+			});
+			const labGame = createSandboxGame(
+				labBase,
+				defineSandboxPlugin({
+					id: 'labgame',
+					actions: [
+						defineSandboxAction({
+							id: 'labgame:boom',
+							label: 'Boom',
+							behavior: 'collapse-preview',
+							fields: {},
+							execute() {},
+						}),
+					],
+				}),
+			);
+
+			const buildLab = () => ({
+				groups: [
+					{
+						id: 'table',
+						label: 'Table states',
+						defaultOpen: true,
+						triggers: [
+							{
+								id: 's1',
+								label: 'First settlement',
+								subgroup: 'Setup',
+								active: scenario === 's1',
+								behavior: 'stay-open' as const,
+							},
+						],
+						settings: [
+							{
+								key: 'actor',
+								label: 'Turn holder',
+								type: 'target' as const,
+								target: 'player' as const,
+								value: actor,
+							},
+						],
+						reset:
+							scenario !== 'live' ? { label: 'Return to live' } : undefined,
+					},
+					{
+						id: 'dice',
+						label: 'Dice',
+						defaultOpen: true,
+						busy: diceOpen,
+						triggers: [
+							{
+								id: 'play',
+								label: 'Play animation',
+								behavior: 'collapse-preview' as const,
+								active: diceOpen,
+							},
+						],
+						settings: [
+							{
+								key: 'die1',
+								label: 'First die',
+								type: 'number' as const,
+								min: 1,
+								max: 6,
+								integer: true,
+								value: die1,
+							},
+							{
+								key: 'time',
+								label: 'Seek',
+								type: 'range' as const,
+								min: 0,
+								max: 1000,
+								step: 20,
+								value: speedMs,
+							},
+						],
+						reset: diceOpen ? { label: 'Close' } : undefined,
+					},
+				],
+				onTrigger(groupId: string, triggerId: string) {
+					if (groupId === 'table') {
+						scenario = scenario === triggerId ? 'live' : triggerId;
+					} else if (groupId === 'dice' && triggerId === 'play') {
+						diceOpen = true;
+					}
+					notify();
+				},
+				onSettingChange(groupId: string, key: string, value: unknown) {
+					if (groupId === 'table' && key === 'actor') actor = String(value);
+					if (groupId === 'dice' && key === 'die1') die1 = Number(value);
+					if (groupId === 'dice' && key === 'time') speedMs = Number(value);
+					notify();
+				},
+				onReset(groupId: string) {
+					if (groupId === 'table') scenario = 'live';
+					if (groupId === 'dice') diceOpen = false;
+					notify();
+				},
+			});
+
+			await mount({
+				label: 'local',
+				view: {
+					get: () => current,
+					subscribe: (listener) => {
+						listeners.add(listener);
+						return () => listeners.delete(listener);
+					},
+					playerId: () => 'a',
+					setPlayerId: () => {},
+				},
+				sandbox: {
+					game: labGame,
+					edit: async () => ({ ok: true }),
+				},
+				get lab() {
+					return buildLab();
+				},
+			});
+			store.open();
+			store.setTab('lab');
+			await flush();
+
+			// Subgroups and player select options with (You)/(Bot) render cleanly.
+			expect(
+				$('[data-section="lab:table"] .subgroup h3')?.textContent?.trim(),
+			).toBe('Setup');
+			const actorSelect = $('#bd-lab-table-actor') as HTMLSelectElement;
+			expect(actorSelect.options[0]?.textContent?.trim()).toContain('(You)');
+			expect(actorSelect.options[1]?.textContent?.trim()).toContain('(Bot)');
+
+			// stay-open trigger keeps the panel open and shows the card header reset button.
+			$('[data-lab-trigger="table:s1"]').click();
+			await flush();
+			expect(store.getSnapshot().panelMode).toBe('open');
+			expect($('[data-lab-reset="table"]')).not.toBeNull();
+
+			// collapse-preview trigger collapses panel to the preview bar & pauses bots (busy).
+			$('[data-lab-trigger="dice:play"]').click();
+			await flush();
+			expect(store.getSnapshot().panelMode).toBe('previewing');
+			expect(store.getSnapshot().busy).toBe(true);
+			expect($('.preview-bar')?.textContent).toContain('Play animation');
+
+			// Closing the preview via the bar's Close button triggers onReset and restores open panel.
+			const stopBtn = $('.preview-bar button.primary') as HTMLButtonElement;
+			stopBtn.click();
+			await flush();
+			expect(diceOpen).toBe(false);
+			expect(store.getSnapshot().panelMode).toBe('open');
+
+			// Auto-restore works too when group.busy flips back to false on its own.
+			$('[data-lab-trigger="dice:play"]').click();
+			await flush();
+			expect(store.getSnapshot().panelMode).toBe('previewing');
+			diceOpen = false;
+			notify();
+			await flush();
+			expect(store.getSnapshot().panelMode).toBe('open');
+
+			// SandboxBehavior 'collapse-preview' in Edit tab also collapses to the preview bar.
+			store.setTab('edit');
+			await flush();
+			$('[data-action="labgame:boom"] button').click();
+			await flush();
+			expect(store.getSnapshot().panelMode).toBe('previewing');
+			($('.preview-bar button') as HTMLButtonElement).click();
+			await flush();
+			expect(store.getSnapshot().panelMode).toBe('open');
 		});
 	});
 });

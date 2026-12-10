@@ -2,6 +2,7 @@ import type { Game, MatchView } from '@bame/core';
 import type { MessageCatalogs, Translate } from '@bame/core/patterns';
 import type { Scenario } from '@bame/core/replay';
 import type { DevtoolsHistory } from '../history.js';
+import type { LabDefinition } from '../lab.js';
 
 /** Result of a sandbox edit; a bame move result (`{ ok, code, error }`) fits as is. */
 export type EditResult =
@@ -54,6 +55,8 @@ export interface DevtoolsHost {
 	network?: true;
 	/** Authored match scenarios for the current seats (loaded through `history.loadMatch`). */
 	scenarios?(players: readonly string[]): readonly AnyScenario[];
+	/** Declarative UI Lab previews rendered and managed natively inside the panel. */
+	lab?: LabDefinition;
 	/**
 	 * Resolve player-facing text: sandbox labels and choices, scenarios, and
 	 * error codes as `{ ns: 'errors', key: CODE, params }`. Return `undefined`

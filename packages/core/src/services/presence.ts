@@ -17,6 +17,8 @@ export interface PresenceEntry {
 export interface PresenceSnapshot {
 	scope: string;
 	entries: Record<string, PresenceEntry>;
+	/** Dev-only client simulation overrides applied by devtools; never set by servers. */
+	simulated?: Record<string, PresenceStatus>;
 }
 
 export interface ReportPresenceInput {

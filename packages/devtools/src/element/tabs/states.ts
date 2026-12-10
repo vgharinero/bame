@@ -21,18 +21,36 @@ function pickFile(): Promise<string | null> {
 		const input = document.createElement('input');
 		input.type = 'file';
 		input.accept = 'application/json,.json';
-		input.onchange = () => {
-			const file = input.files?.[0];
-			if (!file) resolve(null);
-			else void file.text().then(resolve);
+		let settled = false;
+		let focusTimer: ReturnType<typeof setTimeout> | null = null;
+		const finish = (value: string | null) => {
+			if (settled) return;
+			settled = true;
+			if (focusTimer !== null) clearTimeout(focusTimer);
+			window.removeEventListener('focus', onFocus);
+			input.remove();
+			resolve(value);
 		};
+		const onFocus = () => {
+			// Engines that do not dispatch `cancel` return window focus once the OS dialog closes.
+			focusTimer = setTimeout(() => {
+				if (!input.files?.length) finish(null);
+			}, 300);
+		};
+		input.addEventListener('change', () => {
+			const file = input.files?.[0];
+			if (!file) finish(null);
+			else void file.text().then(finish, () => finish(null));
+		});
+		input.addEventListener('cancel', () => finish(null));
+		window.addEventListener('focus', onFocus);
 		input.click();
 	});
 }
 
 /** Everything that saves or loads a whole match: scenarios, export, import. */
 export function statesTab(ctx: TabContext) {
-	const { host, view, store, ui } = ctx;
+	const { host, view, store, ui, timeline } = ctx;
 	const history = host.history;
 	const list =
 		view && host.scenarios ? host.scenarios(view.players.map((p) => p.id)) : [];
@@ -59,10 +77,10 @@ export function statesTab(ctx: TabContext) {
 									(entry) =>
 										html`<li data-scenario=${entry.id}>
 											<span class="scenario-text">
-												<span>${ctx.text(entry.label)}</span>
+												<span class="scenario-title">${ctx.text(entry.label)}</span>
 												${
 													entry.description
-														? html`<span class="muted">${ctx.text(entry.description)}</span>`
+														? html`<span class="scenario-desc">${ctx.text(entry.description)}</span>`
 														: nothing
 												}
 											</span>
@@ -86,6 +104,7 @@ export function statesTab(ctx: TabContext) {
 						: html`<div class="muted">${ctx.msg('states.none')}</div>`,
 			)
 		: nothing;
+	const canReset = Boolean(timeline && timeline.timeline.length > 0);
 	const files = history
 		? section(
 				ctx,
@@ -94,7 +113,7 @@ export function statesTab(ctx: TabContext) {
 					title: ctx.msg('states.files'),
 					hint: ctx.msg('states.filesHint'),
 				},
-				() => html`<div class="row">
+				() => html`<div class="row states-actions">
 					<button
 						type="button"
 						?disabled=${ctx.pending}
@@ -131,6 +150,24 @@ export function statesTab(ctx: TabContext) {
 										: ctx.msg('states.importedRaw', {
 												error: String(result.error),
 											});
+								store.returnToLive();
+							}),
+					)}
+					<span class="spacer"></span>
+					${confirmButton(
+						ctx,
+						{
+							key: 'reset',
+							label: ctx.msg('states.reset'),
+							disabled: !canReset || ctx.pending,
+							title: ctx.msg('states.resetTitle'),
+						},
+						() =>
+							ctx.run('reset', async () => {
+								if (!timeline) return;
+								await history.loadMatch(timeline.timeline.fork(0));
+								ui.selected = null;
+								ui.notice = ctx.msg('states.resetDone');
 								store.returnToLive();
 							}),
 					)}

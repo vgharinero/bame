@@ -80,7 +80,7 @@ export function withNetworkSimulation<TRuntime extends BameRuntime>(
 				updatedAt: at,
 				expiresAt: at + DEFAULT_PRESENCE_TTL_MS,
 			};
-		return { ...snapshot, entries };
+		return { ...snapshot, entries, simulated: forced };
 	};
 
 	const failure = (code: string, message: string) =>
@@ -114,17 +114,15 @@ export function withNetworkSimulation<TRuntime extends BameRuntime>(
 		callback: (snapshot: PresenceSnapshot) => unknown;
 		last?: PresenceSnapshot;
 	}
+	interface TrackedSubscription {
+		active: boolean;
+		onReady?: () => void;
+		onError?: (error: unknown) => void;
+	}
 	const presenceSubscriptions = new Set<PresenceSubscription>();
+	const activeSubscriptions = new Set<TrackedSubscription>();
 	let lastPresence = JSON.stringify(presenceOverrides());
-	store.subscribe((snapshot) => {
-		const current = JSON.stringify(presenceOverrides(snapshot.overrides));
-		if (current === lastPresence) return;
-		lastPresence = current;
-		for (const sub of presenceSubscriptions)
-			void sub.callback(
-				patchPresence(sub.last ?? { scope: sub.scope, entries: {} }),
-			);
-	});
+	let wasOffline = offline();
 
 	const deliver = (callback: AnyFn) => {
 		return (...payload: unknown[]) => {
@@ -136,6 +134,81 @@ export function withNetworkSimulation<TRuntime extends BameRuntime>(
 			}, ms);
 		};
 	};
+
+	const isSubscriptionOptions = (
+		arg: unknown,
+	): arg is { onReady?: () => void; onError?: (error: unknown) => void } =>
+		typeof arg === 'object' &&
+		arg !== null &&
+		!Array.isArray(arg) &&
+		('onReady' in arg || 'onError' in arg || 'userId' in arg);
+
+	const wrapSubscriptionArgs = (
+		args: unknown[],
+	): { args: unknown[]; entry?: TrackedSubscription } => {
+		const last = args.at(-1);
+		if (!isSubscriptionOptions(last)) return { args };
+		const entry: TrackedSubscription = {
+			active: true,
+			onReady: last.onReady,
+			onError: last.onError,
+		};
+		activeSubscriptions.add(entry);
+		const wrapped = {
+			...last,
+			...(last.onReady
+				? {
+						onReady: () => {
+							if (!entry.active || offline()) return;
+							const ms = latency();
+							if (ms === 0) last.onReady?.();
+							else
+								schedule(() => {
+									if (entry.active && !offline()) last.onReady?.();
+								}, ms);
+						},
+					}
+				: {}),
+			...(last.onError
+				? {
+						onError: (err: unknown) => {
+							if (!entry.active) return;
+							last.onError?.(err);
+						},
+					}
+				: {}),
+		};
+		return { args: [...args.slice(0, -1), wrapped], entry };
+	};
+
+	store.subscribe((snapshot) => {
+		const nowOffline = snapshot.overrides[NETWORK_OVERRIDES.offline] === true;
+		if (nowOffline !== wasOffline) {
+			wasOffline = nowOffline;
+			if (nowOffline) {
+				const err = failure('NETWORK_OFFLINE', 'Simulated network: offline');
+				for (const sub of activeSubscriptions)
+					if (sub.active) sub.onError?.(err);
+			} else {
+				const notifyReady = () => {
+					if (offline()) return;
+					for (const sub of activeSubscriptions)
+						if (sub.active) sub.onReady?.();
+				};
+				const ms = latency();
+				if (ms === 0) notifyReady();
+				else schedule(notifyReady, ms);
+			}
+		}
+		const current = JSON.stringify(presenceOverrides(snapshot.overrides));
+		if (current === lastPresence) return;
+		lastPresence = current;
+		if (nowOffline) return;
+		for (const sub of presenceSubscriptions)
+			void sub.callback(
+				patchPresence(sub.last ?? { scope: sub.scope, entries: {} }),
+			);
+	});
 
 	const wrapService = <T extends object>(name: string, service: T): T => {
 		const wrapped: Record<string, unknown> = {};
@@ -154,27 +227,41 @@ export function withNetworkSimulation<TRuntime extends BameRuntime>(
 				) => {
 					const sub: PresenceSubscription = { scope, callback };
 					presenceSubscriptions.add(sub);
+					const { args: wrappedRest, entry } = wrapSubscriptionArgs(rest);
 					const unsubscribe = fn(
 						scope,
 						deliver((snapshot) => {
 							sub.last = snapshot as PresenceSnapshot;
 							return callback(patchPresence(snapshot as PresenceSnapshot));
 						}),
-						...rest,
+						...wrappedRest,
 					) as () => void;
 					return () => {
 						presenceSubscriptions.delete(sub);
+						if (entry) {
+							entry.active = false;
+							activeSubscriptions.delete(entry);
+						}
 						unsubscribe();
 					};
 				};
 			} else if (key.startsWith('subscribe')) {
-				wrapped[key] = (...args: unknown[]) =>
-					fn(
-						...args.map((arg) =>
+				wrapped[key] = (...args: unknown[]) => {
+					const { args: wrappedRest, entry } = wrapSubscriptionArgs(args);
+					const unsubscribe = fn(
+						...wrappedRest.map((arg) =>
 							typeof arg === 'function' ? deliver(arg as AnyFn) : arg,
 						),
-					);
-			} else if (name === 'presence' && key === 'get') {
+					) as () => void;
+					return () => {
+						if (entry) {
+							entry.active = false;
+							activeSubscriptions.delete(entry);
+						}
+						unsubscribe();
+					};
+				};
+			} else if (name === 'presence' && (key === 'get' || key === 'report')) {
 				wrapped[key] = async (...args: unknown[]) =>
 					patchPresence((await call(key, fn, args)) as PresenceSnapshot);
 			} else {

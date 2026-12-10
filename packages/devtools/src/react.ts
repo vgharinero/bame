@@ -36,6 +36,8 @@ export interface UseDevtoolsOptions {
 	/** The runtime is wrapped with `withNetworkSimulation(runtime, store)`. */
 	network?: boolean;
 	scenarios?: DevtoolsHost['scenarios'];
+	/** Declarative UI Lab previews rendered inside the Lab tab. */
+	lab?: DevtoolsHost['lab'];
 	translate?: DevtoolsHost['translate'];
 	/** Panel language; re-renders the panel when it changes. */
 	locale?: string;
@@ -114,6 +116,10 @@ function createHost(
 		...(options.scenarios
 			? { scenarios: (players) => current().scenarios?.(players) ?? [] }
 			: {}),
+		...(options.lab ? { lab: options.lab } : {}),
+		get lab() {
+			return current().lab;
+		},
 		translate: (text, params) => current().translate?.(text, params),
 		get locale() {
 			return current().locale;
@@ -201,10 +207,11 @@ export function useDevtools(
 	const viewer = enabled?.viewer[0] ?? null;
 	const locale = enabled?.locale;
 	const messages = enabled?.messages;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: notify on view/viewer/language changes
+	const lab = enabled?.lab;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: notify on view/viewer/language/lab changes
 	useEffect(() => {
 		for (const listener of [...listeners]) listener();
-	}, [view, viewer, locale, messages, listeners]);
+	}, [view, viewer, locale, messages, lab, listeners]);
 
 	useEffect(() => () => store?.setBusy(ARENA_BUSY, false), [store]);
 	const setArenaBusy = useCallback(
@@ -239,7 +246,8 @@ export function useDevtools(
 		}
 	}, [mounted, containers, hasRules, hasLab]);
 
-	const activeTool = snapshot?.activeTool ?? null;
+	const activeTool =
+		snapshot?.panelMode === 'picking' ? snapshot.activeTool : null;
 	const pickGame = enabled?.sandbox?.game;
 	const pick = useMemo(
 		() =>

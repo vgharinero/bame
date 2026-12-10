@@ -393,4 +393,31 @@ describe('withNetworkSimulation', () => {
 		store.setOverride('presence.p2', 'bogus');
 		expect((await runtime.presence.get(scope)).entries.p2).toBeUndefined();
 	});
+
+	it('notifies active subscriptions when offline toggles on and off', async () => {
+		const { bame, matchId } = await setupMatch();
+		const store = createDevtoolsStore();
+		const runtime = withNetworkSimulation(bame, store);
+		let readyCount = 0;
+		const errors: unknown[] = [];
+		const off = runtime.matches.subscribe(matchId, 'p1', () => {}, {
+			onReady: () => void readyCount++,
+			onError: (err) => void errors.push(err),
+		});
+		await vi.advanceTimersByTimeAsync(0);
+		expect(readyCount).toBe(1);
+		store.setOverride(NETWORK_OVERRIDES.offline, true);
+		expect(errors).toHaveLength(1);
+		expect(errors[0]).toMatchObject({ code: 'NETWORK_OFFLINE' });
+
+		store.setOverride(NETWORK_OVERRIDES.latencyMs, 100);
+		store.clearOverride(NETWORK_OVERRIDES.offline);
+		expect(readyCount).toBe(1);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(readyCount).toBe(2);
+
+		off();
+		store.setOverride(NETWORK_OVERRIDES.offline, true);
+		expect(errors).toHaveLength(1);
+	});
 });

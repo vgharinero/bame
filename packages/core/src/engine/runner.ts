@@ -562,6 +562,14 @@ export const validateMove = <
 	}
 
 	if (game.checkMove) {
+		if (
+			!isTurnAllowed(game.turn as TurnOptions<string> | undefined, moveName, {
+				state: matchOrView.state,
+				playerId: userId,
+				turn: matchOrView.turn,
+			})
+		)
+			return { ok: false, error: 'Not your turn', code: 'NOT_YOUR_TURN' };
 		const res = game.checkMove(
 			matchOrView as unknown as MatchView<TView>,
 			moveName,

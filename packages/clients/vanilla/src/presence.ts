@@ -33,6 +33,7 @@ export function createPresenceStore(
 ): PresenceStore {
 	let options = { ...initialOptions };
 	let entries: Record<string, PresenceEntry> = {};
+	let simulated: Record<string, PresenceStatus> = {};
 	let localStatus: PresenceStatus = currentWindowPresence();
 	let disposed = false;
 	let cleanupBinding: (() => void) | undefined;
@@ -54,6 +55,9 @@ export function createPresenceStore(
 					: entry.status;
 		}
 		map[options.userId] = localStatus;
+		for (const [id, status] of Object.entries(simulated)) {
+			map[id] = status;
+		}
 		return map;
 	};
 	const emitter = createListenerSet(getSnapshot);
@@ -62,6 +66,7 @@ export function createPresenceStore(
 		cleanupBinding?.();
 		cleanupBinding = undefined;
 		entries = {};
+		simulated = {};
 		const enabled = options.enabled ?? true;
 		const scope = options.scope;
 		const userId = options.userId;
@@ -75,11 +80,16 @@ export function createPresenceStore(
 		let cancelled = false;
 		const presence = bame.presence;
 
-		const mergeEntries = (incoming: Record<string, PresenceEntry>) => {
+		const mergeEntries = (
+			incoming: Record<string, PresenceEntry>,
+			nextSimulated: Record<string, PresenceStatus> = {},
+		) => {
 			if (cancelled || disposed) return;
 			const next = { ...entries };
-			let changed = false;
+			let changed = JSON.stringify(nextSimulated) !== JSON.stringify(simulated);
+			if (changed) simulated = nextSimulated;
 			for (const [id, entry] of Object.entries(incoming)) {
+				if (Object.hasOwn(nextSimulated, id)) continue;
 				const existing = next[id];
 				if (!existing || entry.updatedAt >= existing.updatedAt) {
 					next[id] = entry;
@@ -98,20 +108,20 @@ export function createPresenceStore(
 			emitter.emit();
 			void presence
 				.report({ scope, userId, status })
-				.then((snap) => mergeEntries(snap.entries))
+				.then((snap) => mergeEntries(snap.entries, snap.simulated))
 				.catch(() => {});
 		};
 
 		const syncSnapshot = () => {
 			void presence
 				.get(scope, userId)
-				.then((snap) => mergeEntries(snap.entries))
+				.then((snap) => mergeEntries(snap.entries, snap.simulated))
 				.catch(() => {});
 		};
 
 		const unsub = presence.subscribe(
 			scope,
-			(snap) => mergeEntries(snap.entries),
+			(snap) => mergeEntries(snap.entries, snap.simulated),
 			{
 				userId,
 				onReady: () => {

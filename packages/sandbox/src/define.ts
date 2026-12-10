@@ -14,6 +14,8 @@ import {
 	describeFields,
 	isStandardSchema,
 	type PayloadOf,
+	type SandboxChoice,
+	type SandboxFieldDescriptor,
 	type SandboxFields,
 } from './fields.js';
 
@@ -170,6 +172,17 @@ export interface SandboxPluginInput<TConfig = unknown> {
 	players: readonly PlayerRef[];
 }
 
+export interface SandboxSettingInput
+	extends Omit<SandboxFieldDescriptor, 'optional' | 'choices'> {
+	/** Patch path built into `{ [p0]: { [p1]: value } }` for `sandbox:configure` (default `[key]`). */
+	path?: readonly string[];
+	/** Optional card title inside `group`; settings sharing `(group, subgroup)` form one card. */
+	subgroup?: Text;
+	optional?: boolean;
+	choices?: readonly SandboxChoice[];
+	value: unknown;
+}
+
 export interface SandboxPluginDefinition<
 	// biome-ignore lint/suspicious/noExplicitAny: loosely typed by default
 	TState = any,
@@ -258,6 +271,10 @@ export interface SandboxPluginDefinition<
 		patch: unknown,
 		// biome-ignore lint/suspicious/noConfusingVoidType: success returns nothing
 	) => void | InvalidMove | TurnDirective;
+	/** Live game settings for devtools (`sandbox:configure`), listed by `listSandboxSettings`. */
+	settings?: (
+		view: SandboxActionView<SandboxState<TView, TOptions>>,
+	) => readonly SandboxSettingInput[];
 	/**
 	 * Runtime turn relaxation: return `true` to let a seat make `move` out of
 	 * turn although the base game's turn options forbid it. Off unless defined.
@@ -406,6 +423,10 @@ export function validateParts(
 			optionKeys.add(key);
 		}
 		if (part.configure) configurers++;
+		if (part.settings && !part.configure)
+			throw new Error(
+				`Sandbox plugin "${part.id}" defines settings without configure`,
+			);
 	}
 	if (configurers > 1)
 		throw new Error('At most one sandbox plugin may implement configure');
