@@ -1,4 +1,9 @@
-export type DevtoolsPanelMode = 'minimized' | 'open' | 'picking' | 'scrubbing';
+export type DevtoolsPanelMode =
+	| 'minimized'
+	| 'open'
+	| 'picking'
+	| 'scrubbing'
+	| 'previewing';
 export type DevtoolsCorner =
 	| 'bottom-left'
 	| 'bottom-right'
@@ -68,6 +73,10 @@ export interface DevtoolsStore {
 	setLayout(layout: Partial<DevtoolsPanelLayout>): void;
 	pick(actionId: string): void;
 	endPick(): void;
+	/** Collapse the panel to the compact preview bar while viewing a board effect or Lab preview. */
+	collapsePreview(toolId: string): void;
+	/** Return from the compact preview bar back to the open panel. */
+	endPreview(): void;
 	scrub(index: number, length: number): void;
 	returnToLive(): void;
 	/** Start auto-playback (only while scrubbing; scrub first). */
@@ -222,6 +231,7 @@ export function createDevtoolsStore(
 			busy:
 				panelMode === 'picking' ||
 				panelMode === 'scrubbing' ||
+				panelMode === 'previewing' ||
 				sources.length > 0,
 			busySources: Object.freeze(sources),
 		});
@@ -321,6 +331,18 @@ export function createDevtoolsStore(
 		},
 		endPick() {
 			if (panelMode !== 'picking') return;
+			panelMode = 'open';
+			activeTool = null;
+			commit();
+		},
+		collapsePreview(toolId) {
+			if (panelMode === 'previewing' && activeTool === toolId) return;
+			panelMode = 'previewing';
+			activeTool = toolId;
+			commit();
+		},
+		endPreview() {
+			if (panelMode !== 'previewing') return;
 			panelMode = 'open';
 			activeTool = null;
 			commit();

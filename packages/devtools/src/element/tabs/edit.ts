@@ -1,4 +1,3 @@
-import type { Text } from '@bame/core/patterns';
 import type {
 	SandboxActionDescriptor,
 	SandboxFieldDescriptor,
@@ -13,15 +12,15 @@ import {
 	payloadOf,
 } from '../forms.js';
 
-import { reasonLine, section } from './shared.js';
+import {
+	reasonLine,
+	seatOptionLabel,
+	section,
+	targetIcon,
+	textKey,
+} from './shared.js';
 
 const JSON_DRAFT = '__json';
-
-/** A stable id for a `Text` (its key, namespaced): the same in every language. */
-const textKey = (text: Text) =>
-	typeof text === 'string'
-		? text
-		: `${text.ns ? `${text.ns}:` : ''}${text.key}`;
 
 export const isPickAction = (action: SandboxActionDescriptor) =>
 	Boolean(action.fields?.some(isPickField));
@@ -103,6 +102,63 @@ function valuesOf(ctx: TabContext, action: SandboxActionDescriptor) {
 	return { draft, values };
 }
 
+const visibleFieldsOf = (action: SandboxActionDescriptor) =>
+	(action.fields ?? []).filter((f) => !isSubjectField(f) && !isPickField(f));
+
+const isQuickAction = (action: SandboxActionDescriptor) =>
+	isPickAction(action) ||
+	(action.fields !== null && visibleFieldsOf(action).length === 0);
+
+function quickActionButton(
+	ctx: TabContext,
+	action: SandboxActionDescriptor,
+	subject: string | null,
+) {
+	const available = ctx.availability(action.id);
+	const disabled = ctx.pending || available !== true;
+	const label = ctx.text(action.label);
+	const pick = isPickAction(action);
+	const subjectField = action.fields?.find(isSubjectField);
+	const onClick = () => {
+		if (pick) {
+			ctx.store.pick(action.id);
+			return;
+		}
+		const payload = payloadOf(
+			subjectField && subject ? { [subjectField.key]: subject } : {},
+		);
+		ctx.edit(action.id, payload, () => {
+			ctx.ui.touched[action.id]?.clear();
+			if (action.behavior === 'collapse-preview') {
+				ctx.ui.preview = {
+					toolId: action.id,
+					label,
+					sawActive: false,
+				};
+				ctx.store.collapsePreview(action.id);
+			}
+			return subjectField && subject
+				? ctx.msg('feedback.doneFor', {
+						action: label,
+						player: ctx.seatName(subject),
+					})
+				: ctx.msg('feedback.done', { action: label });
+		});
+	};
+	return html`<span class="quick-action" data-action=${action.id}>
+		<button
+			type="button"
+			class=${pick ? 'primary' : nothing}
+			?disabled=${disabled}
+			title=${action.description ? ctx.text(action.description) : nothing}
+			@click=${onClick}
+		>
+			${pick ? targetIcon(14) : nothing}<span class="action-label">${label}</span>
+		</button>
+		${reasonLine(ctx, available)}
+	</span>`;
+}
+
 function actionRow(
 	ctx: TabContext,
 	action: SandboxActionDescriptor,
@@ -114,24 +170,8 @@ function actionRow(
 	const submitLabel = action.submit
 		? ctx.text(action.submit)
 		: ctx.msg('edit.apply');
-	if (isPickAction(action))
-		return html`<div class="action-row" data-action=${action.id}>
-				<span class="action-label">${label}</span>
-				<span class="controls"></span>
-				<button
-					type="button"
-					class="primary"
-					?disabled=${disabled}
-					@click=${() => ctx.store.pick(action.id)}
-				>
-					${ctx.msg('edit.pick')}
-				</button>
-			</div>
-			${reasonLine(ctx, available)}`;
 	const { draft, values } = valuesOf(ctx, action);
-	const fields = (action.fields ?? []).filter(
-		(f) => !isSubjectField(f) && !isPickField(f),
-	);
+	const fields = visibleFieldsOf(action);
 	const subjectField = action.fields?.find(isSubjectField);
 	const set = (key: string) => (value: unknown) => {
 		draftOf(ctx, action.id)[key] = value;
@@ -156,6 +196,14 @@ function actionRow(
 			});
 		ctx.edit(action.id, payload, () => {
 			ctx.ui.touched[action.id]?.clear();
+			if (action.behavior === 'collapse-preview') {
+				ctx.ui.preview = {
+					toolId: action.id,
+					label,
+					sawActive: false,
+				};
+				ctx.store.collapsePreview(action.id);
+			}
 			return subjectField && subject
 				? ctx.msg('feedback.doneFor', {
 						action: label,
@@ -164,54 +212,131 @@ function actionRow(
 				: ctx.msg('feedback.done', { action: label });
 		});
 	};
-	const wide =
-		fields.some((f) => f.type === 'counts') || action.fields === null;
-	const controls =
-		action.fields === null
-			? html`<textarea
-					class="mono"
-					rows="3"
-					aria-label=${ctx.msg('edit.payload', { action: label })}
-					?disabled=${disabled}
-					.value=${live(String(draft[JSON_DRAFT] ?? ''))}
-					@input=${(e: Event) => {
-						draftOf(ctx, action.id)[JSON_DRAFT] = (
-							e.currentTarget as HTMLTextAreaElement
-						).value;
-					}}
-				></textarea>`
-			: fields.map((field) => {
-					const id = `${fieldIdPrefix(action.id)}${field.key}`;
-					const control = fieldControl(
-						ctx,
-						field,
-						values[field.key],
-						set(field.key),
-						{ id, disabled },
-					);
-					return fields.length > 1 && field.type !== 'counts'
-						? html`<label class="inline" for=${id}
-								><span class="muted">${ctx.text(field.label)}</span>${control}</label
-							>`
-						: control;
-				});
-	return html`<form
-			class=${`action-row${wide ? ' wide' : ''}`}
+	const singleCounts = fields.length === 1 && fields[0].type === 'counts';
+	const useCard = fields.length > 1 || singleCounts || action.fields === null;
+	const submitButton = html`<button type="submit" class="primary" ?disabled=${disabled}>
+		${submitLabel}
+	</button>`;
+	const onSubmit = (e: Event) => {
+		e.preventDefault();
+		submit();
+	};
+	if (useCard) {
+		const titleAttr = action.description
+			? ctx.text(action.description)
+			: nothing;
+		return html`<div class="action-wrap">
+			<form
+				class="settings-card"
+				data-action=${action.id}
+				aria-label=${label}
+				title=${titleAttr}
+				@submit=${onSubmit}
+			>
+				<div class="card-head">
+					<span>${label}</span>
+					${singleCounts ? nothing : submitButton}
+				</div>
+				${
+					action.fields === null
+						? html`<div class="card-sub">
+									<textarea
+										class="mono"
+										rows="3"
+										aria-label=${ctx.msg('edit.payload', { action: label })}
+										?disabled=${disabled}
+										.value=${live(String(draft[JSON_DRAFT] ?? ''))}
+										@input=${(e: Event) => {
+											draftOf(ctx, action.id)[JSON_DRAFT] = (
+												e.currentTarget as HTMLTextAreaElement
+											).value;
+										}}
+									></textarea>
+								</div>`
+						: singleCounts
+							? fieldControl(
+									ctx,
+									fields[0],
+									values[fields[0].key],
+									set(fields[0].key),
+									{
+										id: `${fieldIdPrefix(action.id)}${fields[0].key}`,
+										disabled,
+										action: submitButton,
+									},
+								)
+							: html`<div class="card-body">
+										${fields.map((field) => {
+											const id = `${fieldIdPrefix(action.id)}${field.key}`;
+											const control = fieldControl(
+												ctx,
+												field,
+												values[field.key],
+												set(field.key),
+												{ id, disabled },
+											);
+											if (field.type === 'counts')
+												return html`<div class="card-sub">
+													<span class="card-label">${ctx.text(field.label)}</span>
+													${control}
+												</div>`;
+											return html`<div class="card-row">
+												<label class="card-label" for=${id}
+													>${ctx.text(field.label)}</label
+												>
+												<span class="card-control">${control}</span>
+											</div>`;
+										})}
+									</div>`
+				}
+			</form>
+			${reasonLine(ctx, available)}
+		</div>`;
+	}
+	const controls = fields.map((field) => {
+		const id = `${fieldIdPrefix(action.id)}${field.key}`;
+		return fieldControl(ctx, field, values[field.key], set(field.key), {
+			id,
+			disabled,
+		});
+	});
+	return html`<div class="action-item">
+		<form
+			class="action-row"
 			data-action=${action.id}
 			aria-label=${label}
 			title=${action.description ? ctx.text(action.description) : nothing}
-			@submit=${(e: Event) => {
-				e.preventDefault();
-				submit();
-			}}
+			@submit=${onSubmit}
 		>
 			<span class="action-label">${label}</span>
 			<span class="controls">${controls}</span>
-			<button type="submit" class="primary" ?disabled=${disabled}>
-				${fields.length === 0 && action.fields !== null ? label : submitLabel}
-			</button>
+			${submitButton}
 		</form>
-		${reasonLine(ctx, available)}`;
+		${reasonLine(ctx, available)}
+	</div>`;
+}
+
+function renderGroupActions(
+	ctx: TabContext,
+	actions: SandboxActionDescriptor[],
+	subject: string | null,
+) {
+	const blocks: { quick: boolean; items: SandboxActionDescriptor[] }[] = [];
+	for (const action of actions) {
+		const quick = isQuickAction(action);
+		const last = blocks[blocks.length - 1];
+		if (last && last.quick === quick) last.items.push(action);
+		else blocks.push({ quick, items: [action] });
+	}
+	return blocks.map((block) =>
+		block.quick
+			? html`<div class="button-list">
+					${block.items.map((action) => quickActionButton(ctx, action, subject))}
+				</div>`
+			: html`<div class="edit-card">
+					${block.items.map((action) => actionRow(ctx, action, subject))}
+				</div>`,
+	);
 }
 
 export function editTab(ctx: TabContext) {
@@ -223,7 +348,6 @@ export function editTab(ctx: TabContext) {
 	if (actions.length === 0)
 		return html`<div class="empty">${ctx.msg('edit.none')}</div>`;
 	const subject = editSubject(ctx);
-	const usesSubject = actions.some((a) => a.fields?.some(isSubjectField));
 	// Grouped by the untranslated group, so open sections survive a language change.
 	const groups = new Map<
 		string,
@@ -240,12 +364,17 @@ export function editTab(ctx: TabContext) {
 		group.actions.push(action);
 		groups.set(key, group);
 	}
-	return html`${
-		usesSubject
-			? html`<div class="row subject">
-					<label class="field" for="bd-subject"
-						><span class="label">${ctx.msg('edit.player')}</span></label
-					>
+	const subjectGroups = [...groups.entries()]
+		.filter(([, group]) =>
+			group.actions.some((a) => a.fields?.some(isSubjectField)),
+		)
+		.map(([key]) => key);
+	const singleSubjectGroup =
+		subjectGroups.length === 1 ? subjectGroups[0] : null;
+	const subjectPicker =
+		subjectGroups.length > 0
+			? html`<div class="row subject" title=${ctx.msg('edit.playerHint')}>
+					<label for="bd-subject">${ctx.msg('edit.player')}</label>
 					<select
 						id="bd-subject"
 						@change=${(e: Event) =>
@@ -254,24 +383,27 @@ export function editTab(ctx: TabContext) {
 						${view.players.map(
 							({ id }) =>
 								html`<option value=${id} ?selected=${id === subject}>
-									${ctx.seatName(id)}
+									${seatOptionLabel(ctx, id)}
 								</option>`,
 						)}
 					</select>
-					<span class="muted">${ctx.msg('edit.playerHint')}</span>
 				</div>`
-			: nothing
-	}
+			: nothing;
+	const collapsible = groups.size > 2;
+	return html`${singleSubjectGroup ? nothing : subjectPicker}
 		${[...groups].map(([key, group], index) =>
 			section(
 				ctx,
 				{
 					key: `edit:${key}`,
 					title: group.title,
-					collapsible: true,
-					open: index < 2,
+					collapsible,
+					open: index < 2 || key === singleSubjectGroup,
 				},
-				() => group.actions.map((action) => actionRow(ctx, action, subject)),
+				() => html`<div class="edit-group">
+					${key === singleSubjectGroup ? subjectPicker : nothing}
+					${renderGroupActions(ctx, group.actions, subject)}
+				</div>`,
 			),
 		)}`;
 }

@@ -7,6 +7,14 @@ import {
 import type { DevtoolsHost } from './host.js';
 
 export type { DevtoolsHistory } from '../history.js';
+export type {
+	LabBehavior,
+	LabDefinition,
+	LabField,
+	LabGroup,
+	LabResetAction,
+	LabTrigger,
+} from '../lab.js';
 export type { DevtoolsElement } from './element.js';
 export type {
 	AnyGame,

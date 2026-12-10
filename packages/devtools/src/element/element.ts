@@ -19,6 +19,7 @@ import { NETWORK_OVERRIDES } from '../network.js';
 import {
 	DEVTOOLS_TABS,
 	type DevtoolsCorner,
+	type DevtoolsPanelMode,
 	type DevtoolsSnapshot,
 	type DevtoolsStore,
 	type DevtoolsTab,
@@ -47,19 +48,31 @@ import { fork, historyTab, play } from './tabs/history.js';
 import { inspectTab } from './tabs/inspect.js';
 import { labTab } from './tabs/lab.js';
 import { networkTab } from './tabs/network.js';
-import { playersTab } from './tabs/players.js';
+import {
+	actingSeats as currentActingSeats,
+	playersTab,
+} from './tabs/players.js';
 import { rulesTab } from './tabs/rules.js';
 import {
+	checkIcon,
 	confirmButton,
+	crossIcon,
 	describeError,
 	feedback,
+	flagIcon,
 	reasonText,
+	targetIcon,
 } from './tabs/shared.js';
 import { statesTab } from './tabs/states.js';
 
 export const DEFAULT_TAG_NAME = 'bame-devtools';
 
 const FALLBACK_LOCALE = 'en';
+const TIMELINE_TABS: ReadonlySet<DevtoolsTab> = new Set(['history', 'inspect']);
+const COMPACT_WIDTH_PX = 640;
+
+const isCompactViewport = () =>
+	typeof window !== 'undefined' && window.innerWidth <= COMPACT_WIDTH_PX;
 
 /** Public surface of the element instance (beyond `HTMLElement`). */
 export interface DevtoolsElement extends HTMLElement {
@@ -101,6 +114,106 @@ function nearestCorner(x: number, y: number): DevtoolsCorner {
 	return `${top ? 'top' : 'bottom'}-${left ? 'left' : 'right'}`;
 }
 
+function dockIcon(side: 'left' | 'right', docked: boolean) {
+	if (docked) {
+		return html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+			<rect x="2" y="2.5" width="12" height="11" rx="1.75" />
+			<rect x="6.5" y="6" width="5.5" height="5" rx="1" fill="currentColor" fill-opacity="0.25" />
+		</svg>`;
+	}
+	const barX = side === 'left' ? 3.5 : 9.5;
+	const splitX = side === 'left' ? 6.5 : 9.5;
+	return html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		<rect x="2" y="2.5" width="12" height="11" rx="1.75" />
+		<rect x=${barX} y="3.5" width="3" height="9" rx="0.5" fill="currentColor" fill-opacity="0.25" stroke="none" />
+		<line x1=${splitX} y1="2.5" x2=${splitX} y2="13.5" />
+	</svg>`;
+}
+
+function heightIcon(tall: boolean) {
+	if (tall) {
+		return html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+			<line x1="3" y1="2.5" x2="13" y2="2.5" />
+			<line x1="3" y1="13.5" x2="13" y2="13.5" />
+			<polyline points="5.5,5.5 8,7.5 10.5,5.5" />
+			<polyline points="5.5,10.5 8,8.5 10.5,10.5" />
+		</svg>`;
+	}
+	return html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		<line x1="3" y1="2.5" x2="13" y2="2.5" />
+		<line x1="3" y1="13.5" x2="13" y2="13.5" />
+		<polyline points="5.5,6.5 8,4.5 10.5,6.5" />
+		<polyline points="5.5,9.5 8,11.5 10.5,9.5" />
+		<line x1="8" y1="4.5" x2="8" y2="11.5" />
+	</svg>`;
+}
+
+function minimizeIcon() {
+	return html`<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+		<line x1="3.5" y1="8" x2="12.5" y2="8" />
+	</svg>`;
+}
+
+function pauseIcon(size = 12) {
+	return html`<svg width=${size} height=${size} viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+		<rect x="2.5" y="2" width="2.5" height="8" rx="0.6" />
+		<rect x="7" y="2" width="2.5" height="8" rx="0.6" />
+	</svg>`;
+}
+
+function playIcon(size = 12) {
+	return html`<svg width=${size} height=${size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+		<path d="M4.5 3.25a.6.6 0 0 1 .9-.52l8 4.75a.6.6 0 0 1 0 1.04l-8 4.75a.6.6 0 0 1-.9-.52V3.25z" />
+	</svg>`;
+}
+
+function stepIcon() {
+	return html`<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+		<path d="M3 3.5a.55.55 0 0 1 .84-.47l6.2 4.5a.55.55 0 0 1 0 .94l-6.2 4.5A.55.55 0 0 1 3 12.5v-9z" />
+		<rect x="11.5" y="3" width="2" height="10" rx="0.6" />
+	</svg>`;
+}
+
+function stepBackIcon() {
+	return html`<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+		<rect x="2.5" y="3" width="2" height="10" rx="0.6" />
+		<path d="M13 3.5a.55.55 0 0 0-.84-.47l-6.2 4.5a.55.55 0 0 0 0 .94l6.2 4.5a.55.55 0 0 0 .84-.47v-9z" />
+	</svg>`;
+}
+
+function popoutIcon() {
+	return html`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		<rect x="2" y="2.5" width="12" height="11" rx="1.75" />
+		<rect x="4" y="9" width="8" height="2.5" rx="0.75" fill="currentColor" fill-opacity="0.35" />
+	</svg>`;
+}
+
+function panelExpandIcon() {
+	return html`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		<rect x="2" y="2.5" width="12" height="11" rx="1.75" />
+		<line x1="2" y1="6" x2="14" y2="6" />
+	</svg>`;
+}
+
+const SCRUB_SPEEDS = [
+	{ label: '0.5×', ms: 1000 },
+	{ label: '1×', ms: 500 },
+	{ label: '2×', ms: 250 },
+	{ label: '4×', ms: 125 },
+] as const;
+
+function speedPreset(ms: number) {
+	return SCRUB_SPEEDS.reduce((best, entry) =>
+		Math.abs(entry.ms - ms) < Math.abs(best.ms - ms) ? entry : best,
+	);
+}
+
+function nextSpeed(ms: number) {
+	const current = speedPreset(ms);
+	const idx = SCRUB_SPEEDS.indexOf(current);
+	return SCRUB_SPEEDS[(idx + 1) % SCRUB_SPEEDS.length];
+}
+
 /** Built lazily so importing the module never touches DOM globals. */
 export function createDevtoolsElementClass(): CustomElementConstructor {
 	return class BameDevtoolsElement
@@ -119,23 +232,41 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			touched: {},
 			subject: null,
 			sections: {},
-			inspect: { open: new Set(['state']), query: '' },
+			inspect: {
+				open: new Set(['state']),
+				query: '',
+				changedOnly: false,
+				copied: null,
+				focusPath: null,
+				focusedPath: null,
+			},
 			tall: false,
 			selected: null,
+			scrubMini: false,
+			replayCheck: null,
+			followTurn: true,
 			notice: null,
+			noticeOk: false,
 			confirm: null,
+			preview: null,
 		};
 		/** Match id the element-local state belongs to (drafts, subject, ...). */
 		#matchId: string | null = null;
+		#lastTurnKey: string | null = null;
 		#resize: { id: number; x: number; width: number; sign: 1 | -1 } | null =
 			null;
+		#compact = isCompactViewport();
 		#timeline: LoadedTimeline | null = null;
 		#loadingTimeline: string | null = null;
+		#generation = 0;
 		#previewKey: string | null = null;
 		#lastTab: DevtoolsTab | null = null;
+		#lastMode: DevtoolsPanelMode | null = null;
 		#drag: { id: number; x: number; y: number; moved: boolean } | null = null;
 		#suppressClick = false;
 		#playback: ReturnType<typeof setTimeout> | null = null;
+		#followTimer: ReturnType<typeof setTimeout> | null = null;
+		#noticeTimer: ReturnType<typeof setTimeout> | null = null;
 		#observer: MutationObserver | null = null;
 		#catalog: {
 			locale: string;
@@ -166,6 +297,9 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 		}
 		set host(host: DevtoolsHost | null) {
 			if (host === this.#host) return;
+			this.#generation += 1;
+			this.#pending = false;
+			this.#loadingTimeline = null;
 			this.#host = host;
 			this.#error = null;
 			this.#timeline = null;
@@ -174,14 +308,48 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			this.#rewire();
 		}
 
+		#clearNotice() {
+			if (this.#noticeTimer !== null) {
+				clearTimeout(this.#noticeTimer);
+				this.#noticeTimer = null;
+			}
+			this.#ui.notice = null;
+			this.#ui.noticeOk = false;
+		}
+
+		#setNotice(text: string, ok = false) {
+			if (this.#noticeTimer !== null) clearTimeout(this.#noticeTimer);
+			this.#ui.notice = text;
+			this.#ui.noticeOk = ok;
+			this.#noticeTimer = setTimeout(() => {
+				this.#noticeTimer = null;
+				if (this.#ui.notice !== text) return;
+				this.#ui.notice = null;
+				this.#ui.noticeOk = false;
+				this.#schedule();
+			}, 3500);
+		}
+
 		/** Forget everything tied to one match (a new host or a new match id). */
 		#resetMatchState() {
 			this.#ui.drafts = {};
 			this.#ui.touched = {};
 			this.#ui.subject = null;
 			this.#ui.selected = null;
-			this.#ui.notice = null;
+			this.#ui.scrubMini = false;
+			this.#ui.replayCheck = null;
+			this.#ui.inspect.changedOnly = false;
+			this.#ui.inspect.copied = null;
+			this.#ui.inspect.focusPath = null;
+			this.#ui.inspect.focusedPath = null;
+			this.#clearNotice();
 			this.#ui.confirm = null;
+			this.#ui.preview = null;
+			this.#lastTurnKey = null;
+			if (this.#followTimer !== null) {
+				clearTimeout(this.#followTimer);
+				this.#followTimer = null;
+			}
 		}
 
 		connectedCallback() {
@@ -192,6 +360,8 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				document.head.append(slotted);
 			}
 			window.addEventListener('keydown', this.#onKey);
+			window.addEventListener('resize', this.#onResize);
+			this.#compact = isCompactViewport();
 			this.#observer = new MutationObserver(() => this.#schedule());
 			// Slot-backed tabs appear when the host adds slotted children.
 			this.#observer.observe(this, { childList: true });
@@ -199,12 +369,25 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 		}
 
 		disconnectedCallback() {
+			this.#generation += 1;
+			this.#pending = false;
+			this.#loadingTimeline = null;
 			window.removeEventListener('keydown', this.#onKey);
+			window.removeEventListener('resize', this.#onResize);
 			this.#dragCancel();
 			this.#resizeEnd();
+			this.#syncViewportInset(false, 'right', 0);
 			this.#observer?.disconnect();
 			this.#observer = null;
 			this.#stopPlayback();
+			if (this.#followTimer !== null) {
+				clearTimeout(this.#followTimer);
+				this.#followTimer = null;
+			}
+			if (this.#noticeTimer !== null) {
+				clearTimeout(this.#noticeTimer);
+				this.#noticeTimer = null;
+			}
 			for (const off of this.#unwire.splice(0)) off();
 		}
 
@@ -227,6 +410,13 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			});
 		}
 
+		#onResize = () => {
+			const next = isCompactViewport();
+			if (next === this.#compact) return;
+			this.#compact = next;
+			this.#schedule();
+		};
+
 		#onKey = (event: KeyboardEvent) => {
 			const store = this.#store;
 			if (!store || event.defaultPrevented) return;
@@ -248,6 +438,9 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			if (panelMode === 'picking') {
 				event.preventDefault();
 				store.endPick();
+			} else if (panelMode === 'previewing') {
+				event.preventDefault();
+				this.#stopPreview(store);
 			} else if (panelMode === 'scrubbing') {
 				event.preventDefault();
 				store.returnToLive();
@@ -323,7 +516,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				states: Boolean(host.scenarios) || Boolean(host.history),
 				history: Boolean(host.history),
 				inspect: true,
-				lab: this.#hasSlot('lab'),
+				lab: Boolean(host.lab) || this.#hasSlot('lab'),
 				network: Boolean(host.network),
 			};
 			return DEVTOOLS_TABS.filter((tab) => has[tab]);
@@ -331,15 +524,18 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 
 		#run(action: string, task: () => Promise<unknown>) {
 			if (this.#pending) return;
+			const gen = this.#generation;
 			this.#pending = true;
 			this.#error = null;
-			this.#ui.notice = null;
+			this.#clearNotice();
 			this.#schedule();
 			void task()
 				.catch((error: unknown) => {
+					if (gen !== this.#generation) return;
 					this.#error = errorOf(action, error);
 				})
 				.finally(() => {
+					if (gen !== this.#generation) return;
 					this.#pending = false;
 					this.#schedule();
 				});
@@ -358,10 +554,12 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				const outcome = await sandbox.edit(actionId, payload);
 				if (outcome.ok) {
 					const text = then?.();
-					this.#ui.notice =
+					this.#setNotice(
 						typeof text === 'string'
 							? text
-							: this.#msg('feedback.done', { action: label });
+							: this.#msg('feedback.done', { action: label }),
+						true,
+					);
 				} else
 					this.#error = {
 						action: actionId,
@@ -381,9 +579,23 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			const snapshot = store.getSnapshot();
 			if (snapshot.panelTab !== this.#lastTab) {
 				this.#lastTab = snapshot.panelTab;
-				this.#ui.notice = null;
+				this.#clearNotice();
 				this.#ui.confirm = null;
 			}
+			if (snapshot.panelMode !== 'scrubbing') {
+				this.#ui.scrubMini = false;
+				if (
+					this.#lastMode === 'scrubbing' &&
+					this.#ui.selected !== null &&
+					this.#timeline &&
+					this.#ui.selected < this.#timeline.timeline.length
+				) {
+					this.#ui.selected = null;
+				}
+			} else if (snapshot.timeline.index !== null) {
+				this.#ui.selected = snapshot.timeline.index;
+			}
+			this.#lastMode = snapshot.panelMode;
 			const view = this.#view();
 			// A new match (e.g. a restart): drafts and picks of the old one don't apply.
 			if (view && view.id !== this.#matchId) {
@@ -391,8 +603,53 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				this.#matchId = view.id;
 			}
 			this.#syncTimeline(snapshot, view);
+			if (
+				this.#timeline &&
+				this.#ui.replayCheck &&
+				this.#ui.replayCheck.key !== this.#timeline.key
+			) {
+				this.#ui.replayCheck = null;
+			}
 			this.#syncPreview(snapshot);
 			this.#syncPlayback(store.getSnapshot());
+			this.#syncLab(store, store.getSnapshot());
+		}
+
+		#isLabGroupActive(groupId: string) {
+			const group = this.#host?.lab?.groups.find((g) => g.id === groupId);
+			if (!group) return false;
+			return Boolean(
+				group.busy ||
+					group.triggers?.some(
+						(t) => t.active && t.behavior === 'collapse-preview',
+					),
+			);
+		}
+
+		#stopPreview(store: DevtoolsStore) {
+			const preview = this.#ui.preview;
+			this.#ui.preview = null;
+			if (preview?.groupId) this.#host?.lab?.onReset?.(preview.groupId);
+			store.endPreview();
+		}
+
+		#syncLab(store: DevtoolsStore, snapshot: DevtoolsSnapshot) {
+			const lab = this.#host?.lab;
+			const busy = Boolean(lab?.groups.some((g) => g.busy));
+			store.setBusy('lab:busy', busy);
+			if (snapshot.panelMode !== 'previewing') {
+				this.#ui.preview = null;
+				return;
+			}
+			const preview = this.#ui.preview;
+			if (!preview?.groupId) return;
+			const active = this.#isLabGroupActive(preview.groupId);
+			if (active) {
+				preview.sawActive = true;
+			} else if (preview.sawActive) {
+				this.#ui.preview = null;
+				store.endPreview();
+			}
 		}
 
 		/** Load (or refresh) the timeline when the match changed and it is needed. */
@@ -401,23 +658,28 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			const needed =
 				snapshot.panelMode === 'scrubbing' ||
 				(snapshot.panelMode === 'open' &&
-					(snapshot.panelTab === 'history' || snapshot.panelTab === 'inspect'));
+					(snapshot.panelTab === 'history' ||
+						snapshot.panelTab === 'inspect' ||
+						snapshot.panelTab === 'states'));
 			if (!history || !view || !needed) return;
 			const key = `${view.id}:${view.version}`;
 			if (this.#timeline?.key === key || this.#loadingTimeline === key) return;
+			const gen = this.#generation;
 			this.#loadingTimeline = key;
 			history
 				.getMatch()
 				.then((match) => {
-					if (this.#loadingTimeline !== key) return;
+					if (gen !== this.#generation || this.#loadingTimeline !== key) return;
 					this.#timeline = match
 						? { key, match, timeline: createTimeline(history.game, match) }
 						: null;
 				})
 				.catch((error: unknown) => {
+					if (gen !== this.#generation) return;
 					this.#error = errorOf('timeline', error);
 				})
 				.finally(() => {
+					if (gen !== this.#generation) return;
 					if (this.#loadingTimeline === key) this.#loadingTimeline = null;
 					this.#schedule();
 				});
@@ -450,10 +712,23 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			}
 		}
 
+		#syncViewportInset(docked: boolean, side: 'left' | 'right', width: number) {
+			const root = document.documentElement.style;
+			if (!docked) {
+				root.removeProperty('--bd-dock-left');
+				root.removeProperty('--bd-dock-right');
+				return;
+			}
+			const inset = `min(${width}px, 100vw)`;
+			root.setProperty('--bd-dock-left', side === 'left' ? inset : '0px');
+			root.setProperty('--bd-dock-right', side === 'right' ? inset : '0px');
+		}
+
 		render() {
 			const store = this.#store;
 			const host = this.#host;
 			if (!store || !host || !this.isConnected) {
+				this.#syncViewportInset(false, 'right', 0);
 				render(nothing, this.#dock);
 				return;
 			}
@@ -507,21 +782,48 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				},
 				invalidate: () => this.#schedule(),
 			};
+			this.#syncFollowTurn(ctx);
 			let body: TemplateResult;
-			switch (snapshot.panelMode) {
-				case 'open':
-					body = this.#panel(ctx);
-					break;
-				case 'picking':
-					body = this.#pick(ctx, byId);
-					break;
-				case 'scrubbing':
-					body = this.#scrub(ctx);
-					break;
-				default:
-					body = this.#pill(ctx);
+			const showPanel =
+				snapshot.panelMode === 'open' ||
+				(snapshot.panelMode === 'scrubbing' && !this.#ui.scrubMini);
+			if (showPanel) {
+				const side = snapshot.corner.endsWith('left') ? 'left' : 'right';
+				this.#syncViewportInset(
+					!this.#compact && snapshot.panelLayout.docked,
+					side,
+					snapshot.panelLayout.width,
+				);
+				body = this.#panel(ctx);
+			} else if (snapshot.panelMode === 'picking') {
+				this.#syncViewportInset(false, 'right', 0);
+				body = this.#pick(ctx, byId);
+			} else if (snapshot.panelMode === 'previewing') {
+				this.#syncViewportInset(false, 'right', 0);
+				body = this.#previewBar(ctx);
+			} else if (snapshot.panelMode === 'scrubbing') {
+				this.#syncViewportInset(false, 'right', 0);
+				body = this.#scrub(ctx, true);
+			} else {
+				this.#syncViewportInset(false, 'right', 0);
+				body = this.#pill(ctx);
 			}
 			render(body, this.#dock);
+			const focusPath = this.#ui.inspect.focusPath;
+			if (focusPath !== null) {
+				this.#ui.inspect.focusPath = null;
+				const escaped =
+					typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+						? CSS.escape(focusPath)
+						: focusPath.replace(/["\\]/g, '\\$&');
+				const target = this.shadowRoot?.querySelector<HTMLElement>(
+					`.tree [data-path="${escaped}"]`,
+				);
+				const anchor = target?.matches('details')
+					? (target.querySelector<HTMLElement>(':scope > summary') ?? target)
+					: target;
+				anchor?.scrollIntoView?.({ block: 'center' });
+			}
 		}
 
 		#status({ snapshot, view }: TabContext) {
@@ -536,14 +838,14 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			const { store, snapshot, sandbox } = ctx;
 			const count = Object.keys(snapshot.overrides).length;
 			const offline = snapshot.overrides[NETWORK_OVERRIDES.offline] === true;
-			const sep = html`<span class="sep" aria-hidden="true">·</span>`;
+			const sep = html`<span class="sep" aria-hidden="true"></span>`;
 			return html`<div
 				class="pill surface"
 				@pointerdown=${this.#dragStart}
 			>
 				<button
 					type="button"
-					class="open"
+					class="open brand"
 					aria-label=${ctx.msg('pill.open')}
 					title=${ctx.msg('pill.openTitle')}
 					@click=${() => {
@@ -553,7 +855,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				>
 					<span class="dot" data-state=${this.#status(ctx)}></span>Bame
 				</button>
-				${sandbox?.paused ? html`${sep}<span class="badge" title=${ctx.msg('pill.paused')}>⏸</span>` : nothing}
+				${sandbox?.paused ? html`${sep}<span class="badge" title=${ctx.msg('pill.paused')}>${pauseIcon(12)}</span>` : nothing}
 				${
 					sandbox && sandbox.stepBudget > 0
 						? html`${sep}<span class="badge" title=${ctx.msg('pill.stepBudget')}>${ctx.msg('pill.step', { count: sandbox.stepBudget })}</span>`
@@ -564,7 +866,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 					count > 0
 						? html`${sep}<button
 								type="button"
-								class="badge overrides ghost"
+								class="badge overrides"
 								title=${count === 1 ? ctx.msg('pill.overrideOne') : ctx.msg('pill.overrides', { count })}
 								aria-label=${ctx.msg('pill.resetOverrides', { count })}
 								@pointerdown=${(e: PointerEvent) => e.stopPropagation()}
@@ -573,7 +875,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 									store.resetOverrides();
 								}}
 							>
-								${count} ⚑
+								${flagIcon(11)}<span>${count}</span>
 							</button>`
 						: nothing
 				}
@@ -611,6 +913,14 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			this.shadowRoot
 				?.querySelector<HTMLElement>('.panel')
 				?.style.setProperty('--bd-width', `${width}px`);
+			const snapshot = this.#store?.getSnapshot();
+			if (snapshot?.panelMode === 'open' && snapshot.panelLayout.docked) {
+				this.#syncViewportInset(
+					true,
+					snapshot.corner.endsWith('left') ? 'left' : 'right',
+					width,
+				);
+			}
 		};
 
 		#resizeCommit = (event: PointerEvent) => {
@@ -684,27 +994,46 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 		#panel(ctx: TabContext) {
 			const { store, view, host, snapshot } = ctx;
 			const tabs = this.#tabs();
-			const tab = tabs.includes(snapshot.panelTab)
+			const scrubbing = snapshot.panelMode === 'scrubbing';
+			const enabledTabs = scrubbing
+				? tabs.filter((id) => TIMELINE_TABS.has(id))
+				: tabs;
+			const requested = tabs.includes(snapshot.panelTab)
 				? snapshot.panelTab
 				: 'players';
-			const waiting = view?.turn.waitingFor ?? [];
+			const tab =
+				scrubbing && !TIMELINE_TABS.has(requested)
+					? (enabledTabs[0] ?? requested)
+					: requested;
+			const headerView = ctx.shown ?? view;
+			const waiting = headerView?.turn?.waitingFor ?? [];
 			const turn =
-				view?.status === 'active'
+				headerView?.status === 'active' && headerView.turn
 					? [
-							ctx.msg('context.turn', { number: view.turn.number }),
+							ctx.msg('context.turn', { number: headerView.turn.number }),
 							waiting.length
 								? ctx.msg('context.waiting', {
 										seats: waiting.map(ctx.seatName).join(', '),
 									})
 								: ctx.msg('context.current', {
-										seat: ctx.seatName(view.turn.currentPlayerId),
+										seat: ctx.seatName(headerView.turn.currentPlayerId),
 									}),
 						]
-					: view
+					: headerView
 						? [ctx.msg('status.finished')]
 						: [];
-			const context = [host.label, ...turn].filter(Boolean).join(' · ');
-			const { docked, width } = snapshot.panelLayout;
+			const totalSteps =
+				this.#timeline?.timeline.length ?? snapshot.timeline.length;
+			const scrubStep = snapshot.timeline.index ?? totalSteps;
+			const context = [
+				scrubbing ? ctx.msg('scrub.stepTag', { step: scrubStep }) : null,
+				...turn,
+			]
+				.filter(Boolean)
+				.join(' · ');
+			const fullTitle = [host.label, context].filter(Boolean).join(' · ');
+			const { width } = snapshot.panelLayout;
+			const docked = !this.#compact && snapshot.panelLayout.docked;
 			const side = snapshot.corner.endsWith('left') ? 'left' : 'right';
 			return html`<div
 				class=${`panel surface${this.#ui.tall ? ' tall' : ''}${docked ? ' docked' : ''}`}
@@ -716,6 +1045,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			>
 				<div
 					class="resize"
+					?hidden=${this.#compact}
 					role="separator"
 					aria-orientation="vertical"
 					aria-label=${ctx.msg('panel.resize')}
@@ -727,20 +1057,25 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 					@keydown=${(e: KeyboardEvent) => this.#resizeKey(e, side, width)}
 				></div>
 				<div class="header">
-					<span class="dot" data-state=${this.#status(ctx)}></span>
-					<span class="title">Bame</span>
-					<span class="context" title=${context}>${context}</span>
+					<span class="brand">
+						<span class="dot" data-state=${this.#status(ctx)}></span>Bame
+					</span>
+					<span class="header-meta" title=${fullTitle}>
+						${host.label ? html`<span class="mode">${host.label}</span>` : nothing}
+						${context ? html`<span class="context">${context}</span>` : nothing}
+					</span>
 					<span class="controls">
 						<button
 							type="button"
 							class="ghost"
 							data-control="dock"
+							?hidden=${this.#compact}
 							title=${ctx.msg(docked ? 'panel.undock' : 'panel.dock')}
 							aria-label=${ctx.msg(docked ? 'panel.undock' : 'panel.dock')}
 							aria-pressed=${String(docked)}
 							@click=${() => store.setLayout({ docked: !docked })}
 						>
-							${side === 'left' ? '⇤' : '⇥'}
+							${dockIcon(side, docked)}
 						</button>
 						<button
 							type="button"
@@ -754,36 +1089,39 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 								this.render();
 							}}
 						>
-							⤢
+							${heightIcon(this.#ui.tall)}
 						</button>
 						<button
 							type="button"
 							class="ghost"
+							data-control="minimize"
 							title=${ctx.msg('panel.minimizeTitle')}
 							aria-label=${ctx.msg('panel.minimize')}
 							@click=${() => store.minimize()}
 						>
-							_
+							${minimizeIcon()}
 						</button>
 					</span>
 				</div>
-				${this.#globalControls(ctx)}
 				<div class="tabs" role="tablist" aria-label=${ctx.msg('panel.tabs')}>
-					${tabs.map(
-						(id) =>
-							html`<button
-								type="button"
-								role="tab"
-								id=${`bd-tab-${id}`}
-								aria-selected=${String(id === tab)}
-								aria-controls="bd-tabpanel"
-								tabindex=${id === tab ? '0' : '-1'}
-								@click=${() => store.setTab(id)}
-								@keydown=${(e: KeyboardEvent) => this.#tabKey(e, tabs, tab)}
-							>
-								${ctx.msg(`tab.${id}`)}
-							</button>`,
-					)}
+					${tabs.map((id) => {
+						const disabled = scrubbing && !TIMELINE_TABS.has(id);
+						return html`<button
+							type="button"
+							role="tab"
+							id=${`bd-tab-${id}`}
+							aria-selected=${String(id === tab)}
+							aria-controls="bd-tabpanel"
+							tabindex=${id === tab ? '0' : '-1'}
+							?disabled=${disabled}
+							title=${disabled ? ctx.msg('tab.needsLive') : nothing}
+							@click=${() => !disabled && store.setTab(id)}
+							@keydown=${(e: KeyboardEvent) =>
+								this.#tabKey(e, enabledTabs, tab)}
+						>
+							${ctx.msg(`tab.${id}`)}
+						</button>`;
+					})}
 				</div>
 				<div
 					class="content"
@@ -793,49 +1131,130 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				>
 					${this.#tab(tab, ctx)}
 				</div>
-				${feedback(ctx)}
+				${
+					!scrubbing && ctx.sandbox
+						? ctx.error
+							? feedback(ctx)
+							: nothing
+						: feedback(ctx)
+				}
+				${scrubbing ? this.#scrub(ctx, false) : this.#globalControls(ctx)}
 			</div>`;
 		}
 
-		/** Pause and Step: used from every tab, so they live in the header. */
+		/**
+		 * When the user plays multiple seats (`followTurn`), follow turn changes
+		 * between those controlled seats without stealing the view from a bot seat
+		 * the user chose to spectate, and wait until active arena presentations
+		 * (e.g. dice roll animations) finish before switching.
+		 */
+		#syncFollowTurn(ctx: TabContext) {
+			const { view, sandbox, snapshot } = ctx;
+			const acting = currentActingSeats(ctx);
+			const key =
+				view && view.status === 'active'
+					? `${view.id}:${view.turn.number}:${acting.join(',')}`
+					: null;
+			if (key === this.#lastTurnKey) return;
+			// Hold off while an animation or preview is running so React passive
+			// effects (setArenaBusy) finish first and animations aren't cut short.
+			if (snapshot.busySources.length > 0) return;
+			const firstRender = this.#lastTurnKey === null;
+			if (firstRender) {
+				this.#lastTurnKey = key;
+				return;
+			}
+			if (this.#followTimer !== null) clearTimeout(this.#followTimer);
+			this.#followTimer = setTimeout(() => {
+				this.#followTimer = null;
+				const currentStore = this.#store;
+				const currentHost = this.#host;
+				if (!currentStore || !currentHost || !this.isConnected) return;
+				if (currentStore.getSnapshot().busySources.length > 0) return;
+				this.#lastTurnKey = key;
+				if (!this.#ui.followTurn || !sandbox || !currentHost.view.setPlayerId)
+					return;
+				const viewer = currentHost.view.playerId();
+				if (viewer === null || !sandbox.controlled.includes(viewer)) return;
+				if (acting.includes(viewer)) return;
+				const next = acting.find((id) => sandbox.controlled.includes(id));
+				if (next) currentHost.view.setPlayerId(next);
+			}, 0);
+		}
+
+		/** Pause and Step: footer runtime bar, visible across every tab. */
 		#globalControls(ctx: TabContext) {
-			const { sandbox } = ctx;
+			const { sandbox, view } = ctx;
 			if (!sandbox) return nothing;
 			const pause = ctx.availability('sandbox:pause');
 			const step = ctx.availability('sandbox:step');
-			return html`<div class="global row">
+			const botCount = view
+				? view.players.filter((p) => !sandbox.controlled.includes(p.id)).length
+				: 0;
+			const noBots = Boolean(view) && botCount === 0 && !sandbox.paused;
+			return html`<div class=${`global${sandbox.paused ? ' paused' : ''}`}>
 				<button
 					type="button"
 					class=${sandbox.paused ? 'primary' : ''}
 					data-control="pause"
 					aria-pressed=${String(sandbox.paused)}
-					?disabled=${ctx.pending || pause !== true}
-					title=${pause === true ? ctx.msg('pause.title') : reasonText(ctx, pause)}
-				@click=${() =>
-					ctx.edit('sandbox:pause', { paused: !sandbox.paused }, () =>
-						ctx.msg(sandbox.paused ? 'pause.resumed' : 'pause.paused'),
-					)}
-			>
-				${ctx.msg(sandbox.paused ? 'pause.resume' : 'pause.pause')}
-				</button>
-				<button
-					type="button"
-					data-control="step"
+					?disabled=${ctx.pending || pause !== true || noBots}
 					title=${
-						!sandbox.paused
-							? ctx.msg('step.needsPause')
-							: step === true
-								? ctx.msg('step.title')
-								: reasonText(ctx, step)
+						noBots
+							? ctx.msg('bots.noBotsTitle')
+							: pause === true
+								? ctx.msg('pause.title')
+								: reasonText(ctx, pause)
 					}
-				?disabled=${ctx.pending || !sandbox.paused || step !== true}
-				@click=${() =>
-					ctx.edit('sandbox:step', {}, () => ctx.msg('step.allowed'))}
-			>
-				${ctx.msg('step.button')}
-			</button>
-			<span class="spacer"></span>
-			<span class="muted">${ctx.msg('step.budget', { count: sandbox.stepBudget })}</span>
+					@click=${() =>
+						ctx.edit('sandbox:pause', { paused: !sandbox.paused }, () =>
+							ctx.msg(sandbox.paused ? 'pause.resumed' : 'pause.paused'),
+						)}
+				>
+					${sandbox.paused ? playIcon() : pauseIcon()}
+					<span>${ctx.msg(sandbox.paused ? 'pause.resume' : 'pause.pause')}</span>
+				</button>
+				${
+					sandbox.paused
+						? html`<button
+								type="button"
+								data-control="step"
+								title=${
+									sandbox.stepBudget > 0
+										? ctx.msg('step.queuedTitle')
+										: step === true
+											? ctx.msg('step.title')
+											: reasonText(ctx, step)
+								}
+								?disabled=${ctx.pending || step !== true || sandbox.stepBudget > 0}
+								@click=${() =>
+									ctx.edit('sandbox:step', {}, () => ctx.msg('step.allowed'))}
+							>
+								${stepIcon()}
+								<span>${ctx.msg('step.button')}</span>
+								${
+									sandbox.stepBudget > 0
+										? html`<span class="step-dot" aria-hidden="true"></span>`
+										: nothing
+								}
+							</button>`
+						: nothing
+				}
+				${
+					ctx.ui.notice && !ctx.error
+						? html`<span class="feedback notice" role="status" title=${ctx.ui.notice}>${ctx.ui.noticeOk ? checkIcon() : nothing}<span>${ctx.ui.notice}</span></span>`
+						: html`<span class=${`bot-status${sandbox.paused ? ' paused' : ''}`}>
+								${
+									sandbox.paused
+										? ctx.msg('bots.paused')
+										: botCount === 0
+											? ctx.msg('bots.none')
+											: botCount === 1
+												? ctx.msg('bots.activeOne')
+												: ctx.msg('bots.activeMany', { count: botCount })
+								}
+							</span>`
+				}
 			</div>`;
 		}
 
@@ -867,7 +1286,7 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 				case 'inspect':
 					return inspectTab(ctx);
 				case 'lab':
-					return labTab();
+					return labTab(ctx, this.#hasSlot('lab'));
 				case 'network':
 					return networkTab(ctx);
 				default:
@@ -875,54 +1294,122 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 			}
 		}
 
-		#pick(ctx: TabContext, actions: Map<string, SandboxActionDescriptor>) {
-			const { store, snapshot } = ctx;
-			const id = snapshot.activeTool ?? '';
-			const action = actions.get(id);
-			return html`<div class="pick surface" role="status" aria-live="polite">
-				<span class="target" aria-hidden="true">⌖</span>
-				<span>${action ? ctx.text(action.label) : id}</span>
-				<span class="hint">${ctx.msg('pick.hint')}</span>
-				<button type="button" class="primary" @click=${() => store.endPick()}>
+		#toolBar(
+			ctx: TabContext,
+			options: {
+				className?: string;
+				ariaLabel?: string;
+				icon: TemplateResult;
+				label: string;
+				hint?: string;
+				doneTitle?: string;
+				onDone: () => void;
+				error?: EditError | null;
+			},
+		) {
+			return html`<div
+				class=${`pick ${options.className ?? ''} surface`.trim()}
+				role="status"
+				aria-live="polite"
+				aria-label=${options.ariaLabel ?? nothing}
+			>
+				<span class="target" aria-hidden="true">${options.icon}</span>
+				<span>${options.label}</span>
+				${options.hint ? html`<span class="hint">${options.hint}</span>` : nothing}
+				<button
+					type="button"
+					class="primary"
+					title=${options.doneTitle ?? nothing}
+					@click=${options.onDone}
+				>
 					${ctx.msg('pick.done')}
 				</button>
-				<button type="button" title=${ctx.msg('pick.cancel')} @click=${() => store.endPick()}>
+				<button
+					type="button"
+					title=${ctx.msg('pick.cancel')}
+					@click=${options.onDone}
+				>
 					${ctx.msg('pick.esc')}
 				</button>
 				${
-					ctx.error
-						? html`<div class="error" role="status">✗ ${describeError(ctx, ctx.error)}</div>`
+					options.error
+						? html`<div class="error" role="status">${crossIcon()}<span>${describeError(ctx, options.error)}</span></div>`
 						: nothing
 				}
 			</div>`;
 		}
 
-		#scrub(ctx: TabContext) {
+		#previewBar(ctx: TabContext) {
 			const { store, snapshot } = ctx;
-			const { index, playing } = snapshot.timeline;
+			const preview = this.#ui.preview;
+			const label =
+				preview?.label ?? snapshot.activeTool ?? ctx.msg('preview.label');
+			const close = () => this.#stopPreview(store);
+			return this.#toolBar(ctx, {
+				className: 'preview-bar',
+				ariaLabel: ctx.msg('preview.label'),
+				icon: playIcon(14),
+				label,
+				onDone: close,
+			});
+		}
+
+		#pick(ctx: TabContext, actions: Map<string, SandboxActionDescriptor>) {
+			const { store, snapshot } = ctx;
+			const id = snapshot.activeTool ?? '';
+			const action = actions.get(id);
+			return this.#toolBar(ctx, {
+				icon: targetIcon(14),
+				label: action ? ctx.text(action.label) : id,
+				hint: ctx.msg('pick.hint'),
+				onDone: () => store.endPick(),
+				error: ctx.error,
+			});
+		}
+
+		#scrub(ctx: TabContext, mini: boolean) {
+			const { store, snapshot } = ctx;
+			const { index, playing, speedMs } = snapshot.timeline;
 			const length =
 				this.#timeline?.timeline.length ?? snapshot.timeline.length;
 			const at = index ?? length;
+			const speed = speedPreset(speedMs);
+			const next = nextSpeed(speedMs);
 			const go = (step: number) => {
 				this.#ui.selected = step;
 				store.scrub(step, length);
 			};
-			return html`<div class="scrub surface" role="toolbar" aria-label=${ctx.msg('scrub.label')}>
-				<button type="button" class="ghost" aria-label=${ctx.msg('scrub.previous')} ?disabled=${at <= 0} @click=${() => go(at - 1)}>
-					◀
-				</button>
-				<button type="button" class="ghost" aria-label=${ctx.msg('scrub.next')} ?disabled=${at >= length} @click=${() => go(at + 1)}>
-					▶
+			const transport = html`
+				<button
+					type="button"
+					class="ghost icon-btn"
+					aria-label=${ctx.msg('scrub.previous')}
+					title=${ctx.msg('scrub.previous')}
+					?disabled=${at <= 0}
+					@click=${() => go(at - 1)}
+				>
+					${stepBackIcon()}
 				</button>
 				<button
 					type="button"
-					class="ghost"
+					class="ghost icon-btn"
 					aria-label=${ctx.msg(playing ? 'scrub.pause' : 'scrub.play')}
+					title=${ctx.msg(playing ? 'scrub.pause' : 'scrub.play')}
 					aria-pressed=${String(playing)}
-					?disabled=${!playing && at >= length}
+					?disabled=${!playing && length === 0}
 					@click=${() => (playing ? store.pause() : play(ctx, length))}
 				>
-					${playing ? '⏸' : '⏵'}
+					${playing ? pauseIcon() : playIcon()}
+				</button>
+				<button
+					type="button"
+					class="ghost icon-btn"
+					aria-label=${ctx.msg('scrub.next')}
+					title=${ctx.msg('scrub.next')}
+					?disabled=${at >= length}
+					@click=${() => go(at + 1)}
+				>
+					${stepIcon()}
 				</button>
 				<input
 					type="range"
@@ -933,24 +1420,85 @@ export function createDevtoolsElementClass(): CustomElementConstructor {
 					@input=${(e: Event) => go(Number((e.currentTarget as HTMLInputElement).value))}
 				/>
 				<span class="position">${at}/${length}</span>
-				${
-					ctx.host.history
-						? confirmButton(
-								ctx,
-								{
-									key: `fork:${at}`,
-									label: ctx.msg('scrub.fork'),
-									title: ctx.msg('scrub.forkTitle'),
-									disabled: at >= length || ctx.pending || !this.#timeline,
-								},
-								() => fork(ctx, at),
-							)
-						: nothing
-				}
-				<button type="button" @click=${() => store.returnToLive()}>${ctx.msg('scrub.live')}</button>
-				<button type="button" class="ghost" aria-label=${ctx.msg('scrub.close')} @click=${() => store.minimize()}>
-					✕
-				</button>
+			`;
+			const speedButton = html`<button
+				type="button"
+				class="scrub-speed"
+				data-control="scrub-speed"
+				title=${ctx.msg('scrub.speed', { ms: speed.ms })}
+				aria-label=${ctx.msg('scrub.speed', { ms: speed.ms })}
+				@click=${() => store.setSpeed(next.ms)}
+			>
+				${speed.label}
+			</button>`;
+			const forkButton = ctx.host.history
+				? confirmButton(
+						ctx,
+						{
+							key: `fork:${at}`,
+							label: ctx.msg('scrub.fork'),
+							title: ctx.msg('scrub.forkTitle'),
+							disabled: at >= length || ctx.pending || !this.#timeline,
+						},
+						() => fork(ctx, at),
+					)
+				: nothing;
+			const liveButton = html`<button
+				type="button"
+				class="primary"
+				@click=${() => store.returnToLive()}
+			>
+				${ctx.msg('scrub.live')}
+			</button>`;
+			if (mini) {
+				return html`<div class="scrub surface" role="toolbar" aria-label=${ctx.msg('scrub.label')}>
+					${transport}
+					${speedButton}
+					${forkButton}
+					${liveButton}
+					<button
+						type="button"
+						class="ghost icon-btn"
+						title=${ctx.msg('scrub.expand')}
+						aria-label=${ctx.msg('scrub.expand')}
+						@click=${() => {
+							this.#ui.scrubMini = false;
+							this.render();
+						}}
+					>
+						${panelExpandIcon()}
+					</button>
+					<button
+						type="button"
+						class="ghost icon-btn"
+						title=${ctx.msg('scrub.close')}
+						aria-label=${ctx.msg('scrub.close')}
+						@click=${() => store.minimize()}
+					>
+						${minimizeIcon()}
+					</button>
+				</div>`;
+			}
+			return html`<div class="scrub docked-scrub" role="toolbar" aria-label=${ctx.msg('scrub.label')}>
+				<div class="scrub-track">${transport}</div>
+				<div class="scrub-actions">
+					${speedButton}
+					<span class="spacer"></span>
+					${forkButton}
+					${liveButton}
+					<button
+						type="button"
+						class="ghost icon-btn"
+						title=${ctx.msg('scrub.mini')}
+						aria-label=${ctx.msg('scrub.mini')}
+						@click=${() => {
+							this.#ui.scrubMini = true;
+							this.render();
+						}}
+					>
+						${popoutIcon()}
+					</button>
+				</div>
 			</div>`;
 		}
 

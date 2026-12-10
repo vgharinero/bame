@@ -31,6 +31,7 @@ import {
 	isSandboxState,
 	listSandboxActions,
 	listSandboxOptions,
+	listSandboxSettings,
 	SANDBOX_ERROR_CODES,
 	type SandboxContext,
 	sandboxMessages,
@@ -933,5 +934,79 @@ describe('replay', () => {
 		expect(m.state.territories.alaska.armies).toBe(40);
 		expect(m.history).toHaveLength(2);
 		expect(m.turn.movesMade).toBe(1);
+	});
+});
+
+describe('live settings', () => {
+	it('lists live settings from plugins and rejects settings without configure', () => {
+		expect(() =>
+			defineSandboxPlugin({
+				id: 'missing-configure',
+				settings: () => [],
+			}),
+		).toThrow(/without configure/);
+
+		interface ConfigState {
+			limit: number;
+			rates: Record<string, number>;
+		}
+		const configBase = defineGame({
+			name: 'config-test',
+			players: { min: 1, max: 2 },
+			setup: (): ConfigState => ({ limit: 7, rates: { wood: 4 } }),
+			moves: {},
+		});
+		const configGame = createSandboxGame(
+			configBase,
+			defineSandboxPlugin<ConfigState>({
+				id: 'cfg',
+				configure(ctx, patch) {
+					const p = patch as Partial<ConfigState>;
+					if (p.limit !== undefined) ctx.state.limit = p.limit;
+					if (p.rates) Object.assign(ctx.state.rates, p.rates);
+				},
+				settings(view) {
+					return [
+						{
+							key: 'limit',
+							path: ['limit'],
+							group: 'General',
+							label: 'Hand limit',
+							...numberField({ min: 1 }),
+							value: view.state.limit,
+						},
+						{
+							key: 'rates:wood',
+							path: ['rates', 'wood'],
+							group: 'Economy',
+							subgroup: 'Wood',
+							label: 'Bank rate',
+							...numberField({ min: 1 }),
+							value: view.state.rates.wood,
+						},
+					];
+				},
+			}),
+		);
+		const sim = simulate(configGame, { players: ['a'] });
+		const described = listSandboxSettings(configGame, sim.view('a'));
+		expect(described).toEqual([
+			expect.objectContaining({
+				key: 'limit',
+				plugin: 'cfg',
+				path: ['limit'],
+				group: 'General',
+				value: 7,
+			}),
+			expect.objectContaining({
+				key: 'rates:wood',
+				plugin: 'cfg',
+				subgroup: 'Wood',
+				value: 4,
+			}),
+		]);
+		expect(JSON.parse(JSON.stringify(described))).toEqual(described);
+		sim.move('a', 'sandboxEdit', 'sandbox:configure', { limit: 9 });
+		expect(sim.state.limit).toBe(9);
 	});
 });

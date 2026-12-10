@@ -23,15 +23,36 @@ export interface UiState {
 	subject: string | null;
 	/** Open state of collapsible sections, by section key. */
 	sections: Record<string, boolean>;
-	/** Inspect tab: expanded paths and search text. */
-	inspect: { open: Set<string>; query: string };
+	/** Inspect tab: expanded paths, search text, changed filter, transient copy & focus state. */
+	inspect: {
+		open: Set<string>;
+		query: string;
+		changedOnly: boolean;
+		copied: string | null;
+		focusPath: string | null;
+		focusedPath: string | null;
+	};
 	tall: boolean;
 	/** Timeline step whose diff is shown. */
 	selected: number | null;
+	/** Collapse scrubbing into the floating mini bar instead of keeping the panel open. */
+	scrubMini: boolean;
+	/** Last replay consistency check result for the loaded timeline key. */
+	replayCheck: { key: string; ok: boolean; detail: string } | null;
+	/** Auto-switch viewed seat when another controlled seat receives the turn. */
+	followTurn: boolean;
 	/** The panel's feedback line (results); errors come from `error`. */
 	notice: string | null;
+	noticeOk: boolean;
 	/** Key of the destructive button waiting for its second click (`confirmButton`). */
 	confirm: string | null;
+	/** Active collapsed preview metadata (`panelMode === 'previewing'`). */
+	preview: {
+		toolId: string;
+		label: string;
+		groupId?: string;
+		sawActive: boolean;
+	} | null;
 }
 
 export interface LoadedTimeline {
