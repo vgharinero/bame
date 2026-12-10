@@ -35,6 +35,10 @@
 		"./react": {
 			"types": "./dist/react.d.ts",
 			"default": "./dist/react.js"
+		},
+		"./locales/es": {
+			"types": "./dist/locales/es.d.ts",
+			"default": "./dist/locales/es.js"
 		}
 	},
 	"files": [
