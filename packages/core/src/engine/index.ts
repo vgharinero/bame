@@ -1,4 +1,5 @@
 export * from './define-game.js';
+export * from './error-codes.js';
 export * from './errors.js';
 export * from './extend-game.js';
 export * from './invalid.js';

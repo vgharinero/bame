@@ -1,10 +1,10 @@
-import type {
-	MessageCatalogDictionary,
-	MessageCatalogs,
-	MessageValue,
-	Text,
+import {
+	isMessageReference,
+	type MessageCatalogs,
+	type MessageValue,
+	mergeMessageCatalogs,
+	type Text,
 } from '@bame/core/patterns';
-import { isMessageReference } from '@bame/core/patterns';
 
 /**
  * English text of the devtools panel (`devtools` namespace). Hosts add other
@@ -211,23 +211,7 @@ export const devtoolsMessages = {
 	en: { devtools: en },
 } satisfies MessageCatalogs;
 
-/** Merge catalogs per locale and namespace; later sources win per key. */
-export function mergeMessageCatalogs(
-	...sources: (MessageCatalogs | undefined)[]
-): MessageCatalogs {
-	const out: MessageCatalogs = {};
-	for (const source of sources)
-		for (const [locale, namespaces] of Object.entries(source ?? {})) {
-			out[locale] ??= {};
-			const target = out[locale];
-			for (const [ns, dictionary] of Object.entries(namespaces))
-				target[ns] = {
-					...target[ns],
-					...dictionary,
-				} as MessageCatalogDictionary;
-		}
-	return out;
-}
+export { mergeMessageCatalogs };
 
 /** Replace `{ playerId }` parameters (also nested) with seat names. */
 export function nameSeats(text: Text, name: (id: string) => string): Text {

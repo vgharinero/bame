@@ -28,6 +28,10 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
+		},
+		"./locales/es": {
+			"types": "./dist/locales/es.d.ts",
+			"default": "./dist/locales/es.js"
 		}
 	},
 	"files": [

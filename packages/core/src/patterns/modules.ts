@@ -1,6 +1,6 @@
 import { BameError } from '../engine/errors.js';
 import { omitUndefined } from '../store/json.js';
-import type { Text } from './messages.js';
+import type { MessageCatalogDictionary, Text } from './messages.js';
 import type { StandardSchema, StandardSchemaResult } from './schema.js';
 import { isValidIdentifier, safeParseSchema } from './schema.js';
 import type { SettingFieldMetadata, SettingsBundle } from './settings.js';
@@ -257,6 +257,8 @@ export type CatalogOverrides<
 	>;
 };
 
+export type ModuleMessages = MessageCatalogDictionary;
+
 export interface CatalogModule<
 	TRegistries extends Record<string, Record<string, CatalogItem>> = Record<
 		string,
@@ -279,7 +281,7 @@ export interface CatalogModule<
 	overrides?: CatalogOverrides<TRegistries>;
 	defaults?: Partial<TRules>;
 	scenario?: string;
-	messages?: Record<string, unknown>;
+	messages?: ModuleMessages;
 	hooks?: THook;
 }
 
@@ -304,7 +306,7 @@ export interface CompiledCatalog<
 	scenario?: string;
 	modules: readonly TModule[];
 	hooks: readonly THook[];
-	messages: Record<string, unknown>;
+	messages: Record<string, ModuleMessages>;
 	configuration: {
 		modules: string[];
 		moduleOptions: Record<string, Record<string, unknown>>;
@@ -333,7 +335,7 @@ export interface CompileCatalogSpec<
 		rulesSettings?: Pick<SettingsBundle<TRules>, 'safeParsePartial'>;
 		scenario?: string;
 		hooks?: readonly THook[];
-		messages?: Record<string, unknown>;
+		messages?: Record<string, ModuleMessages>;
 		reservedNamespaces?: readonly string[];
 	};
 	modules?: readonly TModule[];
@@ -473,7 +475,7 @@ export function compileCatalog<
 
 	const defaults = { ...(spec.base.defaults ?? {}) } as TRules;
 	const hooks: THook[] = [...(spec.base.hooks ?? [])];
-	const messages: Record<string, unknown> = structuredClone(
+	const messages: Record<string, ModuleMessages> = structuredClone(
 		spec.base.messages ?? {},
 	);
 	const reservedNamespaces = new Set(

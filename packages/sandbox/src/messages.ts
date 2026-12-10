@@ -34,6 +34,8 @@ const errors: Record<
 };
 
 export type SandboxMessageKey = keyof typeof sandbox;
+export type SandboxErrorCode =
+	(typeof SANDBOX_ERROR_CODES)[keyof typeof SANDBOX_ERROR_CODES];
 
 /**
  * Text of `@bame/sandbox` itself, in English. Hosts merge it into their

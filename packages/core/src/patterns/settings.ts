@@ -665,20 +665,34 @@ export function applyLiveSettings<
 				code: 'INVALID_CONFIG',
 				message: first?.message ?? 'Invalid settings',
 				params: {
-					issues: parsed.issues.map((issue) => ({
-						message: issue.message,
-						...(issue.path
-							? {
-									path: issue.path.map((segment) =>
-										typeof segment === 'object' &&
-										segment !== null &&
-										'key' in segment
-											? String(segment.key)
-											: String(segment),
-									),
-								}
-							: {}),
-					})),
+					issues: parsed.issues.map((issue) => {
+						const code =
+							'code' in issue &&
+							typeof (issue as { code?: unknown }).code === 'string'
+								? (issue as { code: string }).code
+								: undefined;
+						const issueParams =
+							'params' in issue &&
+							isPlainRecord((issue as { params?: unknown }).params)
+								? (issue as { params: Record<string, unknown> }).params
+								: undefined;
+						return {
+							message: issue.message,
+							...(code ? { code } : {}),
+							...(issueParams ? { params: issueParams } : {}),
+							...(issue.path
+								? {
+										path: issue.path.map((segment) =>
+											typeof segment === 'object' &&
+											segment !== null &&
+											'key' in segment
+												? String(segment.key)
+												: String(segment),
+										),
+									}
+								: {}),
+						};
+					}),
 				},
 			},
 		};

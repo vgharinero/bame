@@ -37,6 +37,7 @@ import {
 	sandboxMessages,
 	sandboxText,
 } from './index.js';
+import { sandboxMessagesEs } from './locales/es.js';
 
 interface Territory {
 	owner: string;
@@ -839,6 +840,15 @@ describe('plugins', () => {
 		for (const code of Object.values(SANDBOX_ERROR_CODES))
 			expect(lookup({ ns: 'errors', key: code })).toEqual(expect.any(String));
 		expect(lookup(sandboxText('pause.label'))).toBe('Pause');
+
+		expect(Object.keys(sandboxMessagesEs.es.sandbox).sort()).toEqual(
+			Object.keys(sandboxMessages.en.sandbox).sort(),
+		);
+		expect(Object.keys(sandboxMessagesEs.es.errors).sort()).toEqual(
+			Object.keys(sandboxMessages.en.errors).sort(),
+		);
+		const esLookup = createMessageLookup(sandboxMessagesEs, { locale: 'es' });
+		expect(esLookup(sandboxText('pause.label'))).toBe('Pausar');
 	});
 
 	it('throws on id and option collisions', () => {

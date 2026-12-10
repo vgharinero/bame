@@ -1,5 +1,13 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BameError, defineGame, invalid } from '../engine';
+import {
+	BAME_ERROR_CODES,
+	BameError,
+	bameErrorMessages,
+	defineGame,
+	invalid,
+} from '../engine';
 import { createBame } from './create-bame';
 import {
 	BameTransportError,
@@ -71,5 +79,39 @@ describe('error codes across the server transport', () => {
 		await expect(
 			client.lobbies.create({ userId: 'a', game: game.name, config: 'bad' }),
 		).rejects.toMatchObject({ code: 'BAD_CONFIG', params: { allowed: 10 } });
+	});
+
+	it('registers every non-test core error code in BAME_ERROR_CODES and bameErrorMessages', () => {
+		const coreSrc = join(import.meta.dirname, '..');
+		const found = new Set<string>();
+		const walk = (dir: string) => {
+			for (const entry of readdirSync(dir, { withFileTypes: true })) {
+				const full = join(dir, entry.name);
+				if (entry.isDirectory()) walk(full);
+				else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
+					const content = readFileSync(full, 'utf8').replace(
+						/\/\*[\s\S]*?\*\/|\/\/.*$/gm,
+						'',
+					);
+					for (const m of content.matchAll(/code:\s*'([A-Z0-9_]+)'/g)) {
+						found.add(m[1]);
+					}
+					for (const m of content.matchAll(
+						/new HttpError\(\s*\d+\s*,\s*'([A-Z0-9_]+)'/g,
+					)) {
+						found.add(m[1]);
+					}
+				}
+			}
+		};
+		walk(coreSrc);
+
+		const registered = new Set<string>(Object.values(BAME_ERROR_CODES));
+		const unregistered = [...found].filter((code) => !registered.has(code));
+		expect(unregistered).toEqual([]);
+
+		for (const code of Object.values(BAME_ERROR_CODES)) {
+			expect(bameErrorMessages.en.errors[code].trim()).not.toBe('');
+		}
 	});
 });
