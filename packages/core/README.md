@@ -125,7 +125,7 @@ const tutorial = extendGame(risk, {
 });
 ```
 
-`restoreMatch(game, { players, config, seed, rngState, state, turn, ... })` rebuilds a `Match` from raw data without replaying history; later moves stay deterministic.
+`restoreMatch(game, { players, config, seed, rngState, state, turn, ... })` rebuilds a `Match` from raw data without replaying history; later moves stay deterministic. Pass the original `randomProviderId` too so the random stream continues unchanged.
 
 ---
 
@@ -281,6 +281,8 @@ export default nextConfig;
 Or pass `appVersion` explicitly to `createBameHandler(bame, { appVersion, ... })` and `createBameClient({ url: '/api/bame', appVersion })` / `<BameProvider appVersion={appVersion}>`.
 
 **Security Guarantee:** `createBameHandler` never transmits `seed`, `rngState`, or raw `Match.state` over the wire. Every `matches.get`, `matches.move`, and SSE push is filtered through your game's `view({ state, playerId })` function for that specific player.
+
+**Randomness:** the `random` in `setup` and moves is a SHA-256 stream keyed by the match seed, so seeing past rolls does not help predict future ones. That holds only while the seed is secret: leave `seed` unset in real matches (it defaults to a random UUID) and set it only in tests. `createGameRandom(seed)` is a separate, fast but predictable generator for bots and previews; don't use it for dice or decks. Matches created before this generator (`randomProviderId: 'mulberry32-v1'`) keep their old one until they end.
 
 ### Lobby Lifecycle & Invitation Previews
 - `lobbies.leave({ userId, lobbyId })` removes the caller and transfers host ownership to the next member if needed.

@@ -459,6 +459,7 @@ export const createMatchesService = (
 				config: match.config,
 				seed: match.seed,
 				rngState: match.rngState,
+				randomProviderId: match.randomProviderId,
 				state: match.state,
 				turn: match.turn,
 				status: match.status,

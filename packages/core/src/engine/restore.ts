@@ -1,5 +1,5 @@
 import { assertJson, jsonClone } from '../store/json.js';
-import { defaultRandomProvider } from './random.js';
+import { defaultRandomProvider, resolveRandomProvider } from './random.js';
 import type {
 	Game,
 	GameResult,
@@ -19,6 +19,8 @@ export interface RestoreMatchInput<TState = unknown, TConfig = unknown> {
 	config: TConfig;
 	seed: string;
 	rngState: number;
+	/** Provider that produced `rngState`; the game's own when omitted or unavailable. */
+	randomProviderId?: string;
 	state: TState;
 	turn: TurnState;
 	status?: MatchStatus;
@@ -69,7 +71,11 @@ export const restoreMatch = <
 		id: input.id ?? globalThis.crypto.randomUUID(),
 		...(input.lobbyId ? { lobbyId: input.lobbyId } : {}),
 		rulesVersion: game.rulesVersion ?? '1',
-		randomProviderId: (game.randomProvider ?? defaultRandomProvider).id,
+		randomProviderId: (
+			resolveRandomProvider(game, input.randomProviderId) ??
+			game.randomProvider ??
+			defaultRandomProvider
+		).id,
 		game: game.name,
 		version: history.length + 1,
 		status,

@@ -7,7 +7,7 @@ import {
 	isInvalidMove,
 	isTurnDirective,
 } from './invalid.js';
-import { defaultRandomProvider } from './random.js';
+import { defaultRandomProvider, resolveRandomProvider } from './random.js';
 import { isTurnAllowed } from './turn.js';
 import type {
 	Game,
@@ -27,7 +27,10 @@ export interface CreateMatchOptions<TConfig = undefined> {
 	id?: string;
 	players: string[];
 	config?: TConfig;
+	/** Must be unguessable in real matches (default: a random UUID). */
 	seed?: string;
+	/** Recreate a match recorded with this provider (default: the game's own). */
+	randomProviderId?: string;
 	now?: number;
 }
 
@@ -61,6 +64,7 @@ export const createMatch = <
 		players: playerIds,
 		config = undefined as TConfig,
 		seed = generateId(),
+		randomProviderId,
 		now = Date.now(),
 	} = options;
 
@@ -89,7 +93,8 @@ export const createMatch = <
 		throw typeof configError === 'string'
 			? new Error(configError)
 			: new BameError(configError);
-	const provider = game.randomProvider ?? defaultRandomProvider;
+	const provider = resolveRandomProvider(game, randomProviderId);
+	if (!provider) throw new Error('Incompatible game rules or random provider');
 	const random = provider.create(seed);
 	const initialState = jsonClone(
 		game.setup({
@@ -177,10 +182,8 @@ export const applyMove = <
 	if (!actor.ok) return actor;
 	const { player } = actor;
 
-	if (
-		match.rulesVersion !== (game.rulesVersion ?? '1') ||
-		match.randomProviderId !== (game.randomProvider ?? defaultRandomProvider).id
-	)
+	const provider = resolveRandomProvider(game, match.randomProviderId);
+	if (match.rulesVersion !== (game.rulesVersion ?? '1') || !provider)
 		return {
 			ok: false,
 			error: 'Incompatible game rules or random provider',
@@ -222,10 +225,7 @@ export const applyMove = <
 
 	const workingState = structuredClone(match.state);
 	const clonedArgs = structuredClone(args);
-	const random = (game.randomProvider ?? defaultRandomProvider).create(
-		match.seed,
-		match.rngState,
-	);
+	const random = provider.create(match.seed, match.rngState);
 
 	const movesPerTurn = game.turn?.movesPerTurn ?? 1;
 	// Free moves and out-of-turn moves do not consume one of the turn owner's moves.
@@ -620,7 +620,7 @@ export const canMove = <
 	...args: MoveArgs<TMoves[K]>
 ): boolean => validateMove(game, matchOrView, userId, moveName, args).ok;
 
-/** The match right after setup, rebuilt from its id, players, config, seed and `createdAt`. */
+/** The match right after setup, rebuilt from its id, players, config, seed, random provider and `createdAt`. */
 export const initialMatch = <
 	TState,
 	TMoves extends MoveMap<TState>,
@@ -631,13 +631,14 @@ export const initialMatch = <
 	match: Pick<
 		Match<TState, TConfig>,
 		'id' | 'players' | 'config' | 'seed' | 'createdAt'
-	>,
+	> & { randomProviderId?: string },
 ): Match<TState, TConfig> =>
 	createMatch(game, {
 		id: match.id,
 		players: match.players.map((p) => p.id),
 		config: match.config,
 		seed: match.seed,
+		randomProviderId: match.randomProviderId,
 		now: match.createdAt,
 	});
 
@@ -701,7 +702,7 @@ export const replayMatch = <
 ): Match<TState, TConfig> => {
 	if (
 		match.rulesVersion !== (game.rulesVersion ?? '1') ||
-		match.randomProviderId !== (game.randomProvider ?? defaultRandomProvider).id
+		!resolveRandomProvider(game, match.randomProviderId)
 	)
 		throw new Error('Incompatible game rules or random provider');
 	const count = Math.max(0, Math.min(upToMoveCount, match.history.length));

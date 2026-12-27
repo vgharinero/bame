@@ -8,6 +8,7 @@ import {
 	type MatchStatus,
 	type MoveMap,
 	type MoveRecord,
+	resolveRandomProvider,
 	restoreMatch,
 	type TurnState,
 } from '../engine/index.js';
@@ -117,9 +118,8 @@ export function importSnapshot<
 
 	let error: string;
 	const rulesVersion = game.rulesVersion ?? '1';
-	const providerId = (game.randomProvider ?? defaultRandomProvider).id;
-	if (snapshot.randomProviderId !== providerId)
-		error = `Random provider changed (${snapshot.randomProviderId} → ${providerId})`;
+	if (!resolveRandomProvider(game, snapshot.randomProviderId))
+		error = `Random provider changed (${snapshot.randomProviderId} → ${(game.randomProvider ?? defaultRandomProvider).id})`;
 	else if (snapshot.rulesVersion !== rulesVersion)
 		error = `Rules version changed (${snapshot.rulesVersion} → ${rulesVersion})`;
 	else {
@@ -129,6 +129,7 @@ export function importSnapshot<
 				players: snapshot.players,
 				config: snapshot.config,
 				seed: snapshot.seed,
+				randomProviderId: snapshot.randomProviderId,
 				now: createdAt,
 			});
 			const replayed = applyRecords(game, start, snapshot.history);
@@ -153,6 +154,7 @@ export function importSnapshot<
 		config: snapshot.config,
 		seed: snapshot.seed,
 		rngState: snapshot.rngState,
+		randomProviderId: snapshot.randomProviderId,
 		state: snapshot.state,
 		turn: snapshot.turn,
 		status: snapshot.status,
