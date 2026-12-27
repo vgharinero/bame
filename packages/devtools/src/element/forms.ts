@@ -1,15 +1,17 @@
-import type { SandboxFieldDescriptor } from '@bame/sandbox';
+import {
+	getFieldInitialValue,
+	isPickField,
+	type SandboxFieldDescriptor,
+} from '@bame/sandbox';
 import { html, nothing, type TemplateResult } from 'lit-html';
 import { live } from 'lit-html/directives/live.js';
 import type { LabField } from '../lab.js';
 import type { TabContext } from './context.js';
 import { chevronsUpIcon, seatOptionLabel } from './tabs/shared.js';
 
-export type FormField = SandboxFieldDescriptor | LabField;
+export { isPickField };
 
-/** Fields the board fills in (non-player targets). */
-export const isPickField = (field: SandboxFieldDescriptor) =>
-	field.type === 'target' && Boolean(field.target) && field.target !== 'player';
+export type FormField = SandboxFieldDescriptor | LabField;
 
 /** Number fields with few values render as a select (e.g. a die: 1–6). */
 const SMALL_RANGE = 12;
@@ -18,40 +20,7 @@ const SMALL_RANGE = 12;
  * A field's starting value. Player targets default to `player` (the Edit tab's
  * subject), so a form for another seat never starts on the viewer.
  */
-export function initialValue(
-	field: SandboxFieldDescriptor,
-	player: string | null,
-): unknown {
-	if (Object.hasOwn(field, 'initial')) return structuredClone(field.initial);
-	if (Object.hasOwn(field, 'default')) return structuredClone(field.default);
-	if (field.optional) return undefined;
-	switch (field.type) {
-		case 'number':
-			return field.min ?? 0;
-		case 'boolean':
-			return false;
-		case 'choice':
-			return field.choices?.[0]?.value ?? field.options?.[0] ?? '';
-		case 'list':
-			return [];
-		case 'counts':
-			return Object.fromEntries(
-				(field.choices ?? []).map((c) => [c.value, field.min ?? 0]),
-			);
-		case 'target':
-			return field.target === 'player'
-				? field.multiple
-					? player
-						? [player]
-						: []
-					: (player ?? '')
-				: (field.choices?.[0]?.value ?? '');
-		case 'text':
-			return field.choices?.[0]?.value ?? '';
-		default:
-			return null;
-	}
-}
+export const initialValue = getFieldInitialValue;
 
 const parseJson = (text: string): unknown => {
 	try {

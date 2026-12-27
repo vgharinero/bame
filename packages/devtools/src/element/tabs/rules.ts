@@ -1,4 +1,7 @@
 import {
+	buildSettingsPatch,
+	canonicalSettingValue,
+	isSettingValid,
 	listSandboxOptions,
 	listSandboxSettings,
 	type SandboxOptionDescriptor,
@@ -80,26 +83,6 @@ function option(ctx: TabContext, descriptor: SandboxOptionDescriptor) {
 	</li>`;
 }
 
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-function positiveCounts(value: unknown): Record<string, number> {
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-	return Object.fromEntries(
-		Object.entries(value as Record<string, unknown>)
-			.filter(([, amount]) => typeof amount === 'number' && amount > 0)
-			.sort(([a], [b]) => a.localeCompare(b)) as [string, number][],
-	);
-}
-
-function canonicalSettingValue(
-	setting: SandboxSettingDescriptor,
-	value: unknown,
-) {
-	if (setting.type === 'counts') return positiveCounts(value);
-	if (value === undefined) return null;
-	return value;
-}
-
 function settingDraft(ctx: TabContext, setting: SandboxSettingDescriptor) {
 	const key = `setting:${setting.key}`;
 	const baseline = JSON.stringify(
@@ -126,69 +109,14 @@ function isSettingDirty(ctx: TabContext, setting: SandboxSettingDescriptor) {
 	);
 }
 
-function isSettingValid(setting: SandboxSettingDescriptor, value: unknown) {
-	if (value === undefined || value === null) return setting.optional;
-	if (setting.type === 'number') {
-		if (typeof value !== 'number' || !Number.isFinite(value)) return false;
-		const integer =
-			setting.integer ??
-			(setting.step !== undefined && setting.unit !== 'percent');
-		if (integer && !Number.isSafeInteger(value)) return false;
-		if (setting.min !== undefined && value < setting.min) return false;
-		if (setting.max !== undefined && value > setting.max) return false;
-		return true;
-	}
-	if (setting.type === 'counts') {
-		if (!value || typeof value !== 'object' || Array.isArray(value))
-			return false;
-		const min = setting.min ?? 0;
-		return Object.values(value).every(
-			(amount) =>
-				typeof amount === 'number' &&
-				Number.isSafeInteger(amount) &&
-				amount >= min &&
-				(setting.max === undefined || amount <= setting.max),
-		);
-	}
-	if (setting.type === 'list') {
-		if (!Array.isArray(value)) return false;
-		if (setting.meta?.itemType === 'number')
-			return value.every(
-				(item) => typeof item === 'number' && Number.isFinite(item),
-			);
-		return true;
-	}
-	return true;
-}
-
-function writePatch(
-	target: Record<string, unknown>,
-	path: readonly string[],
-	value: unknown,
-) {
-	let cursor = target;
-	for (let i = 0; i < path.length - 1; i++) {
-		const segment = path[i];
-		if (UNSAFE_KEYS.has(segment)) return;
-		const next = cursor[segment];
-		if (!next || typeof next !== 'object' || Array.isArray(next))
-			cursor[segment] = {};
-		cursor = cursor[segment] as Record<string, unknown>;
-	}
-	const leaf = path[path.length - 1];
-	if (leaf && !UNSAFE_KEYS.has(leaf)) cursor[leaf] = value;
-}
-
 function submitSettings(
 	ctx: TabContext,
 	items: readonly SandboxSettingDescriptor[],
 ) {
-	const patch: Record<string, unknown> = {};
-	for (const item of items) {
-		const raw = settingDraft(ctx, item).value;
-		const value = item.type === 'counts' ? positiveCounts(raw) : raw;
-		writePatch(patch, item.path ?? [item.key], value);
-	}
+	const patch = buildSettingsPatch(
+		items,
+		(item) => settingDraft(ctx, item).value,
+	);
 	ctx.edit('sandbox:configure', patch, () => {});
 }
 

@@ -19,6 +19,14 @@ import {
 	type SandboxFields,
 } from './fields.js';
 
+/** Built-in sandbox action ids whose audience can be configured per game. */
+export type BuiltinSandboxActionId =
+	| 'sandbox:configure'
+	| 'sandbox:pause'
+	| 'sandbox:step'
+	| 'sandbox:control'
+	| 'sandbox:takeTurn';
+
 /** Built-in sandbox keys on `state.sandbox`. */
 export interface SandboxCoreState {
 	/** Pause every seat that is not `controlled` (default `false`). */
@@ -27,6 +35,8 @@ export interface SandboxCoreState {
 	controlled: string[];
 	/** Who may call `sandboxEdit` (default `'all'`). */
 	editors: string[] | 'all';
+	/** Allowed action/option audience tags for this match (default `'all'`). */
+	audience?: string[] | 'all';
 	/** Moves a paused, non-controlled seat may still make (`sandbox:step`). */
 	stepBudget: number;
 	/** Plugin ids enabled for this match, fixed at setup. */

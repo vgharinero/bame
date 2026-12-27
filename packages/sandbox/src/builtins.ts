@@ -116,6 +116,7 @@ export function builtinActions(runtime: BuiltinRuntime): SandboxAction[] {
 		defineSandboxAction({
 			id: 'sandbox:option',
 			label: sandboxText('option.label'),
+			undo: 'checkpoint',
 			fields: {
 				key: {
 					...textField({ minLength: 1 }),

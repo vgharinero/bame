@@ -24,16 +24,25 @@ import { createTimeline, defineScenario, runScenario } from '@bame/core/replay';
 import { checkReplayConsistency, simulate } from '@bame/core/testing';
 import { describe, expect, it } from 'vitest';
 import {
+	buildSettingsPatch,
+	canonicalSettingValue,
 	composeSandboxPlugins,
 	createSandboxGame,
 	defineSandboxAction,
 	defineSandboxPlugin,
+	getFieldInitialValue,
+	isPickField,
+	isSandboxEditor,
 	isSandboxState,
+	isSettingValid,
+	isSubjectField,
 	listSandboxActions,
 	listSandboxOptions,
 	listSandboxSettings,
+	resolveSandboxPick,
 	SANDBOX_ERROR_CODES,
 	type SandboxContext,
+	type SandboxSettingDescriptor,
 	sandboxMessages,
 	sandboxText,
 } from './index.js';
@@ -236,6 +245,7 @@ describe('createSandboxGame', () => {
 			paused: false,
 			controlled: ['a'],
 			editors: 'all',
+			audience: 'all',
 			stepBudget: 0,
 			plugins: ['risk'],
 			options: { freeAttack: false, endless: false },
@@ -1018,5 +1028,255 @@ describe('live settings', () => {
 		expect(JSON.parse(JSON.stringify(described))).toEqual(described);
 		sim.move('a', 'sandboxEdit', 'sandbox:configure', { limit: 9 });
 		expect(sim.state.limit).toBe(9);
+	});
+});
+
+describe('audience enforcement, option checkpoint undo, and shared helpers', () => {
+	interface AudState {
+		value: number;
+		checkpoint: string | null;
+	}
+	const audBase = defineGame({
+		name: 'aud',
+		players: { min: 1, max: 2 },
+		setup: (): AudState => ({ value: 0, checkpoint: null }),
+		moves: withCheckpointUndo<
+			AudState,
+			{
+				bump: (ctx: MoveContext<AudState>) => void;
+			}
+		>(
+			{
+				bump: ({ state }) => {
+					state.value += 1;
+				},
+			},
+			{ reversible: ['bump'] },
+		),
+	});
+
+	const audPlugin = defineSandboxPlugin<AudState>({
+		id: 'aud',
+		options: defineSettings({
+			creativeOpt: setting({
+				label: 'Creative opt',
+				default: false,
+				meta: { audience: ['creative'] },
+				...booleanField(),
+			}),
+			debugOpt: setting({
+				label: 'Debug opt',
+				default: false,
+				meta: { audience: ['debug'] },
+				...booleanField(),
+			}),
+			untaggedOpt: setting({
+				label: 'Untagged opt',
+				default: false,
+				...booleanField(),
+			}),
+		}),
+		actions: [
+			defineSandboxAction({
+				id: 'aud:creative',
+				label: 'Creative act',
+				audience: ['creative'],
+				fields: {
+					playerId: {
+						...targetField('player'),
+						optional: true,
+						subject: true,
+						label: 'Player',
+					},
+					target: {
+						...targetField('piece'),
+						optional: true,
+						label: 'Piece',
+					},
+				},
+				execute(ctx) {
+					ctx.state.value += 10;
+				},
+			}),
+			defineSandboxAction({
+				id: 'aud:debug',
+				label: 'Debug act',
+				audience: ['debug'],
+				fields: {},
+				execute(ctx) {
+					ctx.state.value += 100;
+				},
+			}),
+			defineSandboxAction({
+				id: 'aud:untagged',
+				label: 'Untagged act',
+				fields: {},
+				execute(ctx) {
+					ctx.state.value += 1000;
+				},
+			}),
+		],
+		configure(ctx, patch) {
+			const v = (patch as { value?: number }).value;
+			if (typeof v === 'number') ctx.state.value = v;
+		},
+	});
+
+	const creativeAudGame = createSandboxGame(audBase, audPlugin, {
+		name: 'creative',
+		defaults: { audience: ['creative'] },
+		builtinAudience: { 'sandbox:configure': ['creative'] },
+		checkpoint: { key: 'checkpoint' },
+	});
+
+	it('enforces audience on plugin actions, built-ins, and sandbox:option keys', () => {
+		const sim = simulate(creativeAudGame, { players: ['a', 'b'] });
+		expect(isSandboxEditor(sim.state.sandbox, 'a')).toBe(true);
+		expect(isSandboxEditor({ ...sim.state.sandbox, editors: ['b'] }, 'a')).toBe(
+			false,
+		);
+		expect(sim.move('a', 'sandboxEdit', 'aud:creative', {}).ok).toBe(true);
+		expect(sim.move('a', 'sandboxEdit', 'aud:debug', {})).toMatchObject({
+			ok: false,
+			code: SANDBOX_ERROR_CODES.forbidden,
+		});
+		expect(sim.move('a', 'sandboxEdit', 'aud:untagged', {})).toMatchObject({
+			ok: false,
+			code: SANDBOX_ERROR_CODES.forbidden,
+		});
+		expect(
+			sim.move('a', 'sandboxEdit', 'sandbox:pause', { paused: true }),
+		).toMatchObject({ ok: false, code: SANDBOX_ERROR_CODES.forbidden });
+		expect(
+			sim.move('a', 'sandboxEdit', 'sandbox:control', { playerIds: ['a'] }),
+		).toMatchObject({ ok: false, code: SANDBOX_ERROR_CODES.forbidden });
+		expect(
+			sim.move('a', 'sandboxEdit', 'sandbox:takeTurn', { playerId: 'b' }),
+		).toMatchObject({ ok: false, code: SANDBOX_ERROR_CODES.forbidden });
+		expect(sim.move('a', 'sandboxEdit', 'sandbox:step', {})).toMatchObject({
+			ok: false,
+			code: SANDBOX_ERROR_CODES.forbidden,
+		});
+		expect(
+			sim.move('a', 'sandboxEdit', 'sandbox:configure', { value: 7 }).ok,
+		).toBe(true);
+		expect(sim.state.value).toBe(7);
+		expect(
+			sim.move('a', 'sandboxEdit', 'sandbox:option', {
+				key: 'creativeOpt',
+				value: true,
+			}).ok,
+		).toBe(true);
+		expect(
+			sim.move('a', 'sandboxEdit', 'sandbox:option', {
+				key: 'debugOpt',
+				value: true,
+			}),
+		).toMatchObject({ ok: false, code: SANDBOX_ERROR_CODES.forbidden });
+		expect(
+			sim.move('a', 'sandboxEdit', 'sandbox:option', {
+				key: 'untaggedOpt',
+				value: true,
+			}),
+		).toMatchObject({ ok: false, code: SANDBOX_ERROR_CODES.forbidden });
+
+		const view = sim.view('a');
+		expect(listSandboxActions(creativeAudGame, view).map((a) => a.id)).toEqual(
+			expect.arrayContaining([
+				'sandbox:option',
+				'sandbox:configure',
+				'aud:creative',
+			]),
+		);
+		expect(
+			listSandboxActions(creativeAudGame, view).map((a) => a.id),
+		).not.toContain('aud:debug');
+		expect(
+			listSandboxActions(creativeAudGame, view).map((a) => a.id),
+		).not.toContain('sandbox:pause');
+		expect(listSandboxOptions(creativeAudGame, view).map((o) => o.key)).toEqual(
+			['creativeOpt'],
+		);
+		expect(
+			listSandboxOptions(creativeAudGame, view, { audience: 'debug' }),
+		).toEqual([]);
+	});
+
+	it('captures an undo checkpoint when toggling sandbox:option', () => {
+		const sim = simulate(creativeAudGame, { players: ['a'] });
+		expect(
+			sim.move('a', 'sandboxEdit', 'sandbox:option', {
+				key: 'creativeOpt',
+				value: true,
+			}).ok,
+		).toBe(true);
+		expect(sim.state.sandbox.options.creativeOpt).toBe(true);
+		expect(sim.state.checkpoint).not.toBeNull();
+		expect(sim.move('a', 'undo').ok).toBe(true);
+		expect(sim.state.sandbox.options.creativeOpt).toBe(false);
+	});
+
+	it('exports shared field, pick, and live settings patch helpers', () => {
+		const sim = simulate(creativeAudGame, { players: ['a', 'b'] });
+		const view = sim.view('a');
+		const action = listSandboxActions(creativeAudGame, view).find(
+			(a) => a.id === 'aud:creative',
+		)!;
+		const [playerField, pieceField] = action.fields!;
+		expect(isSubjectField(playerField)).toBe(true);
+		expect(isPickField(pieceField)).toBe(true);
+		expect(getFieldInitialValue({ ...playerField, optional: false }, 'b')).toBe(
+			'b',
+		);
+
+		let picked: unknown;
+		let ended = false;
+		const pick = resolveSandboxPick({
+			game: creativeAudGame,
+			view,
+			activeTool: 'aud:creative',
+			audience: 'creative',
+			edit: (_id, payload) => {
+				picked = payload;
+			},
+			endPick: () => {
+				ended = true;
+			},
+		});
+		expect(pick?.target).toBe('piece');
+		pick?.onPick('p-1');
+		expect(picked).toEqual({ target: 'p-1' });
+		expect(ended).toBe(true);
+
+		const countsSetting: SandboxSettingDescriptor = {
+			plugin: 'aud',
+			key: 'cost',
+			path: ['nested', 'cost'],
+			label: 'Cost',
+			type: 'counts',
+			optional: false,
+			min: 0,
+			value: { wood: 1 },
+		};
+		const unsafeSetting: SandboxSettingDescriptor = {
+			plugin: 'aud',
+			key: 'bad',
+			path: ['__proto__', 'polluted'],
+			label: 'Bad',
+			type: 'number',
+			optional: false,
+			value: 1,
+		};
+		expect(canonicalSettingValue(countsSetting, { b: 2, a: 0, c: 1 })).toEqual({
+			b: 2,
+			c: 1,
+		});
+		expect(isSettingValid(countsSetting, { wood: 2 })).toBe(true);
+		expect(isSettingValid(countsSetting, { wood: -1 })).toBe(false);
+		const patch = buildSettingsPatch([countsSetting, unsafeSetting], (item) =>
+			item.key === 'cost' ? { wood: 2, brick: 0 } : 99,
+		);
+		expect(patch).toEqual({ nested: { cost: { wood: 2 } } });
+		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 	});
 });

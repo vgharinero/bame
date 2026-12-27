@@ -229,4 +229,82 @@ describe('lobby closure and rematches over HTTP', () => {
 			client.lobbies.joinByCode({ userId: 'p4', code }),
 		).rejects.toMatchObject({ code: 'LOBBY_FULL' });
 	});
+
+	it('lets the host update config on an open lobby over HTTP and enforces permissions/bounds', async () => {
+		const configurable = defineGame<
+			State,
+			{ finish: typeof finish },
+			{ editors?: 'host' | 'all'; max?: number }
+		>({
+			name: 'updatable',
+			players: { min: 1, max: 4 },
+			validateConfig: (cfg) =>
+				cfg?.editors && cfg.editors !== 'host' && cfg.editors !== 'all'
+					? { code: 'INVALID_CONFIG' }
+					: undefined,
+			playerBounds: (cfg) => ({ min: 1, max: cfg?.max ?? 4 }),
+			setup,
+			moves: { finish },
+			view,
+			endIf,
+		});
+		const bame = createBame({ games: [configurable] });
+		const handler = createBameHandler(bame, { unsafeTrustClientIds: true });
+		const client = createBameClient({
+			url: 'http://localhost/api/bame',
+			fetch: (input, init) => handler.fetch(new Request(input, init)),
+		});
+
+		const lobby = await client.lobbies.create({
+			userId: 'host',
+			game: configurable.name,
+			isPrivate: true,
+			config: { editors: 'host', max: 4 },
+		});
+		const seen: unknown[] = [];
+		const off = bame.lobbies.subscribe(lobby.id, (next) => {
+			seen.push(next.config);
+		});
+		await client.lobbies.joinByCode({ userId: 'guest', code: lobby.code! });
+		await expect(
+			client.lobbies.updateConfig({
+				userId: 'guest',
+				lobbyId: lobby.id,
+				config: { editors: 'all' },
+			}),
+		).rejects.toMatchObject({ code: 'LOBBY_HOST_REQUIRED' });
+		await expect(
+			client.lobbies.updateConfig({
+				userId: 'host',
+				lobbyId: lobby.id,
+				config: { editors: 'bad' as 'host' },
+			}),
+		).rejects.toMatchObject({ code: 'INVALID_CONFIG' });
+		await expect(
+			client.lobbies.updateConfig({
+				userId: 'host',
+				lobbyId: lobby.id,
+				config: { editors: 'all', max: 1 },
+			}),
+		).rejects.toMatchObject({ code: 'TOO_MANY_PLAYERS' });
+
+		const updated = await client.lobbies.updateConfig({
+			userId: 'host',
+			lobbyId: lobby.id,
+			config: { editors: 'all', max: 3 },
+		});
+		expect(updated.config).toEqual({ editors: 'all', max: 3 });
+		expect(updated.maxPlayers).toBe(3);
+		expect(seen).toContainEqual({ editors: 'all', max: 3 });
+
+		await client.lobbies.start({ userId: 'host', lobbyId: lobby.id });
+		await expect(
+			client.lobbies.updateConfig({
+				userId: 'host',
+				lobbyId: lobby.id,
+				config: { editors: 'host' },
+			}),
+		).rejects.toMatchObject({ code: 'LOBBY_STARTED' });
+		off();
+	});
 });

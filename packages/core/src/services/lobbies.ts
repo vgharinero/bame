@@ -119,6 +119,12 @@ export interface RematchLobbyInput extends LeaveLobbyInput {
 	matchId: string;
 }
 
+/** Host-only config update on an open lobby. */
+export interface UpdateLobbyConfigInput<TConfig = unknown>
+	extends LeaveLobbyInput {
+	config?: TConfig;
+}
+
 export interface StartLobbyInput {
 	userId: string;
 	lobbyId: string;
@@ -474,6 +480,41 @@ export const createLobbiesService = (
 				);
 				if (remaining.length === lobby.members.length) return lobby;
 				return save(lobby, { ...lobby, members: remaining });
+			}),
+
+		/** Host-only config update on an open lobby; recomputes player bounds. */
+		updateConfig: <TConfig = unknown>(
+			input: UpdateLobbyConfigInput<TConfig>,
+		): Promise<Lobby<TConfig>> =>
+			retryOnConflict(async () => {
+				const lobby = await loadAsHost(input);
+				if (lobby.status === 'closed')
+					throw new BameError({ code: 'LOBBY_CLOSED' });
+				if (lobby.status !== 'open')
+					throw new BameError({ code: 'LOBBY_STARTED' });
+				const game = requireGame(lobby.game);
+				assertJson(input.config, 'config');
+				const configError = game.validateConfig?.(input.config);
+				if (configError)
+					throw typeof configError === 'string'
+						? new Error(configError)
+						: new BameError(configError);
+				const { minPlayers, maxPlayers } = resolvePlayerBounds(
+					game,
+					input.config,
+				);
+				if (lobby.members.length > maxPlayers)
+					throw new BameError({
+						code: 'TOO_MANY_PLAYERS',
+						message: `Lobby exceeds maximum players (${maxPlayers})`,
+						params: { max: maxPlayers, current: lobby.members.length },
+					});
+				return save(lobby, {
+					...lobby,
+					config: (input.config ?? undefined) as TConfig,
+					minPlayers,
+					maxPlayers,
+				}) as Promise<Lobby<TConfig>>;
 			}),
 
 		/** Close the room for every member; leaving alone still transfers ownership. */

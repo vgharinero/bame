@@ -1,7 +1,4 @@
-import type {
-	SandboxActionDescriptor,
-	SandboxFieldDescriptor,
-} from '@bame/sandbox';
+import { isSubjectField, type SandboxActionDescriptor } from '@bame/sandbox';
 import { html, nothing } from 'lit-html';
 import { live } from 'lit-html/directives/live.js';
 import type { TabContext } from '../context.js';
@@ -24,13 +21,6 @@ const JSON_DRAFT = '__json';
 
 export const isPickAction = (action: SandboxActionDescriptor) =>
 	Boolean(action.fields?.some(isPickField));
-
-/** Fields the panel's player picker fills (`subject: true`). */
-const isSubjectField = (field: SandboxFieldDescriptor) =>
-	Boolean(field.subject) &&
-	field.type === 'target' &&
-	field.target === 'player' &&
-	!field.multiple;
 
 /** The player the Edit tab targets: the picked one, else the current player. */
 export function editSubject(ctx: {

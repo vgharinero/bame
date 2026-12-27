@@ -81,6 +81,7 @@ export const useLobby = <TConfig = unknown>(
 		close: store.close,
 		kick: store.kick,
 		rematch: store.rematch,
+		updateConfig: store.updateConfig,
 		refresh: store.refresh,
 		reset: store.reset,
 	};
@@ -129,6 +130,7 @@ export const useLobbySession = <TConfig = unknown>(
 		startMatch: store.startMatch,
 		leaveOrClose: store.leaveOrClose,
 		kickPlayer: store.kickPlayer,
+		updateConfig: store.updateConfig,
 		prepareRematch: store.prepareRematch,
 		returnToLobby: store.returnToLobby,
 		resumeMatch: store.resumeMatch,

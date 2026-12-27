@@ -145,6 +145,7 @@ export interface LobbyStore<TConfig = unknown>
 	close(): Promise<Lobby<TConfig> | null>;
 	kick(targetUserId: string): Promise<Lobby<TConfig> | null>;
 	rematch(matchId: string): Promise<Lobby<TConfig> | null>;
+	updateConfig(config?: TConfig): Promise<Lobby<TConfig> | null>;
 	refresh(): Promise<void>;
 	reset(): void;
 	setScope(lobbyId: string | null, userId?: string): void;
@@ -358,7 +359,13 @@ export function createLobbyStore<TConfig = unknown>(
 
 	/** Run a write on the current lobby as the current user and apply the returned snapshot. */
 	const update = <
-		M extends 'setReady' | 'leave' | 'close' | 'kick' | 'rematch',
+		M extends
+			| 'setReady'
+			| 'leave'
+			| 'close'
+			| 'kick'
+			| 'rematch'
+			| 'updateConfig',
 	>(
 		method: M,
 		extra: Omit<Parameters<BameRuntime['lobbies'][M]>[0], 'userId' | 'lobbyId'>,
@@ -439,6 +446,9 @@ export function createLobbyStore<TConfig = unknown>(
 
 		rematch: (matchId: string) =>
 			update('rematch', { matchId }, 'Failed to request rematch'),
+
+		updateConfig: (config?: TConfig) =>
+			update('updateConfig', { config }, 'Failed to update lobby config'),
 
 		refresh: () => activeRefresh(),
 
@@ -524,6 +534,7 @@ export interface LobbySessionStore<TConfig = unknown>
 	leaveOrClose(): Promise<void>;
 	kickPlayer(targetUserId: string): Promise<Lobby<TConfig> | null>;
 	prepareRematch(matchId?: string): Promise<Lobby<TConfig> | null>;
+	updateConfig(config?: TConfig): Promise<Lobby<TConfig> | null>;
 	returnToLobby(): void;
 	resumeMatch(): void;
 	setUserId(nextUserId: string): void;
@@ -666,6 +677,8 @@ export function createLobbySessionStore<TConfig = unknown>(
 		},
 
 		kickPlayer: (targetUserId: string) => lobbyStore.kick(targetUserId),
+
+		updateConfig: (config?: TConfig) => lobbyStore.updateConfig(config),
 
 		async prepareRematch(matchId?: string) {
 			suppressedMatchId = null;

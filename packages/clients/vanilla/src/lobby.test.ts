@@ -53,6 +53,9 @@ describe('createLobbyStore', () => {
 			await guest.setReady(true);
 			expect(host.getSnapshot().canStart).toBe(true);
 
+			await host.updateConfig({ mode: 'creative' });
+			expect(host.getSnapshot().lobby?.config).toEqual({ mode: 'creative' });
+
 			const started = await host.start();
 			expect(started?.id).toBeTruthy();
 			expect(host.getSnapshot().matchId).toBeTruthy();

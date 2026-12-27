@@ -92,6 +92,7 @@ export function validateRpc(value: unknown): RpcAction {
 				start: ['userId', 'lobbyId'],
 				close: ['userId', 'lobbyId'],
 				rematch: ['userId', 'lobbyId', 'matchId'],
+				updateConfig: ['userId', 'lobbyId', 'config'],
 			};
 			if (!Object.hasOwn(allowed, method)) invalid('Unknown lobby method');
 			const input = fields(args[0], allowed[method]);

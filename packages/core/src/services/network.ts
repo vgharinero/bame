@@ -43,6 +43,7 @@ import {
 	type ReportPresenceInput,
 	type SetReadyInput,
 	type StartLobbyInput,
+	type UpdateLobbyConfigInput,
 	type UpdateProfileInput,
 	userNotificationChannel,
 } from './index.js';
@@ -74,6 +75,11 @@ export type RpcAction =
 	| { service: 'lobbies'; method: 'start'; args: [StartLobbyInput] }
 	| { service: 'lobbies'; method: 'close'; args: [CloseLobbyInput] }
 	| { service: 'lobbies'; method: 'rematch'; args: [RematchLobbyInput] }
+	| {
+			service: 'lobbies';
+			method: 'updateConfig';
+			args: [UpdateLobbyConfigInput];
+	  }
 	| {
 			service: 'matches';
 			method: 'get';
@@ -1469,6 +1475,14 @@ const createScopedBameClient = (
 				rpc<Lobby>({ service: 'lobbies', method: 'close', args: [input] }),
 			rematch: (input: RematchLobbyInput) =>
 				rpc<Lobby>({ service: 'lobbies', method: 'rematch', args: [input] }),
+			updateConfig: <TConfig = unknown>(
+				input: UpdateLobbyConfigInput<TConfig>,
+			) =>
+				rpc<Lobby<TConfig>>({
+					service: 'lobbies',
+					method: 'updateConfig',
+					args: [input as UpdateLobbyConfigInput],
+				}),
 			start: (input: StartLobbyInput) =>
 				rpc<MatchView>({
 					service: 'lobbies',

@@ -17,6 +17,7 @@ import { captureCheckpoint } from '@bame/core/patterns';
 import { builtinActions } from './builtins.js';
 import {
 	type Availability,
+	type BuiltinSandboxActionId,
 	SANDBOX_ERROR_CODES,
 	type SandboxAction,
 	type SandboxActionView,
@@ -81,6 +82,8 @@ export interface SandboxGameOptions {
 	name?: string;
 	/** Initial values for the built-in slice (e.g. `{ paused: true }`). */
 	defaults?: Partial<Omit<SandboxCoreState, 'plugins'>>;
+	/** Audience tags for built-in actions other than `sandbox:option`. */
+	builtinAudience?: Partial<Record<BuiltinSandboxActionId, string[]>>;
 	/**
 	 * Checkpoint-undo integration for `undo: 'checkpoint'` actions. Only used
 	 * when the state already has the checkpoint key, so games without
@@ -105,6 +108,7 @@ export type SandboxGame<TGame extends AnyGame, TOptions> = ExtendedGame<
 interface Registry {
 	parts: readonly Part[];
 	actions: Map<string, { action: SandboxAction; part: string | null }>;
+	builtinAudience?: Partial<Record<BuiltinSandboxActionId, string[]>>;
 	enabled(sandbox: SandboxSlice): readonly Part[];
 	edit(
 		view: SandboxActionView<AnyState>,
@@ -136,9 +140,49 @@ export function isSandboxState<T>(
 const fail = (code: string, params?: Record<string, unknown>): ErrorInput =>
 	params ? { code, params } : { code };
 
-const isEditor = (sandbox: SandboxCoreState, playerId: string | null) =>
+/** `true` when `playerId` may call `sandboxEdit` under `sandbox.editors`. */
+export const isSandboxEditor = (
+	sandbox: SandboxCoreState,
+	playerId: string | null,
+): boolean =>
 	playerId !== null &&
 	(sandbox.editors === 'all' || sandbox.editors.includes(playerId));
+
+const optionAudience = (field: {
+	meta?: Record<string, unknown>;
+}): string[] | undefined => {
+	const raw = field.meta?.audience;
+	return Array.isArray(raw) && raw.every((tag) => typeof tag === 'string')
+		? [...raw]
+		: undefined;
+};
+
+const matchesAudience = (
+	itemAudience: readonly string[] | undefined,
+	allowed: readonly string[] | 'all',
+): boolean => {
+	if (allowed === 'all') return true;
+	if (!itemAudience || itemAudience.length === 0) return false;
+	return itemAudience.some((tag) => allowed.includes(tag));
+};
+
+const normalizeAudience = (
+	audience: string | string[] | 'all' | undefined,
+): string[] | 'all' => {
+	if (!audience || audience === 'all') return 'all';
+	return Array.isArray(audience) ? audience : [audience];
+};
+
+const intersectAudience = (
+	requested: string | string[] | 'all' | undefined,
+	matchAudience: string[] | 'all' | undefined,
+): string[] | 'all' => {
+	const a = normalizeAudience(requested);
+	const b = normalizeAudience(matchAudience);
+	if (a === 'all') return b;
+	if (b === 'all') return a;
+	return a.filter((tag) => b.includes(tag));
+};
 
 /**
  * Wrap a game into a sandbox: one free `sandboxEdit(id, payload)` move for
@@ -193,7 +237,7 @@ export function createSandboxGame<
 		return sandbox.stepBudget > 0 ? 'step' : fail(SANDBOX_ERROR_CODES.paused);
 	};
 
-	/** Editor rights, action lookup, payload and availability checks. */
+	/** Editor rights, audience, action lookup, payload and availability checks. */
 	const checkEdit = (
 		view: SandboxActionView<AnyState>,
 		id: unknown,
@@ -204,7 +248,7 @@ export function createSandboxGame<
 			return fail(SANDBOX_ERROR_CODES.unknownAction);
 		const { sandbox } = view.state;
 		if (view.status !== 'active') return false;
-		if (!isEditor(sandbox, view.playerId))
+		if (!isSandboxEditor(sandbox, view.playerId))
 			return fail(SANDBOX_ERROR_CODES.forbidden);
 		const entry = typeof id === 'string' ? actions.get(id) : undefined;
 		if (
@@ -213,6 +257,30 @@ export function createSandboxGame<
 		)
 			return fail(SANDBOX_ERROR_CODES.unknownAction, { id });
 		const { action } = entry;
+		const matchAudience = sandbox.audience ?? 'all';
+		const isRestricted = matchAudience !== 'all';
+		if (isRestricted) {
+			if (action.id === 'sandbox:option') {
+				if (probe) {
+					const hasAllowedOption = enabled(sandbox).some((part) =>
+						Object.values(part.options?.fields ?? {}).some((field) =>
+							matchesAudience(optionAudience(field), matchAudience),
+						),
+					);
+					if (!hasAllowedOption) return fail(SANDBOX_ERROR_CODES.forbidden);
+				}
+			} else if (entry.part === null) {
+				if (
+					!matchesAudience(
+						options.builtinAudience?.[action.id as BuiltinSandboxActionId],
+						matchAudience,
+					)
+				)
+					return fail(SANDBOX_ERROR_CODES.forbidden);
+			} else if (!matchesAudience(action.audience, matchAudience)) {
+				return fail(SANDBOX_ERROR_CODES.forbidden);
+			}
+		}
 		if (action.visible && !action.visible(view))
 			return fail(SANDBOX_ERROR_CODES.unavailable);
 		const available = action.available?.(view) ?? true;
@@ -226,6 +294,19 @@ export function createSandboxGame<
 					...(issue.path ? { path: issue.path.map(String) } : {}),
 				})),
 			});
+		if (isRestricted && action.id === 'sandbox:option') {
+			const key = (parsed.value as { key?: unknown }).key;
+			if (typeof key === 'string') {
+				for (const part of enabled(sandbox)) {
+					const fields = part.options?.fields;
+					if (fields && Object.hasOwn(fields, key)) {
+						if (!matchesAudience(optionAudience(fields[key]), matchAudience))
+							return fail(SANDBOX_ERROR_CODES.forbidden);
+						break;
+					}
+				}
+			}
+		}
 		const field = invalidPlayerField(action.fields, parsed.value, view.players);
 		if (field) return fail(SANDBOX_ERROR_CODES.invalidPayload, { field });
 		const choice = invalidChoiceField(action.fields, parsed.value, view);
@@ -306,6 +387,7 @@ export function createSandboxGame<
 				paused: false,
 				controlled: [ctx.players[0].id],
 				editors: 'all',
+				audience: 'all',
 				stepBudget: 0,
 				...structuredClone(options.defaults ?? {}),
 				plugins: on.map((part) => part.id),
@@ -459,6 +541,7 @@ export function createSandboxGame<
 	registries.set(extended, {
 		parts,
 		actions,
+		builtinAudience: options.builtinAudience,
 		enabled,
 		edit: (view, id, payload, opts) => checkEdit(view, id, payload, opts),
 	});
@@ -493,6 +576,13 @@ function registryOf(game: object): Registry {
 export interface ListSandboxActionsOptions {
 	/** Player the UI edits (resolves fields' `initial` values); default the viewer. */
 	subject?: string | null;
+	/** Filter actions by audience tag(s); always intersected with `state.sandbox.audience`. */
+	audience?: string | string[] | 'all';
+}
+
+export interface ListSandboxOptionsOptions {
+	/** Filter options by audience tag(s); always intersected with `state.sandbox.audience`. */
+	audience?: string | string[] | 'all';
 }
 
 /**
@@ -508,10 +598,36 @@ export function listSandboxActions(
 	const state = view.state;
 	if (!isSandboxState(state)) return [];
 	const sandboxView = view as MatchView<AnyState>;
+	const effectiveAudience = intersectAudience(
+		options.audience,
+		state.sandbox.audience,
+	);
 	const context = { subject: options.subject ?? view.playerId };
 	const out: SandboxActionDescriptor[] = [];
 	for (const [id, { action, part }] of registry.actions) {
 		if (part !== null && !state.sandbox.plugins.includes(part)) continue;
+		if (effectiveAudience !== 'all') {
+			if (id === 'sandbox:option') {
+				const hasAllowedOption = registry
+					.enabled(state.sandbox)
+					.some((p) =>
+						Object.values(p.options?.fields ?? {}).some((field) =>
+							matchesAudience(optionAudience(field), effectiveAudience),
+						),
+					);
+				if (!hasAllowedOption) continue;
+			} else if (part === null) {
+				if (
+					!matchesAudience(
+						registry.builtinAudience?.[id as BuiltinSandboxActionId],
+						effectiveAudience,
+					)
+				)
+					continue;
+			} else if (!matchesAudience(action.audience, effectiveAudience)) {
+				continue;
+			}
+		}
 		if (action.visible && !action.visible(sandboxView)) continue;
 		out.push({
 			id,
@@ -539,27 +655,38 @@ export function listSandboxActions(
 export interface SandboxOptionDescriptor extends SandboxFieldDescriptor {
 	plugin: string;
 	value: unknown;
+	audience?: string[];
 }
 
 /** Plugin options (runtime toggles) enabled in this match, with current values. */
 export function listSandboxOptions(
 	game: object,
 	view: MatchView<unknown>,
+	options: ListSandboxOptionsOptions = {},
 ): SandboxOptionDescriptor[] {
 	const registry = registryOf(game);
 	const state = view.state;
 	if (!isSandboxState(state)) return [];
+	const effectiveAudience = intersectAudience(
+		options.audience,
+		state.sandbox.audience,
+	);
 	const values = state.sandbox.options;
 	return registry.enabled(state.sandbox).flatMap((part) =>
-		Object.entries(part.options?.fields ?? {}).map(([key, field]) => {
+		Object.entries(part.options?.fields ?? {}).flatMap(([key, field]) => {
+			const audience = optionAudience(field);
+			if (!matchesAudience(audience, effectiveAudience)) return [];
 			const { scope: _scope, ...rest } = field;
-			return {
-				...structuredClone(rest),
-				key,
-				plugin: part.id,
-				optional: false,
-				value: structuredClone(values[key]),
-			} as SandboxOptionDescriptor;
+			return [
+				{
+					...structuredClone(rest),
+					key,
+					plugin: part.id,
+					optional: false,
+					...(audience ? { audience } : {}),
+					value: structuredClone(values[key]),
+				} as SandboxOptionDescriptor,
+			];
 		}),
 	);
 }
