@@ -4,6 +4,7 @@ import {
 	initialMatch,
 	type Match,
 	type MoveMap,
+	turnDeadline,
 } from '../engine/index.js';
 import { type DiffStateOptions, diffState, type StateDiff } from './diff.js';
 
@@ -99,13 +100,22 @@ export function createTimeline<
 		diff: (a, b, diffOptions) =>
 			diffState(at(a).state, at(b).state, diffOptions),
 		broken,
-		fork: (n, forkOptions = {}) => ({
-			...at(n),
-			...(match.lobbyId ? { lobbyId: match.lobbyId } : {}),
-			...(match.receipts ? { receipts: structuredClone(match.receipts) } : {}),
-			version: match.version + 1,
-			updatedAt: forkOptions.now ?? Date.now(),
-		}),
+		fork: (n, forkOptions = {}) => {
+			const now = forkOptions.now ?? Date.now();
+			// The replayed deadline has passed, and answers sent before the fork are void.
+			const { deadline: _, waitingSince: __, ...base } = at(n);
+			const deadline = turnDeadline(game, base, now);
+			return {
+				...base,
+				...(match.lobbyId ? { lobbyId: match.lobbyId } : {}),
+				...(match.receipts
+					? { receipts: structuredClone(match.receipts) }
+					: {}),
+				...(deadline === undefined ? {} : { deadline }),
+				version: match.version + 1,
+				updatedAt: now,
+			};
+		},
 	};
 }
 

@@ -1,6 +1,7 @@
 import {
 	type ApplyMoveOutcome,
 	applyMove,
+	applyTimeout,
 	canMove,
 	createMatch,
 	forfeitMatch,
@@ -46,6 +47,11 @@ export interface Simulation<
 	): boolean;
 	undo(playerId?: string): ApplyMoveOutcome<TState, TConfig>;
 	forfeit(playerId: string): ApplyMoveOutcome<TState, TConfig>;
+	/**
+	 * Let the current `turnTimeout` run out: acts for every player still being
+	 * waited on. Throws when no time limit is running or its action is rejected.
+	 */
+	expire(): Match<TState, TConfig>;
 	replay(upToMoveCount?: number): Match<TState, TConfig>;
 	view(playerId: string | null): MatchView<TView>;
 }
@@ -120,6 +126,23 @@ export const simulate = <
 				currentMatch = outcome.match;
 			}
 			return outcome;
+		},
+		expire(): Match<TState, TConfig> {
+			const { deadline } = currentMatch;
+			if (deadline === undefined || currentMatch.status !== 'active')
+				throw new Error('No turn timeout is running');
+			while (
+				currentMatch.status === 'active' &&
+				currentMatch.deadline === deadline
+			) {
+				const outcome = applyTimeout(game, currentMatch, deadline);
+				if (!outcome?.ok)
+					throw new Error(
+						`turnTimeout action was rejected: ${outcome?.error ?? 'no action'}`,
+					);
+				currentMatch = outcome.match;
+			}
+			return currentMatch;
 		},
 		replay(upToMoveCount?: number): Match<TState, TConfig> {
 			return replayMatch(game, currentMatch, upToMoveCount);

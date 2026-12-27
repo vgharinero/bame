@@ -387,14 +387,17 @@ export function defineGameContract<
 		itFn('freezes state and rejects moves once the match finishes', () => {
 			const { players, sim } = simulateFirstCase();
 
-			const forfeitOutcome = sim.forfeit(players[0]);
-			assertCondition(
-				forfeitOutcome.ok,
-				'forfeit must succeed on active match',
-			);
+			// With `onForfeit` the match goes on until one player remains.
+			for (const player of players) {
+				if (sim.status === 'finished') break;
+				assertCondition(
+					sim.turn.eliminated?.includes(player) || sim.forfeit(player).ok,
+					'forfeit must succeed on active match',
+				);
+			}
 			assertCondition(
 				sim.status === 'finished',
-				'status must be finished after forfeit',
+				'status must be finished after players forfeit',
 			);
 			assertCondition(
 				sim.result !== undefined,
@@ -441,13 +444,20 @@ export function defineGameContract<
 					);
 					assertJson(viewerView.state, 'runtime view state');
 
-					const forfeitRes = await bame.matches.forfeit({
-						matchId: started.id,
-						userId: players[0],
-					});
+					let latest = viewerView;
+					for (const userId of players) {
+						if (latest.status === 'finished') break;
+						if (latest.turn.eliminated?.includes(userId)) continue;
+						const forfeitRes = await bame.matches.forfeit({
+							matchId: started.id,
+							userId,
+						});
+						assertCondition(forfeitRes.ok, 'runtime forfeit must succeed');
+						latest = forfeitRes.view;
+					}
 					assertCondition(
-						forfeitRes.ok && forfeitRes.view.status === 'finished',
-						'runtime forfeit must finish match',
+						latest.status === 'finished',
+						'runtime forfeits must finish match',
 					);
 				},
 			);

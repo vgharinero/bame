@@ -415,7 +415,8 @@ export interface ResponseWindowStore
 
 /**
  * Track a deadline-bounded interrupt/reaction window (`waitFor`), preventing
- * AFK stalls in timed trade responses and auctions.
+ * AFK stalls in timed trade responses and auctions. Client-side only: use the
+ * game's `turnTimeout` for limits the server enforces.
  */
 export function createResponseWindowStore(
 	initialOptions: ResponseWindowOptions,

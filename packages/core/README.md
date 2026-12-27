@@ -89,8 +89,32 @@ export const guessNumber = defineGame({
 - **`keepTurn()` (`ctx.keepTurn()` or `return keepTurn()`)**: Keep the turn on the current player (for multi-action turns like `reinforce` $\to$ `attack` $\to$ `fortify`, build-and-trade turns, or singleplayer puzzles).
 - **`endTurn(nextPlayerId?)` (`ctx.endTurn(nextPlayerId)` or `return endTurn(nextPlayerId)`)**: Explicitly advance the turn, optionally jumping directly to `nextPlayerId` (unlocking snake-draft placement $1 \to 2 \to 3 \to 3 \to 2 \to 1$, reversed or skipped turns, and time-track turn orders).
 - **Out-of-Turn & Simultaneous Moves (`turn: { allowOutOfTurn }`)**:
-  - `turn: { allowOutOfTurn: true }` — Any player can make any move at any time (simultaneous games like *Rock-Paper-Scissors*, *7 Wonders*, *Diplomacy*).
+  - `turn: { allowOutOfTurn: true }` — Any player can make any move at any time. Two moves sent at the same instant still conflict and one must be retried; when everyone answers the same question, use `waitFor` instead.
   - `turn: { allowOutOfTurn: ['acceptTrade', 'discardCards'] }` — Specific moves can be called by non-active players during another player's turn (e.g. accepting a market offer or discarding cards after a forced-discard event), while keeping the turn on the active player!
+- **Simultaneous answers (`ctx.waitFor(ids | 'all' | 'opponents' | null)`)**: Ask several players at once (a discard, a vote, a hidden choice as in *Rock-Paper-Scissors* or *7 Wonders*). Awaited players may act out of turn, and their answers never conflict with each other, even when all arrive together.
+  - After each answer, call `waitFor` with the players still missing, and `waitFor(null)` after the last one.
+  - When an answer changes what the others are deciding (someone raises, tips or counter-offers), pass `waitFor(ids, { newQuestion: true })`: answers sent before they saw it are rejected with `CONFLICT`. Asking someone new, or the player who just answered, counts as a new question by itself.
+- **Who starts (`firstTurn`)**: `firstTurn: ({ state, players, config, random }) => ({ playerId })` picks the opening player (default: the first seat, which is the lobby host). Return `{ waitFor: 'all' }` to open with a simultaneous choice.
+- **Leaving (`onForfeit`)**: When a player forfeits and one opponent remains, that opponent wins. With more, the match goes on only if the game defines `onForfeit`, because the rules must cope with an empty seat; otherwise it finishes with no winner. The handler gets a move context whose `player` is the leaver, already eliminated and no longer awaited. Use it to return their cards or finish what they were blocking:
+
+  ```ts
+  onForfeit: ({ state, player }) => {
+  	state.deck.push(...state.hands[player.id]);
+  	delete state.hands[player.id];
+  },
+  ```
+
+  Rules that count players must skip `turn.eliminated` from then on.
+- **Time limits (`turnTimeout`)**: The server acts for players who do not:
+
+  ```ts
+  turnTimeout: {
+  	ms: ({ config }) => config.secondsPerTurn && config.secondsPerTurn * 1000, // or a number; undefined = no limit
+  	action: ({ state, player }) => ({ move: 'pass' }), // any of your moves with args, or 'forfeit'
+  },
+  ```
+
+  One clock covers each turn and each `waitFor` question; it restarts with the next one. The move goes through the normal rules and history, with `ctx.timedOut` set. Views carry `deadline` (epoch ms) for countdowns. The limit is applied when anyone reads or acts on the match, and client stores refetch at the deadline, so one open client is enough. For matches nobody has open, run `bame.matches.expireDue()` on the server from a cron job or `setInterval`.
 - **Free moves (`turn: { freeMoves: ['sandboxEdit'] }`)**: Listed moves (editor commands, annotations) may be called out of turn, never count toward `movesPerTurn` and never end the turn unless they return an explicit `endTurn()`.
 - **In-Game Notifications (`ctx.notify`) & Multi-Day Async Play (`matches.list`, `hooks`)**:
   - Call `ctx.notify({ to: 'opponents', type: 'trade_offer', message: '...' })` inside any move to broadcast real-time notifications (`bame.matches.subscribeNotifications(userId, cb)`).

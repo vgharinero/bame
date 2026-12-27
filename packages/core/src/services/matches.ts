@@ -1,11 +1,14 @@
 import { BameError, type ErrorResult } from '../engine/errors.js';
 import {
+	type ApplyMoveOutcome,
 	applyMove,
+	applyTimeout,
 	awaitingPlayers,
 	forfeitMatch,
 	type Game,
 	type GameNotification,
 	isAwaitingPlayer,
+	isOverdue,
 	type Match,
 	type MatchStatus,
 	type MatchView,
@@ -76,6 +79,8 @@ export interface BameMoveHookEvent {
 	turnChanged: boolean;
 	nextPlayerId: string;
 	notifications: GameNotification[];
+	/** Set when the server made this move because the player ran out of time. */
+	timedOut?: true;
 }
 
 export interface BameHooks {
@@ -101,6 +106,8 @@ export interface BameMatchEndHookEvent {
 	previousMatch: Match;
 	playerId: string;
 	action: 'move' | 'undo' | 'forfeit';
+	/** Set when the server acted because the player ran out of time. */
+	timedOut?: true;
 }
 
 export type MoveResult<TView = unknown> =
@@ -116,9 +123,41 @@ export interface MatchesServiceOptions {
 	allowMatchLoad?: boolean;
 }
 
+// biome-ignore lint/suspicious/noExplicitAny: heterogeneous registry
+type AnyGame = Game<any, any, any, any>;
+
+interface CommittedAction {
+	kind: 'move' | 'undo' | 'forfeit';
+	userId: string;
+	move?: string;
+	args?: unknown[];
+	requestId?: string;
+	timedOut?: true;
+}
+
+/**
+ * Whether an action decided at `expectedVersion` still means the same now.
+ * Leaving does not depend on the state. An answer to `waitFor` holds while its
+ * player is still being asked the same question, however many others answered
+ * in between. Anything else needs the current version.
+ */
+const isStale = (
+	kind: CommittedAction['kind'],
+	match: Match,
+	userId: string,
+	expectedVersion: number,
+): boolean => {
+	if (expectedVersion === match.version) return false;
+	if (expectedVersion > match.version) return true;
+	if (kind === 'forfeit') return false;
+	const askedAt = match.turn.waitingFor?.includes(userId)
+		? match.waitingSince?.[userId]
+		: undefined;
+	return kind !== 'move' || askedAt === undefined || expectedVersion < askedAt;
+};
+
 export const createMatchesService = (
-	// biome-ignore lint/suspicious/noExplicitAny: heterogeneous registry
-	games: Map<string, Game<any, any, any, any>>,
+	games: Map<string, AnyGame>,
 	storage: Storage,
 	realtime: Realtime,
 	hooks?: BameHooks,
@@ -137,6 +176,185 @@ export const createMatchesService = (
 		if (!game) throw new Error(`Unknown game ${name}`);
 		return game;
 	};
+	/** Persist an accepted action, then publish views, notifications and hooks. */
+	const commit = async (
+		game: AnyGame,
+		match: Match,
+		outcome: Extract<ApplyMoveOutcome, { ok: true }>,
+		action: CommittedAction,
+	) => {
+		const { kind, timedOut } = action;
+		const eventId = JSON.stringify([match.id, outcome.match.version, kind]);
+		const notifications = outcome.notifications.map((n, i) => ({
+			...n,
+			id: JSON.stringify([eventId, i]),
+		}));
+		if (kind !== 'undo' && outcome.match.status === 'active') {
+			const before = new Set(awaitingPlayers(match.turn));
+			// "Someone left" goes to everyone, so it does not replace a turn alert.
+			const notified = new Set(
+				outcome.notifications
+					.filter((n) => n.type !== 'forfeit')
+					.flatMap((n) => n.toPlayerIds),
+			);
+			const recipients = awaitingPlayers(outcome.match.turn).filter(
+				(id) => id !== action.userId && !before.has(id) && !notified.has(id),
+			);
+			if (recipients.length)
+				notifications.push({
+					id: JSON.stringify([eventId, 'turn']),
+					matchId: match.id,
+					game: match.game,
+					fromPlayerId: action.userId,
+					toPlayerIds: recipients,
+					type: 'your_turn',
+					message: `Action required from you in ${match.game}!`,
+					timestamp: outcome.match.updatedAt,
+				});
+		}
+		assertJson(notifications, 'notifications');
+		// Projection is checked before commit so a broken game view cannot produce an ambiguous success.
+		const views = outcome.match.players.map((player) => ({
+			player,
+			view: viewFor(game, outcome.match, player.id),
+		}));
+		for (const { view } of views) assertJson(view, 'view');
+		const resultWrites =
+			outcome.match.status === 'finished'
+				? await prepareResultWrites(storage, outcome.match)
+				: { operations: [], profiles: [] };
+		const operations: StorageOperation[] = [
+			{
+				type: 'update',
+				collection: 'matches',
+				doc: outcome.match,
+				expectedVersion: match.version,
+			},
+			...resultWrites.operations,
+		];
+		await storage.commit(operations);
+		const context = { matchId: match.id, eventId };
+		for (const profile of resultWrites.profiles)
+			await bestEffort(
+				() => realtime.publish(profileChannel(profile.id), profile),
+				{ ...context, operation: 'profile.publish' },
+				onError,
+			);
+		for (const { player, view } of views)
+			await bestEffort(
+				() =>
+					realtime.publish(matchPlayerChannel(match.id, player.id), {
+						version: outcome.match.version,
+						view,
+					}),
+				{ ...context, operation: 'match.publish' },
+				onError,
+			);
+		for (const notification of notifications) {
+			for (const id of notification.toPlayerIds)
+				await bestEffort(
+					() => realtime.publish(userNotificationChannel(id), notification),
+					{ ...context, operation: 'notification.publish' },
+					onError,
+				);
+			await bestEffort(
+				() => hooks?.onNotify?.(structuredClone(notification)),
+				{ ...context, operation: 'hook.onNotify' },
+				onError,
+			);
+		}
+		if (kind === 'move')
+			await bestEffort(
+				() =>
+					hooks?.onMove?.({
+						eventId,
+						requestId: action.requestId,
+						match: structuredClone(outcome.match),
+						previousMatch: structuredClone(match),
+						playerId: action.userId,
+						move: action.move ?? '',
+						args: structuredClone(action.args ?? []),
+						turnChanged:
+							outcome.match.status === 'active' &&
+							(outcome.match.turn.number !== match.turn.number ||
+								outcome.match.turn.currentPlayerId !==
+									match.turn.currentPlayerId),
+						nextPlayerId: outcome.match.turn.currentPlayerId,
+						notifications: structuredClone(notifications),
+						...(timedOut ? { timedOut } : {}),
+					}),
+				{ ...context, operation: 'hook.onMove' },
+				onError,
+			);
+		if (outcome.match.status === 'finished' && match.status !== 'finished')
+			await bestEffort(
+				() =>
+					hooks?.onMatchEnd?.({
+						eventId,
+						requestId: action.requestId,
+						match: structuredClone(outcome.match),
+						previousMatch: structuredClone(match),
+						playerId: action.userId,
+						action: kind,
+						...(timedOut ? { timedOut } : {}),
+					}),
+				{ ...context, operation: 'hook.onMatchEnd' },
+				onError,
+			);
+		return views;
+	};
+
+	/**
+	 * Act for every player an overdue match is waiting on, one version each.
+	 * Returns `true` when it changed the match.
+	 */
+	const settleOverdue = async (matchId: string): Promise<boolean> => {
+		let changed = false;
+		// Ends once the clock restarts: each step leaves one fewer player on the old one.
+		while (
+			await retryOnConflict(
+				async () => {
+					const match = await storage.get<Match>('matches', matchId);
+					if (!match || !isOverdue(match)) return false;
+					const game = requireGame(match.game);
+					const outcome = applyTimeout(game, match);
+					if (!outcome) return false;
+					if (!outcome.ok)
+						throw new BameError({
+							code: outcome.code ?? 'MOVE_DENIED',
+							message: `turnTimeout action was rejected: ${outcome.error}`,
+							params: outcome.params,
+						});
+					// The action that was just recorded says who it was for and what they did.
+					const record = outcome.match.history[match.history.length];
+					await commit(game, match, outcome, {
+						kind: record.kind ?? 'move',
+						userId: record.playerId,
+						move: record.move,
+						args: record.args,
+						timedOut: true,
+					});
+					return true;
+				},
+				() => false,
+			)
+		)
+			changed = true;
+		return changed;
+	};
+
+	/** Read a match, first acting for anyone whose time has run out. */
+	const loadCurrent = async (matchId: string): Promise<Match | null> => {
+		const match = await storage.get<Match>('matches', matchId);
+		if (!match || !isOverdue(match)) return match;
+		await bestEffort(
+			() => settleOverdue(matchId),
+			{ matchId, operation: 'match.timeout' },
+			onError,
+		);
+		return storage.get<Match>('matches', matchId);
+	};
+
 	const act = async <TView>(
 		kind: 'move' | 'undo' | 'forfeit',
 		input: MatchActionInput & { move?: string; args?: unknown[] },
@@ -174,7 +392,7 @@ export const createMatchesService = (
 			: '';
 		return retryOnConflict(
 			async (): Promise<MoveResult<TView>> => {
-				const match = await storage.get<Match>('matches', input.matchId);
+				const match = await loadCurrent(input.matchId);
 				if (!match)
 					return { ok: false, error: 'Match not found', code: 'NOT_FOUND' };
 				if (!isMatchPlayer(match, input.userId))
@@ -206,7 +424,7 @@ export const createMatchesService = (
 				}
 				if (
 					input.expectedVersion !== undefined &&
-					input.expectedVersion !== match.version
+					isStale(kind, match, input.userId, input.expectedVersion)
 				)
 					return {
 						ok: false,
@@ -237,116 +455,7 @@ export const createMatchesService = (
 							digest,
 						},
 					].slice(-64);
-				const eventId = JSON.stringify([match.id, outcome.match.version, kind]);
-				const notifications = outcome.notifications.map((n, i) => ({
-					...n,
-					id: JSON.stringify([eventId, i]),
-				}));
-				if (kind === 'move' && outcome.match.status === 'active') {
-					const before = new Set(awaitingPlayers(match.turn));
-					const notified = new Set(notifications.flatMap((n) => n.toPlayerIds));
-					const recipients = awaitingPlayers(outcome.match.turn).filter(
-						(id) => id !== input.userId && !before.has(id) && !notified.has(id),
-					);
-					if (recipients.length)
-						notifications.push({
-							id: JSON.stringify([eventId, 'turn']),
-							matchId: match.id,
-							game: match.game,
-							fromPlayerId: input.userId,
-							toPlayerIds: recipients,
-							type: 'your_turn',
-							message: `Action required from you in ${match.game}!`,
-							timestamp: outcome.match.updatedAt,
-						});
-				}
-				assertJson(notifications, 'notifications');
-				// Projection is checked before commit so a broken game view cannot produce an ambiguous success.
-				const views = outcome.match.players.map((player) => ({
-					player,
-					view: viewFor(game, outcome.match, player.id),
-				}));
-				for (const { view } of views) assertJson(view, 'view');
-				const resultWrites =
-					outcome.match.status === 'finished'
-						? await prepareResultWrites(storage, outcome.match)
-						: { operations: [], profiles: [] };
-				const operations: StorageOperation[] = [
-					{
-						type: 'update',
-						collection: 'matches',
-						doc: outcome.match,
-						expectedVersion: match.version,
-					},
-					...resultWrites.operations,
-				];
-				await storage.commit(operations);
-				const context = { matchId: match.id, eventId };
-				for (const profile of resultWrites.profiles)
-					await bestEffort(
-						() => realtime.publish(profileChannel(profile.id), profile),
-						{ ...context, operation: 'profile.publish' },
-						onError,
-					);
-				for (const { player, view } of views)
-					await bestEffort(
-						() =>
-							realtime.publish(matchPlayerChannel(match.id, player.id), {
-								version: outcome.match.version,
-								view,
-							}),
-						{ ...context, operation: 'match.publish' },
-						onError,
-					);
-				for (const notification of notifications) {
-					for (const id of notification.toPlayerIds)
-						await bestEffort(
-							() => realtime.publish(userNotificationChannel(id), notification),
-							{ ...context, operation: 'notification.publish' },
-							onError,
-						);
-					await bestEffort(
-						() => hooks?.onNotify?.(structuredClone(notification)),
-						{ ...context, operation: 'hook.onNotify' },
-						onError,
-					);
-				}
-				if (kind === 'move')
-					await bestEffort(
-						() =>
-							hooks?.onMove?.({
-								eventId,
-								requestId: input.requestId,
-								match: structuredClone(outcome.match),
-								previousMatch: structuredClone(match),
-								playerId: input.userId,
-								move: input.move ?? '',
-								args: structuredClone(input.args ?? []),
-								turnChanged:
-									outcome.match.status === 'active' &&
-									(outcome.match.turn.number !== match.turn.number ||
-										outcome.match.turn.currentPlayerId !==
-											match.turn.currentPlayerId),
-								nextPlayerId: outcome.match.turn.currentPlayerId,
-								notifications: structuredClone(notifications),
-							}),
-						{ ...context, operation: 'hook.onMove' },
-						onError,
-					);
-				if (outcome.match.status === 'finished' && match.status !== 'finished')
-					await bestEffort(
-						() =>
-							hooks?.onMatchEnd?.({
-								eventId,
-								requestId: input.requestId,
-								match: structuredClone(outcome.match),
-								previousMatch: structuredClone(match),
-								playerId: input.userId,
-								action: kind,
-							}),
-						{ ...context, operation: 'hook.onMatchEnd' },
-						onError,
-					);
+				const views = await commit(game, match, outcome, { ...input, kind });
 				return {
 					ok: true,
 					view: views.find((v) => v.player.id === input.userId)
@@ -367,7 +476,7 @@ export const createMatchesService = (
 			matchId: string,
 			userId: string | null = null,
 		): Promise<MatchView<TView> | null> {
-			const match = await storage.get<Match>('matches', matchId);
+			const match = await loadCurrent(matchId);
 			if (!match) return null;
 
 			const game = requireGame(match.game);
@@ -412,6 +521,25 @@ export const createMatchesService = (
 		},
 		forfeit<TView = unknown>(input: MatchActionInput) {
 			return act<TView>('forfeit', input);
+		},
+		/**
+		 * Act for the absent players of every match past its deadline (see
+		 * `turnTimeout`) and return how many matches changed. Reading or acting on
+		 * a match already does this for that match; call this on a schedule (a cron
+		 * job or `setInterval`) so matches nobody has open also move on.
+		 */
+		async expireDue(): Promise<number> {
+			const active = await storage.find<Match>('matches', { status: 'active' });
+			let changed = 0;
+			for (const { id } of active.filter((match) => isOverdue(match)))
+				await bestEffort(
+					async () => {
+						if (await settleOverdue(id)) changed += 1;
+					},
+					{ matchId: id, operation: 'match.timeout' },
+					onError,
+				);
+			return changed;
 		},
 		subscribe<TView = unknown>(
 			matchId: string,

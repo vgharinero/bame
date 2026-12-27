@@ -1,5 +1,6 @@
 import { assertJson, jsonClone } from '../store/json.js';
 import { defaultRandomProvider, resolveRandomProvider } from './random.js';
+import { turnDeadline } from './turn-timeout.js';
 import type {
 	Game,
 	GameResult,
@@ -67,7 +68,7 @@ export const restoreMatch = <
 	const status = input.status ?? (input.result ? 'finished' : 'active');
 	const history = jsonClone([...(input.history ?? [])]);
 	const now = input.now ?? Date.now();
-	return {
+	const match: Match<TState, TConfig> = {
 		id: input.id ?? globalThis.crypto.randomUUID(),
 		...(input.lobbyId ? { lobbyId: input.lobbyId } : {}),
 		rulesVersion: game.rulesVersion ?? '1',
@@ -91,4 +92,6 @@ export const restoreMatch = <
 		updatedAt: now,
 		...(status === 'finished' ? { finishedAt: now } : {}),
 	};
+	const deadline = turnDeadline(game, match, now);
+	return deadline === undefined ? match : { ...match, deadline };
 };

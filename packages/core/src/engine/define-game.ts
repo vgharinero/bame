@@ -2,6 +2,9 @@ import type { ErrorInput } from './errors.js';
 import type { RandomProvider } from './random.js';
 import type {
 	EndIfContext,
+	FirstTurn,
+	FirstTurnContext,
+	ForfeitHandler,
 	Game,
 	GameResult,
 	MatchView,
@@ -10,6 +13,7 @@ import type {
 	PlayerConfig,
 	SetupContext,
 	TurnOptions,
+	TurnTimeout,
 	ViewContext,
 } from './types.js';
 
@@ -66,6 +70,15 @@ export const defineGame = <
 	) => GameResult | undefined;
 	view?: (ctx: ViewContext<NoInfer<TState>, NoInfer<TConfig>>) => TView;
 	turn?: TurnOptions<keyof TMoves & string>;
+	firstTurn?: (
+		ctx: FirstTurnContext<NoInfer<TState>, NoInfer<TConfig>>,
+	) => FirstTurn | undefined;
+	onForfeit?: ForfeitHandler<NoInfer<TState>, NoInfer<TConfig>>;
+	turnTimeout?: TurnTimeout<
+		NoInfer<TState>,
+		keyof TMoves & string,
+		NoInfer<TConfig>
+	>;
 }): Game<TState, TMoves, TConfig, TView> => {
 	if (!spec.name || typeof spec.name !== 'string') {
 		throw new Error('Game name must be a non-empty string');

@@ -90,8 +90,11 @@ export interface BameRuntime {
 			| import('../engine/types.js').Match
 		>;
 	};
-	/** `load`/`getFull` are local dev tooling only (`allowMatchLoad`). */
-	matches: Omit<BameInstance['matches'], 'load' | 'getFull'> &
+	/**
+	 * `load`/`getFull` are local dev tooling only (`allowMatchLoad`);
+	 * `expireDue` is for the server's own schedule.
+	 */
+	matches: Omit<BameInstance['matches'], 'load' | 'getFull' | 'expireDue'> &
 		Partial<Pick<BameInstance['matches'], 'load' | 'getFull'>>;
 	profiles: Pick<
 		BameInstance['profiles'],

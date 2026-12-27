@@ -6,6 +6,7 @@ import {
 	type MatchView,
 	type MoveContext,
 	type SetupContext,
+	startLobbyMatch,
 } from '@bame/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -54,6 +55,21 @@ const counterGame = defineGame({
 	},
 	endIf: ({ state, player }) =>
 		state.count >= state.target ? { winner: player.id } : undefined,
+});
+
+const timedGame = defineGame({
+	name: 'vanilla-match-timed',
+	players: 2,
+	setup: () => ({ passes: 0 }),
+	moves: {
+		pass: ({ state }) => {
+			state.passes += 1;
+		},
+	},
+	turnTimeout: {
+		ms: ({ state }) => (state.passes === 0 ? 40 : undefined),
+		action: () => ({ move: 'pass' }),
+	},
 });
 
 function deferred<T>() {
@@ -475,4 +491,35 @@ describe('resolveMatchResult', () => {
 			result: { draw: true },
 		});
 	});
+});
+
+it('moves an unattended match on when its deadline passes', async () => {
+	const bame = createBame({ games: [timedGame] });
+	const store = createLocalMatchStore(bame, timedGame, {
+		userId: 'watcher',
+		players: ['absent', 'watcher'],
+		autoSwitchSeat: false,
+	});
+	await vi.waitFor(() => expect(store.getSnapshot().view).not.toBeNull());
+	expect(store.getSnapshot().view?.deadline).toBeTypeOf('number');
+	await vi.waitFor(() => expect(store.getSnapshot().isMyTurn).toBe(true));
+	expect(store.getSnapshot().state).toEqual({ passes: 1 });
+	expect(store.getSnapshot().view).not.toHaveProperty('deadline');
+	store.destroy();
+});
+
+it('accepts a move made before the first view has loaded', async () => {
+	const bame = createBame({ games: [counterGame] });
+	const started = await startLobbyMatch(bame.lobbies, {
+		game: counterGame.name,
+		players: ['alice', 'bob'],
+		config: undefined,
+	});
+	const store = createMatchStore(bame, counterGame, {
+		userId: 'alice',
+		matchId: started.id,
+	});
+	expect(store.getSnapshot().view).toBeNull();
+	expect(await store.moves.add(1)).toMatchObject({ ok: true });
+	store.destroy();
 });

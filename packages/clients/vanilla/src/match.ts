@@ -15,7 +15,6 @@ import {
 	type MoveCheck,
 	type MoveResult,
 	type MovesOf,
-	omitUndefined,
 	type StateOf,
 	startLobbyMatch,
 	type TurnOptions,
@@ -36,6 +35,12 @@ import {
 } from './internal.js';
 
 const DEFAULT_SLOW_ACTING_MS = 350;
+/** Longest delay `setTimeout` accepts. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+/** Timers can fire slightly before the wall clock reaches the deadline. */
+const DEADLINE_MARGIN_MS = 50;
+const DEADLINE_RETRY_MS = 1000;
+const MAX_DEADLINE_RETRY_MS = 30_000;
 
 export interface MatchStoreSnapshot<TView = unknown> {
 	matchId: string | null;
@@ -132,7 +137,33 @@ export function createMatchStore<
 	let stopPolling: (() => void) | null = null;
 	let fetchController: AbortController | null = null;
 	let slowTimer: ReturnType<typeof setTimeout> | null = null;
+	let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
 	let moveLease = false;
+
+	/**
+	 * Refetch once the match's deadline passes: that read makes the server act
+	 * for the absent players. Retries while this device's clock runs ahead.
+	 */
+	const watchDeadline = (
+		feed: MatchFeed<MatchView<TView>>,
+		retryMs = DEADLINE_RETRY_MS,
+	) => {
+		clearTimeout(deadlineTimer);
+		const deadline = view?.status === 'active' ? view.deadline : undefined;
+		if (deadline === undefined) return;
+		const remaining = deadline - Date.now();
+		const isCurrent = () => activeFeed === feed && view?.deadline === deadline;
+		deadlineTimer = setTimeout(
+			async () => {
+				if (remaining <= MAX_TIMER_MS) await feed.refetch().catch(() => {});
+				if (isCurrent())
+					watchDeadline(feed, Math.min(retryMs * 2, MAX_DEADLINE_RETRY_MS));
+			},
+			remaining > 0
+				? Math.min(remaining + DEADLINE_MARGIN_MS, MAX_TIMER_MS)
+				: retryMs,
+		);
+	};
 
 	const clearSlowTimer = () => {
 		if (slowTimer) {
@@ -182,6 +213,7 @@ export function createMatchStore<
 		fetchController?.abort();
 		fetchController = null;
 		clearSlowTimer();
+		clearTimeout(deadlineTimer);
 		moveLease = false;
 		activeFeed = null;
 	};
@@ -222,6 +254,7 @@ export function createMatchStore<
 				if (!isCurrent()) return;
 				view = next;
 				loading = false;
+				watchDeadline(feed);
 				emitter.emit();
 			},
 		});
@@ -413,7 +446,10 @@ export function createMatchStore<
 								matchId,
 								move: prop,
 								args,
-								...omitUndefined({ expectedVersion, requestId: randomUuid() }),
+								// The two go together; before the first view loads there is no version yet.
+								...(expectedVersion === undefined
+									? {}
+									: { expectedVersion, requestId: randomUuid() }),
 							}),
 						`Move "${prop}" failed`,
 					);

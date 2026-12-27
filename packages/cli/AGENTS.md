@@ -19,7 +19,11 @@ Follow every rule in this file strictly so the game compiles and runs with **zer
    - **By default**, every valid move by the active player advances the turn clockwise to the next player.
    - **Multi-step turns / phases (Risk, Catan, Singleplayer):** Call `keepTurn()` (or `return keepTurn()`) inside moves that should **not** pass the turn to the next player.
    - **Custom turn order (Catan snake draft, UNO Reverse/Skip):** Call `endTurn(nextPlayerId)` (or `return endTurn(nextPlayerId)`) to jump directly to a specific player.
-   - **Simultaneous or Out-of-Turn Moves (Catan market trade responses, robber discards on a 7, Rock-Paper-Scissors, 7 Wonders):** Configure `turn: { allowOutOfTurn: true }` (all moves allowed by any player) or `turn: { allowOutOfTurn: ['acceptTrade', 'discardCards'] }` (specific moves allowed by non-active players during another player's turn).
+   - **Simultaneous answers (robber discards on a 7, votes, Rock-Paper-Scissors, 7 Wonders):** Call `waitFor('all')` or `waitFor(ids)`, then `waitFor(remainingIds)` after each answer and `waitFor(null)` after the last. Answers that arrive together never conflict. If an answer changes what the others are deciding, call `waitFor(ids, { newQuestion: true })`. To open the match this way, use `firstTurn: () => ({ waitFor: 'all' })`.
+   - **Out-of-Turn Moves (Catan market trade responses):** Configure `turn: { allowOutOfTurn: ['acceptTrade', 'declineTrade'] }` (specific moves allowed by non-active players during another player's turn) or `allowOutOfTurn: true` (every move, by any player). Moves sent at the same instant conflict and one must be retried, so prefer `waitFor` when several players answer.
+   - **Who starts:** The first seat (the lobby host) by default. Set `firstTurn: ({ state, players, config, random }) => ({ playerId })` to choose.
+   - **Leaving with 3+ players:** Define `onForfeit: ({ state, player }) => { ... }` to return the leaver's cards and let the others play on; without it a forfeit ends the match with no winner. Rules that count players must then skip `turn.eliminated`.
+   - **Absent players:** Set `turnTimeout: { ms: 60_000, action: ({ state, player }) => ({ move: 'pass' }) }` (or return `'forfeit'`). The server plays it; show the countdown from `view.deadline`, and test it with `simulate(...).expire()`.
 4. **Never `throw new Error()` for illegal player moves.** Return `invalid('Clear message explaining why the move is illegal')` (or `ctx.invalid(...)`). Returning `invalid(...)` leaves state and turn unchanged and surfaces the message in `result.error` / `useMatch().error`.
 5. **State Mutation:** Inside a move function, you may either **mutate `state` in place** (the engine clones state before running your move) and return `void` / `keepTurn()` / `endTurn()`, **or** return a new state object.
 6. **Always verify complex games headlessly with `simulate()`** from `@bame/core/testing` before wiring the UI.
@@ -51,7 +55,7 @@ import {
 - **`SetupContext<TConfig = unknown>`**:
   `{ players: PlayerRef[]; config: TConfig; random: GameRandom }` $\to$ returns `TState`
 - **`MoveContext<TState, TConfig = unknown>`**:
-  `{ state: TState; player: PlayerRef; players: PlayerRef[]; turn: TurnState; config: TConfig; random: GameRandom; keepTurn(): TurnDirective; endTurn(nextPlayerId?: string): TurnDirective; invalid(reason: string): InvalidMove; notify(notification: GameNotificationInput): void }`
+  `{ state: TState; player: PlayerRef; players: PlayerRef[]; turn: TurnState; config: TConfig; random: GameRandom; timedOut?: boolean; waitFor(ids, options?: { newQuestion?: boolean }): void; eliminate(playerId: string): void; keepTurn(): TurnDirective; endTurn(nextPlayerId?: string): TurnDirective; invalid(reason: string): InvalidMove; notify(notification: GameNotificationInput): void }`
 - **`ViewContext<TState, TConfig = unknown>`**:
   `{ state: TState; playerId: string | null; players: PlayerRef[]; turn: TurnState; config: TConfig }` $\to$ returns `TView`
 - **`EndIfContext<TState, TConfig = unknown>`**:
@@ -460,6 +464,8 @@ export default function OnlinePage() {
 ### C. Long-Running Async Matches, Interrupts (`waitFor`), Notifications & Auth
 - **Pause a turn to wait on specific non-active players (e.g. Catan Robber discard or reaction cards):**
   Call `ctx.waitFor(['bob', 'charlie'])` (or `'opponents'` / `'all'`) inside a move, and call `ctx.waitFor(null)` once all responses are complete. Any player in `turn.waitingFor` is automatically permitted to act and `useMatch().isWaitingForMe` becomes `true`.
+- **Enforce time limits when nobody has the match open:**
+  Games with a `turnTimeout` settle overdue matches whenever someone reads or acts on them. On the server, also call `await bame.matches.expireDue()` from a cron job or `setInterval`.
 - **List active matches for a returning player:**
   `const matches = await bame.matches.list({ userId: 'alice', waitingForUserId: 'alice', status: 'active' });` (or `useMatchesList({ status: 'active' })` in React).
 - **Subscribe to real-time in-game & native browser notifications:**

@@ -40,6 +40,6 @@ pnpm dev
 
 ## Code Structure
 
-- **[`src/game.ts`](./src/game.ts)** — Pure game definition (`setup`, `choose`, `view`, `endIf`, with `turn: { allowOutOfTurn: true }` so either player can lock in first). `view` returns `myChoice` and `chosenPlayerIds` so a player never sees their opponent's choice until the round resolves.
+- **[`src/game.ts`](./src/game.ts)** — Pure game definition (`setup`, `choose`, `view`, `endIf`, with `waitFor('all')` each round so both players can lock in at the same time). `view` returns `myChoice` and `chosenPlayerIds` so a player never sees their opponent's choice until the round resolves.
 - **[`src/app/api/bame/route.ts`](./src/app/api/bame/route.ts)** — Authoritative Next.js API route exposing `export const { GET, POST } = createBameHandler(serverBame)`.
 - **[`src/app/page.tsx`](./src/app/page.tsx)** — Multi-tab React client using `createBameClient({ url: '/api/bame' })`, `<BameProvider persist="session">`, `useLobby`, `useMatch`, `useMatchesList` (to resume active matches after refreshing), `useNotifications` (with browser notifications & tab title badges), and `useProfile`.

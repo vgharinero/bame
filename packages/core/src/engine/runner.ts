@@ -7,20 +7,28 @@ import {
 	isInvalidMove,
 	isTurnDirective,
 } from './invalid.js';
-import { defaultRandomProvider, resolveRandomProvider } from './random.js';
-import { isTurnAllowed } from './turn.js';
+import {
+	defaultRandomProvider,
+	type RandomProvider,
+	resolveRandomProvider,
+} from './random.js';
+import { awaitingPlayers, isTurnAllowed } from './turn.js';
+import { nextTimeout, turnDeadline } from './turn-timeout.js';
 import type {
+	FirstTurn,
 	Game,
 	GameNotification,
 	GameNotificationInput,
 	Match,
 	MatchView,
 	MoveArgs,
+	MoveContext,
 	MoveMap,
 	MoveRecord,
 	PlayerRef,
 	TurnOptions,
 	TurnState,
+	WaitForOptions,
 } from './types.js';
 
 export interface CreateMatchOptions<TConfig = undefined> {
@@ -41,6 +49,11 @@ export type ApplyMoveOutcome<TState = unknown, TConfig = unknown> =
 			notifications: GameNotification[];
 	  }
 	| ErrorResult;
+
+export interface ActionOptions {
+	/** The server is acting because the player ran out of time. */
+	timedOut?: boolean;
+}
 
 const generateId = (): string => globalThis.crypto.randomUUID();
 
@@ -104,14 +117,17 @@ export const createMatch = <
 		}),
 	);
 
-	const turn: TurnState = {
-		number: 1,
-		currentPlayerId: players[0].id,
-		currentPlayerIndex: 0,
-		movesMade: 0,
-	};
+	const turn = openingTurn(
+		players,
+		game.firstTurn?.({
+			state: structuredClone(initialState),
+			players: structuredClone(players),
+			config: structuredClone(config),
+			random,
+		}),
+	);
 
-	return {
+	const match: Match<TState, TConfig> = {
 		id,
 		rulesVersion: game.rulesVersion ?? '1',
 		randomProviderId: provider.id,
@@ -128,7 +144,52 @@ export const createMatch = <
 		createdAt: now,
 		updatedAt: now,
 	};
+	return {
+		...match,
+		...omitUndefined({
+			deadline: turnDeadline(game, match, now),
+			waitingSince: askedAt(turn.waitingFor, match.version),
+		}),
+	};
 };
+
+/** The turn a match opens with, from the game's `firstTurn` choice. */
+function openingTurn(
+	players: readonly PlayerRef[],
+	first: FirstTurn | undefined,
+): TurnState {
+	const seatOf = (playerId: string) => {
+		const index = players.findIndex((p) => p.id === playerId);
+		if (index < 0)
+			throw new Error(`firstTurn chose unknown player "${playerId}"`);
+		return index;
+	};
+	const index = first?.playerId === undefined ? 0 : seatOf(first.playerId);
+	const target = first?.waitFor;
+	const waitingFor =
+		target === 'all'
+			? players.map((p) => p.id)
+			: typeof target === 'string'
+				? [target]
+				: [...(target ?? [])];
+	waitingFor.forEach(seatOf);
+	return {
+		number: 1,
+		currentPlayerId: players[index].id,
+		currentPlayerIndex: index,
+		movesMade: 0,
+		...(waitingFor.length > 0 ? { waitingFor } : {}),
+	};
+}
+
+/** Every awaited player was asked at `version`. */
+const askedAt = (
+	waitingFor: readonly string[] | undefined,
+	version: number,
+): Record<string, number> | undefined =>
+	waitingFor?.length
+		? Object.fromEntries(waitingFor.map((id) => [id, version]))
+		: undefined;
 
 const ELIMINATED: ErrorResult = {
 	ok: false,
@@ -177,6 +238,7 @@ export const applyMove = <
 	moveName: K,
 	args: MoveArgs<TMoves[K]>,
 	now: number = Date.now(),
+	{ timedOut = false }: ActionOptions = {},
 ): ApplyMoveOutcome<TState, TConfig> => {
 	const actor = checkActor(match, userId);
 	if (!actor.ok) return actor;
@@ -223,13 +285,56 @@ export const applyMove = <
 	const argsError = game.validateArgs?.(moveName, args);
 	if (argsError) return errorResult(argsError);
 
-	const workingState = structuredClone(match.state);
 	const clonedArgs = structuredClone(args);
+	return runStep(game, match, {
+		player,
+		run: (ctx) => handler(ctx, ...clonedArgs),
+		record: {
+			turn: match.turn.number,
+			playerId: userId,
+			move: moveName,
+			args: clonedArgs,
+			timestamp: now,
+			...(timedOut ? { timedOut } : {}),
+		},
+		provider,
+		// Free moves and out-of-turn moves do not consume one of the turn owner's moves.
+		countsAsTurnMove: !isOutOfTurn && !isFreeMove,
+		answersQuestion:
+			!isFreeMove && Boolean(match.turn.waitingFor?.includes(userId)),
+	});
+};
+
+interface Step<TState, TConfig> {
+	player: PlayerRef;
+	run: (ctx: MoveContext<TState, TConfig>) => unknown;
+	record: MoveRecord;
+	provider: RandomProvider;
+	/** Consumes one of the turn owner's `movesPerTurn`. */
+	countsAsTurnMove: boolean;
+	/** The other awaited players are still deciding the same thing afterwards, unless re-asked. */
+	answersQuestion: boolean;
+}
+
+/** Run a move or forfeit handler and build the next match from its effects. */
+const runStep = <
+	TState,
+	TMoves extends MoveMap<TState>,
+	TConfig = undefined,
+	TView = TState,
+>(
+	game: Game<TState, TMoves, TConfig, TView>,
+	match: Match<TState, TConfig>,
+	step: Step<TState, TConfig>,
+): ApplyMoveOutcome<TState, TConfig> => {
+	const { player, record, provider, countsAsTurnMove } = step;
+	const userId = player.id;
+	const now = record.timestamp;
+	const leaving = record.kind === 'forfeit';
+	const workingState = structuredClone(match.state);
 	const random = provider.create(match.seed, match.rngState);
 
 	const movesPerTurn = game.turn?.movesPerTurn ?? 1;
-	// Free moves and out-of-turn moves do not consume one of the turn owner's moves.
-	const countsAsTurnMove = !isOutOfTurn && !isFreeMove;
 	const nextMovesMade = countsAsTurnMove
 		? match.turn.movesMade + 1
 		: match.turn.movesMade;
@@ -238,22 +343,29 @@ export const applyMove = <
 	// or a forced discard), keep the turn on the current turn owner by default.
 	let shouldEndTurn = countsAsTurnMove ? nextMovesMade >= movesPerTurn : false;
 	let explicitNextPlayerId: string | undefined;
-	let nextWaitingFor: string[] | undefined = match.turn.waitingFor
-		? [...match.turn.waitingFor]
-		: undefined;
-	const nextEliminated: string[] = match.turn.eliminated
-		? [...match.turn.eliminated]
-		: [];
+	const previousWaitingFor = match.turn.waitingFor ?? [];
+	const stillAwaited = previousWaitingFor.filter(
+		(id) => !leaving || id !== userId,
+	);
+	let nextWaitingFor: string[] | undefined =
+		stillAwaited.length > 0 ? stillAwaited : undefined;
+	let asked = false;
+	let newQuestion = false;
+	const nextEliminated: string[] = [
+		...(match.turn.eliminated ?? []),
+		...(leaving ? [userId] : []),
+	];
 	let invalidEliminatedPlayerId: string | undefined;
 	const pendingNotifications: GameNotification[] = [];
 
-	const ctx = {
+	const ctx: MoveContext<TState, TConfig> = {
 		state: workingState,
 		player: { ...player },
 		players: structuredClone(match.players),
 		turn: structuredClone(match.turn),
 		config: structuredClone(match.config),
 		random,
+		...(record.timedOut ? { timedOut: true } : {}),
 		endTurn: (nextPlayerId?: string) => {
 			shouldEndTurn = true;
 			explicitNextPlayerId = nextPlayerId;
@@ -264,7 +376,7 @@ export const applyMove = <
 			explicitNextPlayerId = undefined;
 			return createKeepTurnDirective();
 		},
-		invalid: (reason: string) => createInvalidMove(reason),
+		invalid: (reason) => createInvalidMove(reason),
 		notify: <TData = unknown>(input: GameNotificationInput<TData>) => {
 			let recipients: string[];
 			if (input.to === 'all') {
@@ -294,7 +406,10 @@ export const applyMove = <
 		},
 		waitFor: (
 			target: string | readonly string[] | 'opponents' | 'all' | null,
+			options: WaitForOptions = {},
 		) => {
+			asked = true;
+			newQuestion = options.newQuestion ?? false;
 			if (target === null) {
 				nextWaitingFor = undefined;
 				return;
@@ -335,7 +450,7 @@ export const applyMove = <
 		},
 	};
 
-	const returned = handler(ctx, ...clonedArgs);
+	const returned = step.run(ctx);
 
 	if (isInvalidMove(returned)) {
 		return {
@@ -472,27 +587,52 @@ export const applyMove = <
 	}
 
 	assertJson(endResult, 'result');
+	const version = match.version + 1;
+	const awaited = nextTurn.waitingFor ?? [];
+	// The rest of the group is still on the same question only if this step was one
+	// of its answers and did not ask again (the actor, someone new, or everyone).
+	const askedAgain =
+		asked &&
+		awaited.length > 0 &&
+		(newQuestion ||
+			!step.answersQuestion ||
+			awaited.includes(userId) ||
+			awaited.some((id) => !previousWaitingFor.includes(id)));
+	const sameQuestion = step.answersQuestion && !askedAgain;
+	// The clock keeps running through a turn or question, and restarts with the next one.
+	const sameClock =
+		nextTurn.number === match.turn.number &&
+		awaited.length > 0 === previousWaitingFor.length > 0 &&
+		!askedAgain &&
+		!(record.timedOut && awaitingPlayers(nextTurn).includes(userId));
 	const nextMatch: Match<TState, TConfig> = {
 		...match,
-		version: match.version + 1,
+		version,
 		status: endResult ? 'finished' : 'active',
 		state: jsonClone(nextState),
 		turn: nextTurn,
 		result: endResult,
 		rngState: random.getCursor(),
-		history: [
-			...match.history,
-			{
-				turn: match.turn.number,
-				playerId: userId,
-				move: moveName,
-				args: clonedArgs,
-				timestamp: now,
-			},
-		],
+		history: [...match.history, record],
+		waitingSince:
+			awaited.length > 0
+				? Object.fromEntries(
+						awaited.map((id) => [
+							id,
+							sameQuestion && id !== userId
+								? (match.waitingSince?.[id] ?? version)
+								: version,
+						]),
+					)
+				: undefined,
 		updatedAt: now,
 		finishedAt: endResult ? now : undefined,
 	};
+	nextMatch.deadline = endResult
+		? undefined
+		: sameClock
+			? match.deadline
+			: turnDeadline(game, nextMatch, now);
 
 	return {
 		ok: true,
@@ -532,6 +672,7 @@ export const viewFor = <
 		state: viewState,
 		turn: structuredClone(match.turn),
 		result: match.result ? structuredClone(match.result) : undefined,
+		...omitUndefined({ deadline: match.deadline }),
 		createdAt: match.createdAt,
 		updatedAt: match.updatedAt,
 		finishedAt: match.finishedAt,
@@ -642,7 +783,7 @@ export const initialMatch = <
 		now: match.createdAt,
 	});
 
-/** Apply one recorded move (player, move, args, timestamp) to `match`. */
+/** Apply one recorded move or forfeit to `match`. */
 export const applyRecord = <
 	TState,
 	TMoves extends MoveMap<TState>,
@@ -653,14 +794,19 @@ export const applyRecord = <
 	match: Match<TState, TConfig>,
 	record: MoveRecord,
 ): ApplyMoveOutcome<TState, TConfig> =>
-	applyMove(
-		game,
-		match,
-		record.playerId,
-		record.move as keyof TMoves & string,
-		record.args as MoveArgs<TMoves[keyof TMoves & string]>,
-		record.timestamp,
-	);
+	record.kind === 'forfeit'
+		? forfeitMatch(game, match, record.playerId, record.timestamp, {
+				timedOut: record.timedOut,
+			})
+		: applyMove(
+				game,
+				match,
+				record.playerId,
+				record.move as keyof TMoves & string,
+				record.args as MoveArgs<TMoves[keyof TMoves & string]>,
+				record.timestamp,
+				{ timedOut: record.timedOut },
+			);
 
 /** Apply `records` in order from `start`; throws on the first move that no longer applies. */
 export const applyRecords = <
@@ -741,17 +887,22 @@ export const undoMove = <
 		return { ok: false, error: 'No moves to undo', code: 'NOTHING_TO_UNDO' };
 	}
 
-	if (match.history.at(-1)?.playerId !== userId)
+	const last = match.history.at(-1);
+	// Leaving, or running out of time, is final.
+	if (last?.playerId !== userId || last.kind || last.timedOut)
 		return {
 			ok: false,
 			error: 'Only the last mover may undo',
 			code: 'UNDO_FORBIDDEN',
 		};
 	const replayed = replayMatch(game, match, match.history.length - 1);
+	const version = match.version + 1;
 	const nextMatch: Match<TState, TConfig> = {
 		...replayed,
 		receipts: match.receipts,
-		version: match.version + 1,
+		version,
+		deadline: turnDeadline(game, replayed, now),
+		waitingSince: askedAt(replayed.turn.waitingFor, version),
 		updatedAt: now,
 	};
 
@@ -764,7 +915,9 @@ export const undoMove = <
 
 /**
  * Forfeit / resign a match on behalf of `userId`.
- * If exactly 1 opponent remains, that opponent wins; otherwise the match finishes with `{ winner: null, reason }`.
+ * If exactly 1 opponent remains, that opponent wins. With more, the match goes
+ * on without `userId` when the game defines `onForfeit`, and otherwise
+ * finishes with `{ winner: null, reason }`.
  */
 export const forfeitMatch = <
 	TState,
@@ -772,18 +925,66 @@ export const forfeitMatch = <
 	TConfig = undefined,
 	TView = TState,
 >(
-	_game: Game<TState, TMoves, TConfig, TView>,
+	game: Game<TState, TMoves, TConfig, TView>,
 	match: Match<TState, TConfig>,
 	userId: string,
 	now: number = Date.now(),
+	{ timedOut = false }: ActionOptions = {},
 ): ApplyMoveOutcome<TState, TConfig> => {
 	const actor = checkActor(match, userId);
 	if (!actor.ok) return actor;
 	const eliminated = match.turn.eliminated ?? [];
+	const record: MoveRecord = {
+		turn: match.turn.number,
+		playerId: userId,
+		move: 'forfeit',
+		args: [],
+		timestamp: now,
+		kind: 'forfeit',
+		...(timedOut ? { timedOut } : {}),
+	};
 
 	const remainingOpponents = match.players.filter(
 		(p) => p.id !== userId && !eliminated.includes(p.id),
 	);
+	const notifications: GameNotification[] =
+		remainingOpponents.length > 0
+			? [
+					{
+						id: generateId(),
+						matchId: match.id,
+						game: match.game,
+						fromPlayerId: userId,
+						toPlayerIds: remainingOpponents.map((p) => p.id),
+						type: 'forfeit',
+						message: `${userId} forfeited the match`,
+						timestamp: now,
+					},
+				]
+			: [];
+
+	const { onForfeit } = game;
+	const provider = resolveRandomProvider(game, match.randomProviderId);
+	// A match recorded under other rules cannot be played on, so it ends below.
+	const playable =
+		provider && match.rulesVersion === (game.rulesVersion ?? '1');
+	if (onForfeit && playable && remainingOpponents.length > 1) {
+		const outcome = runStep(game, match, {
+			player: actor.player,
+			run: onForfeit,
+			record,
+			provider,
+			countsAsTurnMove: false,
+			answersQuestion: true,
+		});
+		return outcome.ok
+			? {
+					...outcome,
+					notifications: [...notifications, ...outcome.notifications],
+				}
+			: outcome;
+	}
+
 	const reason = `${userId} forfeited`;
 	const rankings =
 		eliminated.length > 0
@@ -811,31 +1012,48 @@ export const forfeitMatch = <
 		version: match.version + 1,
 		status: 'finished',
 		result,
+		history: [...match.history, record],
+		deadline: undefined,
+		waitingSince: undefined,
 		updatedAt: now,
 		finishedAt: now,
 	};
-
-	const notifications: GameNotification[] =
-		remainingOpponents.length > 0
-			? [
-					{
-						id: generateId(),
-						matchId: match.id,
-						game: match.game,
-						fromPlayerId: userId,
-						toPlayerIds: remainingOpponents.map((p) => p.id),
-						type: 'forfeit',
-						message: `${userId} forfeited the match`,
-						timestamp: now,
-					},
-				]
-			: [];
 
 	return {
 		ok: true,
 		match: nextMatch,
 		notifications,
 	};
+};
+
+/**
+ * Act for the next player an overdue match is waiting on (see `turnTimeout`),
+ * or return `undefined` when the game has nothing to do.
+ */
+export const applyTimeout = <
+	TState,
+	TMoves extends MoveMap<TState>,
+	TConfig = undefined,
+	TView = TState,
+>(
+	game: Game<TState, TMoves, TConfig, TView>,
+	match: Match<TState, TConfig>,
+	now: number = Date.now(),
+): ApplyMoveOutcome<TState, TConfig> | undefined => {
+	const timeout = nextTimeout(game, match);
+	if (!timeout) return undefined;
+	const { playerId, action } = timeout;
+	return action === 'forfeit'
+		? forfeitMatch(game, match, playerId, now, { timedOut: true })
+		: applyMove(
+				game,
+				match,
+				playerId,
+				action.move,
+				[...(action.args ?? [])] as MoveArgs<TMoves[keyof TMoves & string]>,
+				now,
+				{ timedOut: true },
+			);
 };
 
 function nextActivePlayerIndex(

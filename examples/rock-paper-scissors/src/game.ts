@@ -45,7 +45,7 @@ function setup({ players }: SetupContext): RpsState {
 }
 
 function choose(
-	{ state, player, players }: MoveContext<RpsState>,
+	{ state, player, players, waitFor }: MoveContext<RpsState>,
 	choice: RpsChoice,
 ) {
 	if (!['rock', 'paper', 'scissors'].includes(choice)) {
@@ -57,8 +57,11 @@ function choose(
 
 	state.currentChoices[player.id] = choice;
 
-	// Once both players have chosen, resolve the round
-	if (Object.keys(state.currentChoices).length === players.length) {
+	const undecided = players.filter((p) => !state.currentChoices[p.id]);
+	if (undecided.length > 0) {
+		waitFor(undecided.map((p) => p.id));
+	} else {
+		// Both players have chosen: resolve the round and ask for the next one
 		const [p1, p2] = players;
 		const c1 = state.currentChoices[p1.id];
 		const c2 = state.currentChoices[p2.id];
@@ -76,6 +79,7 @@ function choose(
 		};
 		state.round += 1;
 		state.currentChoices = {};
+		waitFor('all');
 	}
 }
 
@@ -101,8 +105,9 @@ function endIf({ state, players }: EndIfContext<RpsState>) {
 export const rockPaperScissors = defineGame({
 	name: 'rock-paper-scissors',
 	players: 2,
-	turn: { allowOutOfTurn: true },
 	setup,
+	// Both players choose at the same time, from the first round on
+	firstTurn: () => ({ waitFor: 'all' }),
 	moves: { choose },
 	view,
 	endIf,

@@ -63,6 +63,64 @@ export interface SetupContext<TConfig = unknown> {
 	random: GameRandom;
 }
 
+export interface WaitForOptions {
+	/** Reject answers sent before this move, and restart the turn timeout. */
+	newQuestion?: boolean;
+}
+
+/** Who opens the match (see `GameSpec.firstTurn`). */
+export interface FirstTurn {
+	/** Player who takes the first turn (default: the first seat). */
+	playerId?: string;
+	/** Open the match waiting on these players, e.g. `'all'` for a simultaneous first choice. */
+	waitFor?: string | readonly string[] | 'all';
+}
+
+export interface FirstTurnContext<TState, TConfig = unknown>
+	extends SetupContext<TConfig> {
+	/** The state `setup` returned. */
+	state: TState;
+}
+
+export interface TurnTimeoutContext<TState, TConfig = unknown> {
+	state: TState;
+	players: PlayerRef[];
+	turn: TurnState;
+	config: TConfig;
+}
+
+/** What happens to a player who ran out of time: a move played for them, or a forfeit. */
+export type TimeoutAction<TMoveNames extends string = string> =
+	| { move: TMoveNames; args?: readonly unknown[] }
+	| 'forfeit';
+
+export interface TurnTimeout<
+	TState,
+	TMoveNames extends string = string,
+	TConfig = unknown,
+> {
+	/**
+	 * Time allowed for each turn and for each `waitFor` question, in
+	 * milliseconds. Return `undefined` for no limit (e.g. from a lobby setting).
+	 */
+	ms:
+		| number
+		| ((ctx: TurnTimeoutContext<TState, TConfig>) => number | undefined);
+	/**
+	 * Chosen by the server for each player the match is still waiting on when
+	 * time runs out. The move goes through the normal rules and history.
+	 */
+	action: (
+		ctx: TurnTimeoutContext<TState, TConfig> & { player: PlayerRef },
+	) => TimeoutAction<TMoveNames>;
+}
+
+/** Adjusts the match after a player left it (see `GameSpec.onForfeit`). */
+export type ForfeitHandler<TState, TConfig = unknown> = (
+	ctx: MoveContext<TState, TConfig>,
+	// biome-ignore lint/suspicious/noConfusingVoidType: allow handlers with no return statement
+) => TState | TurnDirective | undefined | void;
+
 export interface MoveContext<TState, TConfig = unknown> {
 	state: TState;
 	player: PlayerRef;
@@ -70,6 +128,8 @@ export interface MoveContext<TState, TConfig = unknown> {
 	turn: TurnState;
 	config: TConfig;
 	random: GameRandom;
+	/** Set when the engine plays this move for a player who ran out of time (`turnTimeout`). */
+	timedOut?: boolean;
 	/**
 	 * Explicitly end the current player's turn and optionally jump to a specific
 	 * `nextPlayerId` (e.g. for snake drafts, reversed or skipped turns, or custom turn order).
@@ -93,9 +153,16 @@ export interface MoveContext<TState, TConfig = unknown> {
 	 * (e.g. waiting for several players to discard, or for an opponent to answer
 	 * a reaction card).
 	 * Pass `null` or `[]` once all responses are complete to resume normal turn flow.
+	 *
+	 * Players who are still being asked the same question may answer at the same
+	 * moment without conflicting. Calling `waitFor` with only the remaining
+	 * players keeps the question open; pass `{ newQuestion: true }` when the
+	 * answer just given changes what the others are deciding, so answers sent
+	 * before they saw it are rejected.
 	 */
 	waitFor(
 		playerIds: string | readonly string[] | 'opponents' | 'all' | null,
+		options?: WaitForOptions,
 	): void;
 	/**
 	 * Mark a player as eliminated from the match (e.g. conquered or
@@ -212,6 +279,17 @@ export interface GameSpec<
 	endIf?: (ctx: EndIfContext<TState, TConfig>) => GameResult | undefined;
 	view?: (ctx: ViewContext<TState, TConfig>) => TView;
 	turn?: TurnOptions<keyof TMoves & string>;
+	/** Choose who starts, right after `setup` (default: the first seat, i.e. the host). */
+	firstTurn?: (ctx: FirstTurnContext<TState, TConfig>) => FirstTurn | undefined;
+	/**
+	 * Lets a match continue when a player forfeits and two or more others
+	 * remain. The leaver is already eliminated and no longer awaited; use this
+	 * to return their cards, resolve what they were blocking, or end the turn.
+	 * Without it, such a forfeit finishes the match with no winner.
+	 */
+	onForfeit?: ForfeitHandler<TState, TConfig>;
+	/** Server-enforced time limit for turns and `waitFor` answers. */
+	turnTimeout?: TurnTimeout<TState, keyof TMoves & string, TConfig>;
 }
 
 export interface NormalizedPlayerBounds {
@@ -273,6 +351,10 @@ export interface MoveRecord {
 	move: string;
 	args: unknown[];
 	timestamp: number;
+	/** Set when the player left the match instead of making a move. */
+	kind?: 'forfeit';
+	/** Set when the server acted because the player ran out of time. */
+	timedOut?: true;
 }
 
 export interface Match<TState = unknown, TConfig = unknown> {
@@ -295,6 +377,13 @@ export interface Match<TState = unknown, TConfig = unknown> {
 	/** Internal initial seed (never exposed in MatchView) */
 	seed: string;
 	history: MoveRecord[];
+	/** When the awaited players run out of time (epoch ms), if the game sets a `turnTimeout`. */
+	deadline?: number;
+	/**
+	 * Internal: for each player in `turn.waitingFor`, the match version since
+	 * which they have been asked the same question.
+	 */
+	waitingSince?: Record<string, number>;
 	createdAt: number;
 	updatedAt: number;
 	finishedAt?: number;
@@ -310,6 +399,8 @@ export interface MatchView<TView = unknown> {
 	state: TView;
 	turn: TurnState;
 	result?: GameResult;
+	/** When the awaited players run out of time (epoch ms), if the game sets a `turnTimeout`. */
+	deadline?: number;
 	createdAt: number;
 	updatedAt: number;
 	finishedAt?: number;
