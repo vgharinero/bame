@@ -6,7 +6,7 @@ import { describe, it } from 'vitest';
 
 /**
  * Checks a real database: `BAME_STORAGE_MODULE` is a module whose default
- * export is a `Storage` (or a promise of one).
+ * export is a `Storage` (or a promise of one). See `packages/integration/README.md`.
  */
 const module = process.env.BAME_STORAGE_MODULE;
 
