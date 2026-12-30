@@ -1,7 +1,9 @@
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 import {
 	createBame,
 	createMatch,
@@ -43,6 +45,29 @@ defineStorageContract({
 });
 
 describe('@bame/storage-sqlite', () => {
+	it('waits for another process that is writing when it opens the file', async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bame-sqlite-'));
+		const file = path.join(dir, 'game.sqlite');
+		const writer = new Worker(
+			`const { DatabaseSync } = require('node:sqlite');
+			const { parentPort, workerData } = require('node:worker_threads');
+			const db = new DatabaseSync(workerData);
+			db.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE; CREATE TABLE other (a)');
+			parentPort.postMessage('writing');
+			setTimeout(() => { db.exec('COMMIT'); db.close(); }, 100);`,
+			{ eval: true, workerData: file },
+		);
+		try {
+			await once(writer, 'message');
+			const storage = sqliteStorage({ file });
+			expect(await storage.find('matches')).toEqual([]);
+			await storage.close();
+			await once(writer, 'exit');
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it('persists documents to disk, reloads across instances, and enforces CAS & atomic batch rollbacks', async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bame-sqlite-'));
 		const file = path.join(dir, 'game.sqlite');

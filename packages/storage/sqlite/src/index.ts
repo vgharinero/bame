@@ -50,6 +50,23 @@ export interface SqliteStorage extends Required<Storage> {
 
 const VALID_TABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+const SQLITE_BUSY = 5;
+
+/** SQLite ignores `busy_timeout` when it switches to WAL, so wait for other connections here. */
+function enableWal(db: SqliteDatabaseLike, timeoutMs: number): void {
+	const end = Date.now() + timeoutMs;
+	for (;;) {
+		try {
+			db.exec('PRAGMA journal_mode = WAL');
+			return;
+		} catch (error) {
+			const { errcode } = error as { errcode?: number };
+			if (errcode !== SQLITE_BUSY || Date.now() >= end) throw error;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+		}
+	}
+}
+
 /**
  * SQLite Storage adapter for Bame with ACID `BEGIN IMMEDIATE` transactions and
  * optimistic concurrency (`expectedVersion`). Uses `node:sqlite` with zero
@@ -83,7 +100,7 @@ export function sqliteStorage(options: SqliteStorageOptions): SqliteStorage {
 		db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
 	}
 	if ((options.wal ?? true) && options.file && options.file !== ':memory:') {
-		db.exec('PRAGMA journal_mode = WAL');
+		enableWal(db, busyTimeoutMs);
 	}
 
 	db.exec(`
