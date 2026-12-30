@@ -472,7 +472,7 @@ export default function OnlinePage() {
 - **Enforce time limits when nobody has the match open:**
   Games with a `turnTimeout` settle overdue matches whenever someone reads or acts on them. On the server, also call `await bame.matches.expireDue()` from a cron job or `setInterval`.
 - **List active matches for a returning player:**
-  `const matches = await bame.matches.list({ userId: 'alice', waitingForUserId: 'alice', status: 'active' });` (or `useMatchesList({ status: 'active' })` in React).
+  `const matches = await bame.matches.list({ userId: 'alice', waitingForUserId: 'alice', status: 'active' });` (or `useMatchesList({ status: 'active' })` in React). Newest first; page with `limit` and `after: lastMatchOfThePreviousPage` (remote clients get 100 at most per call).
 - **Subscribe to real-time in-game & native browser notifications:**
   `useNotifications({ browserNotifications: true, updateDocumentTitle: true })` in `@bame/react` (or `bame.matches.subscribeNotifications('alice', cb)`).
 - **Guest Persistence & Auth Integration (`<BameProvider>` & `createBameHandler`):**

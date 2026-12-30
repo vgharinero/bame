@@ -49,7 +49,12 @@ import {
 	userNotificationChannel,
 } from './index.js';
 import type { MoveResult } from './matches.js';
-import { HttpError, identifier, validateRpc } from './rpc-validation.js';
+import {
+	HttpError,
+	identifier,
+	MAX_LISTED_MATCHES,
+	validateRpc,
+} from './rpc-validation.js';
 import { delay, readSse } from './sse.js';
 import {
 	type AppVersionInfo,
@@ -365,7 +370,11 @@ export const createBameHandler = (
 				const user = await identity(req, filter.userId);
 				if (filter.waitingForUserId && filter.waitingForUserId !== user)
 					fail(403, 'FORBIDDEN', 'Forbidden: another player filter');
-				return bame.matches.list({ ...filter, userId: user as string });
+				return bame.matches.list({
+					...filter,
+					limit: filter.limit ?? MAX_LISTED_MATCHES,
+					userId: user as string,
+				});
 			}
 			const input = action.args[0];
 			const user = await identity(req, input.userId);
@@ -1589,11 +1598,18 @@ const createScopedBameClient = (
 					method: 'get',
 					args: [matchId, userId],
 				}),
-			list: <TView = unknown>(filter: ListMatchesFilter = {}) =>
+			list: <TView = unknown>({ after, ...filter }: ListMatchesFilter = {}) =>
 				rpc<MatchView<TView>[]>({
 					service: 'matches',
 					method: 'list',
-					args: [filter],
+					args: [
+						after
+							? {
+									...filter,
+									after: { id: after.id, updatedAt: after.updatedAt },
+								}
+							: filter,
+					],
 				}),
 			move: <
 				TView = unknown,

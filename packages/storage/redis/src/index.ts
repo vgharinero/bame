@@ -2,11 +2,16 @@ import {
 	type CollectionName,
 	type Doc,
 	jsonClone,
+	type MatchQuery,
+	matchesQuery,
 	matchesWhere,
+	matchIndexEntries,
+	matchQueryKey,
 	type Realtime,
 	type Storage,
 	type StorageOperation,
 	type SubscriptionOptions,
+	scanMatches,
 	type Unsubscribe,
 	VersionConflictError,
 	withDocumentWrites,
@@ -69,28 +74,62 @@ export interface RedisRealtimeOptions {
 	prefix?: string;
 }
 
+export interface RedisStorage extends Required<Storage> {
+	/**
+	 * Index the matches already stored and, from then on, let Redis filter match
+	 * lists; until it has succeeded once, every list reads all matches. Call it
+	 * once when no server runs a version of this package without it. Safe to
+	 * repeat. A database that never held a match does not need it.
+	 * Returns how many matches it indexed.
+	 */
+	indexMatches(): Promise<number>;
+}
+
 /**
  * Lua script that validates every batch operation's `expectedVersion` before
- * applying any writes, preserving atomic optimistic concurrency in Redis.
+ * applying any writes, preserving atomic optimistic concurrency in Redis. The
+ * sorted sets that list matches are kept in step by the same script.
  *
  * KEYS[1..n]           = document keys (`<prefix>:<collection>:<id>`)
  * KEYS[n+1..2n]        = collection index set keys (`<prefix>:idx:<collection>`)
+ * KEYS[2n+1]           = hash of the sorted sets each match is in, by match ID
+ * KEYS[2n+2]           = flag that says every stored match is in its sorted sets
+ * KEYS[2n+3]           = sorted set of all matches
+ * KEYS[2n+4]           = index set key of the matches collection
  * ARGV[1]              = op count `n`
  * ARGV[2]              = TTL seconds (`0` for no expiration)
- * For op i (0-based), base = 3 + i * 5:
- *   ARGV[base]     = type ('create' | 'update' | 'delete')
+ * ARGV[3]              = prefix of match document keys
+ * For op i (0-based), base = 4 + i * 6:
+ *   ARGV[base]     = type ('create' | 'update' | 'delete' | 'index')
  *   ARGV[base + 1] = collection
  *   ARGV[base + 2] = id
  *   ARGV[base + 3] = expectedVersion (stringified number, '0' for create)
- *   ARGV[base + 4] = serialized JSON doc ('' for delete)
+ *   ARGV[base + 4] = serialized JSON doc ('' except for create and update)
+ *   ARGV[base + 5] = JSON array of [sorted set key, score], as strings
+ * 'index' only refreshes the sorted sets of an unchanged document. With a TTL,
+ * every run also clears up after the two oldest matches if they have expired.
  */
 export const REDIS_COMMIT_LUA = `
 local n = tonumber(ARGV[1])
 local ttl = tonumber(ARGV[2])
+local entriesKey = KEYS[2 * n + 1]
+local readyKey = KEYS[2 * n + 2]
+local allKey = KEYS[2 * n + 3]
+local matchIdsKey = KEYS[2 * n + 4]
+
+local function leaveLists(id)
+  local old = redis.call('HGET', entriesKey, id)
+  if old then
+    for _, entry in ipairs(cjson.decode(old)) do
+      redis.call('ZREM', entry[1], id)
+    end
+    redis.call('HDEL', entriesKey, id)
+  end
+end
 
 local expectedMap = {}
 for i = 1, n do
-  local base = 3 + (i - 1) * 5
+  local base = 4 + (i - 1) * 6
   local opType = ARGV[base]
   local col = ARGV[base + 1]
   local id = ARGV[base + 2]
@@ -125,19 +164,36 @@ for i = 1, n do
       return { 'CONFLICT', col, id, tostring(expected), tostring(cur) }
     end
     expectedMap[docKey] = 0
+  elseif cur ~= expected then
+    return { 'CONFLICT', col, id, tostring(expected), tostring(cur) }
   end
 end
 
 for i = 1, n do
-  local base = 3 + (i - 1) * 5
+  local base = 4 + (i - 1) * 6
   local opType = ARGV[base]
   local id = ARGV[base + 2]
   local docKey = KEYS[i]
   local idxKey = KEYS[n + i]
+
+  if ARGV[base + 1] == 'matches' then
+    if opType == 'create' and redis.call('SCARD', idxKey) == 0 then
+      redis.call('SET', readyKey, '1')
+    end
+    leaveLists(id)
+    local entries = ARGV[base + 5]
+    if entries ~= '[]' then
+      for _, entry in ipairs(cjson.decode(entries)) do
+        redis.call('ZADD', entry[1], entry[2], id)
+      end
+      redis.call('HSET', entriesKey, id, entries)
+    end
+  end
+
   if opType == 'delete' then
     redis.call('DEL', docKey)
     redis.call('SREM', idxKey, id)
-  else
+  elseif opType ~= 'index' then
     local payload = ARGV[base + 4]
     if ttl > 0 then
       redis.call('SET', docKey, payload, 'EX', ttl)
@@ -148,7 +204,21 @@ for i = 1, n do
   end
 end
 
+if ttl > 0 then
+  for _, id in ipairs(redis.call('ZRANGE', allKey, 0, 1)) do
+    if redis.call('EXISTS', ARGV[3] .. id) == 0 then
+      leaveLists(id)
+      redis.call('SREM', matchIdsKey, id)
+    end
+  end
+end
+
 return { 'OK' }
+`;
+
+/** Lua script that reads one stretch of a sorted set as [id, score, id, score, ...]. */
+export const REDIS_RANGE_LUA = `
+return redis.call(ARGV[1], KEYS[1], ARGV[2], ARGV[3], 'WITHSCORES', 'LIMIT', 0, ARGV[4])
 `;
 
 async function readMembers(
@@ -177,7 +247,7 @@ async function readMany(
 export function redisStorage(
 	client: RedisClientLike,
 	options: RedisStorageOptions = {},
-): Storage {
+): RedisStorage {
 	const prefix = options.prefix ?? 'bame';
 	const ttl =
 		options.ttlSeconds && options.ttlSeconds > 0
@@ -187,38 +257,61 @@ export function redisStorage(
 		`${prefix}:${collection}:${id}`;
 	const idxKey = (collection: CollectionName) => `${prefix}:idx:${collection}`;
 
-	const commit = async (
-		operations: readonly StorageOperation[],
-	): Promise<void> => {
-		if (operations.length === 0) return;
-		const ops = jsonClone(operations);
-		for (const op of ops) {
-			const id = op.type === 'delete' ? op.id : op.doc.id;
-			if (!id) throw new Error('Document id is required');
-			if (op.type !== 'delete') {
-				if (!Number.isSafeInteger(op.doc.version) || op.doc.version < 1) {
-					throw new Error('Invalid document version');
-				}
-			}
-		}
+	const listKey = (key: string) => `${idxKey('matches')}:${key}`;
+	const readyKey = listKey('ready');
 
-		const docKeys = ops.map((op) =>
-			docKey(op.collection, op.type === 'delete' ? op.id : op.doc.id),
-		);
-		const idxKeys = ops.map((op) => idxKey(op.collection));
-		const argv: Array<string | number> = [ops.length, ttl];
+	type ScriptOperation =
+		| StorageOperation
+		| { type: 'index'; doc: Doc<unknown> };
+
+	/** Run the commit script, which also takes care of the match lists. */
+	const run = async (ops: readonly ScriptOperation[]): Promise<void> => {
+		const docKeys: string[] = [];
+		const idxKeys: string[] = [];
+		const argv: Array<string | number> = [
+			ops.length,
+			ttl,
+			docKey('matches', ''),
+		];
 		for (const op of ops) {
-			const id = op.type === 'delete' ? op.id : op.doc.id;
-			const expectedVersion = op.type === 'create' ? 0 : op.expectedVersion;
-			const serialized = op.type === 'delete' ? '' : JSON.stringify(op.doc);
-			argv.push(op.type, op.collection, id, expectedVersion, serialized);
+			const collection = 'collection' in op ? op.collection : 'matches';
+			const id = 'doc' in op ? op.doc.id : op.id;
+			docKeys.push(docKey(collection, id));
+			idxKeys.push(idxKey(collection));
+			const expectedVersion =
+				op.type === 'create'
+					? 0
+					: op.type === 'index'
+						? op.doc.version
+						: op.expectedVersion;
+			const entries =
+				'doc' in op && collection === 'matches'
+					? matchIndexEntries(op.doc).map(({ key, at }) => [
+							listKey(key),
+							String(at),
+						])
+					: [];
+			argv.push(
+				op.type,
+				collection,
+				id,
+				expectedVersion,
+				op.type === 'create' || op.type === 'update'
+					? JSON.stringify(op.doc)
+					: '',
+				JSON.stringify(entries),
+			);
 		}
 
 		const result = await client.eval(
 			REDIS_COMMIT_LUA,
-			docKeys.length + idxKeys.length,
+			2 * ops.length + 4,
 			...docKeys,
 			...idxKeys,
+			listKey('entries'),
+			readyKey,
+			listKey(matchQueryKey({})),
+			idxKey('matches'),
 			...argv,
 		);
 
@@ -236,8 +329,97 @@ export function redisStorage(
 		}
 	};
 
-	return withDocumentWrites({
+	const commit = async (
+		operations: readonly StorageOperation[],
+	): Promise<void> => {
+		if (operations.length === 0) return;
+		const ops = jsonClone(operations);
+		for (const op of ops) {
+			const id = op.type === 'delete' ? op.id : op.doc.id;
+			if (!id) throw new Error('Document id is required');
+			if (op.type !== 'delete') {
+				if (!Number.isSafeInteger(op.doc.version) || op.doc.version < 1) {
+					throw new Error('Invalid document version');
+				}
+			}
+		}
+		await run(ops);
+	};
+
+	const readDocs = async <T>(
+		collection: CollectionName,
+		ids: readonly string[],
+	): Promise<Array<Doc<T> | null>> =>
+		(
+			await readMany(
+				client,
+				ids.map((id) => docKey(collection, id)),
+			)
+		).map((raw) => (raw ? (JSON.parse(raw) as Doc<T>) : null));
+
+	const find = async <T>(
+		collection: CollectionName,
+		where?: Partial<T>,
+	): Promise<Doc<T>[]> =>
+		(
+			await readDocs<T>(
+				collection,
+				await readMembers(client, idxKey(collection)),
+			)
+		).filter((doc): doc is Doc<T> => doc !== null && matchesWhere(doc, where));
+
+	const findIndexed = async <T>(query: MatchQuery): Promise<Doc<T>[]> => {
+		const { dueBy, limit = Number.POSITIVE_INFINITY } = query;
+		const newestFirst = dueBy === undefined;
+		const found: Doc<T>[] = [];
+		let { after } = query;
+		// How many matches already returned have the same score as the last one.
+		let repeated = after ? 1 : 0;
+		while (found.length < limit) {
+			const wanted = Math.min(limit - found.length, 500);
+			const count = wanted + repeated;
+			const reply = (await client.eval(
+				REDIS_RANGE_LUA,
+				1,
+				listKey(matchQueryKey(query)),
+				newestFirst ? 'ZREVRANGEBYSCORE' : 'ZRANGEBYSCORE',
+				after?.at ?? (newestFirst ? '+inf' : '-inf'),
+				dueBy ?? '-inf',
+				count,
+			)) as string[];
+			const range = Array.from({ length: reply.length / 2 }, (_, i) => ({
+				id: reply[2 * i],
+				at: Number(reply[2 * i + 1]),
+			}));
+			const fresh = range.filter(
+				({ id, at }) =>
+					!after ||
+					at !== after.at ||
+					(newestFirst ? id < after.id : id > after.id),
+			);
+			const next = fresh.slice(0, wanted);
+			// It may have expired or changed since the range was read.
+			for (const doc of await readDocs<T>(
+				'matches',
+				next.map(({ id }) => id),
+			))
+				if (doc && matchesQuery(doc, query)) found.push(doc);
+			if (range.length < count && next.length === fresh.length) break;
+			after = next.at(-1) ?? after;
+			repeated = next.length > 0 ? 1 : 2 * count;
+		}
+		return found;
+	};
+
+	let indexed = false;
+	const isIndexed = async () => {
+		indexed ||= (await client.get(readyKey)) !== null;
+		return indexed;
+	};
+
+	return withDocumentWrites<RedisStorage>({
 		commit,
+		find,
 
 		async get<T>(
 			collection: CollectionName,
@@ -247,24 +429,31 @@ export function redisStorage(
 			return raw ? (JSON.parse(raw) as Doc<T>) : null;
 		},
 
-		async find<T>(
-			collection: CollectionName,
-			where?: Partial<T>,
-		): Promise<Doc<T>[]> {
-			const ids = await readMembers(client, idxKey(collection));
-			if (ids.length === 0) return [];
-			const values = await readMany(
-				client,
-				ids.map((id) => docKey(collection, id)),
-			);
-			const results: Doc<T>[] = [];
-			for (const raw of values) {
-				if (!raw) continue;
-				const doc = JSON.parse(raw) as Doc<T>;
-				if (!matchesWhere(doc, where)) continue;
-				results.push(doc);
+		findMatches: async <T>(query: MatchQuery): Promise<Doc<T>[]> =>
+			(await isIndexed())
+				? findIndexed<T>(query)
+				: scanMatches<T>({ find }, query),
+
+		async indexMatches() {
+			const ids = await readMembers(client, idxKey('matches'));
+			let indexedCount = 0;
+			for (let i = 0; i < ids.length; i += 100) {
+				const docs = await readDocs<unknown>('matches', ids.slice(i, i + 100));
+				await Promise.all(
+					docs.map(async (doc) => {
+						if (!doc) return;
+						try {
+							await run([{ type: 'index', doc }]);
+							indexedCount += 1;
+						} catch (error) {
+							// Whoever has just written it has indexed it too.
+							if (!(error instanceof VersionConflictError)) throw error;
+						}
+					}),
+				);
 			}
-			return results;
+			await client.eval("redis.call('SET', KEYS[1], '1')", 1, readyKey);
+			return indexedCount;
 		},
 	});
 }

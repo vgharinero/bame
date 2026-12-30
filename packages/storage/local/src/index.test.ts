@@ -2,8 +2,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { VersionConflictError } from '@bame/core';
-import { describe, expect, it } from 'vitest';
+import { defineStorageContract } from '@bame/core/testing';
+import { afterAll, describe, expect, it } from 'vitest';
 import { localFileStorage } from './index';
+
+const contractDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bame-contract-'));
+const contractStorage = localFileStorage({
+	file: path.join(contractDir, 'store.json'),
+});
+afterAll(async () => {
+	await contractStorage.close();
+	fs.rmSync(contractDir, { recursive: true, force: true });
+});
+defineStorageContract({ name: 'local file', storage: () => contractStorage });
 
 describe('@bame/storage-local', () => {
 	it('should persist and reload documents across instances with CAS checks', async () => {

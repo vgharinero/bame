@@ -2,15 +2,42 @@ import {
 	type CollectionName,
 	type Doc,
 	jsonClone,
+	type MatchQuery,
 	matchesWhere,
 	type Realtime,
 	type Storage,
 	type StorageOperation,
 	type SubscriptionOptions,
+	scanMatches,
 	type Unsubscribe,
 	VersionConflictError,
 	validateBatch,
 } from '@bame/core';
+
+interface SupabaseRow {
+	id: string;
+	version: number;
+	data: unknown;
+}
+
+/** The part of a `select` query builder that the adapter uses. */
+export interface SupabaseSelectLike
+	extends PromiseLike<{
+		data: SupabaseRow[] | null;
+		error: { message: string; code?: string } | null;
+	}> {
+	eq(column: string, value: unknown): SupabaseSelectLike;
+	gt(column: string, value: unknown): SupabaseSelectLike;
+	lte(column: string, value: unknown): SupabaseSelectLike;
+	contains(column: string, value: string): SupabaseSelectLike;
+	or(filters: string): SupabaseSelectLike;
+	order(column: string, options?: { ascending?: boolean }): SupabaseSelectLike;
+	limit(count: number): SupabaseSelectLike;
+	maybeSingle(): PromiseLike<{
+		data: SupabaseRow | null;
+		error: { message: string; code?: string } | null;
+	}>;
+}
 
 /**
  * Minimal structural interface matching `@supabase/supabase-js` `SupabaseClient`
@@ -19,23 +46,7 @@ import {
  */
 export interface SupabaseClientLike {
 	from(table: string): {
-		select(columns?: string): {
-			eq(
-				column: string,
-				value: unknown,
-			): PromiseLike<{
-				data: Array<{ id: string; version: number; data: unknown }> | null;
-				error: { message: string } | null;
-			}> & {
-				maybeSingle(): PromiseLike<{
-					data: { id: string; version: number; data: unknown } | null;
-					error: { message: string } | null;
-				}>;
-			};
-		} & PromiseLike<{
-			data: Array<{ id: string; version: number; data: unknown }> | null;
-			error: { message: string } | null;
-		}>;
+		select(columns?: string): SupabaseSelectLike;
 		insert(row: Record<string, unknown>): PromiseLike<{
 			error: { message: string; code?: string } | null;
 		}>;
@@ -112,10 +123,26 @@ export const createSupabaseUserResolver =
 	};
 
 /**
+ * Rows asked for at a time, because the API silently cuts longer answers
+ * ("Max rows" in the project's API settings, 1000 by default).
+ */
+const PAGE_ROWS = 500;
+
+/** Postgres error for a column that does not exist. */
+const UNDEFINED_COLUMN = '42703';
+
+/** `value` between double quotes, as array literals and `or` filters expect. */
+const quoted = (value: string) => `"${value.replace(/[\\"]/g, '\\$&')}"`;
+
+/**
  * Supabase Storage adapter for Bame (`lobbies`, `matches`, `profiles` tables).
  * Each table requires columns: `(id text primary key, version integer not null, data jsonb not null)`.
+ * The README's SQL also adds the generated `match_*` columns to `matches`, with
+ * which Postgres filters match lists; without them, every list reads the table.
  */
-export const supabaseStorage = (client: SupabaseClientLike): Storage => {
+export const supabaseStorage = (
+	client: SupabaseClientLike,
+): Required<Storage> => {
 	const getDoc = async <T>(
 		collection: CollectionName,
 		id: string,
@@ -255,31 +282,95 @@ export const supabaseStorage = (client: SupabaseClientLike): Storage => {
 		}
 	};
 
-	return {
-		commit,
-		get: getDoc,
-		async find<T>(
-			collection: CollectionName,
-			where?: Partial<T>,
-		): Promise<Doc<T>[]> {
-			const { data, error } = await client
-				.from(collection)
-				.select('id, version, data');
+	const toDocs = <T>(rows: SupabaseRow[]): Doc<T>[] =>
+		rows.map(({ id, version, data }) => ({ ...(data as T), id, version }));
 
-			if (error) {
+	const find = async <T>(
+		collection: CollectionName,
+		where?: Partial<T>,
+	): Promise<Doc<T>[]> => {
+		const docs: Doc<T>[] = [];
+		for (;;) {
+			let query = client.from(collection).select('id, version, data');
+			const last = docs.at(-1);
+			if (last) query = query.gt('id', last.id);
+			const { data, error } = await query.order('id').limit(PAGE_ROWS);
+			if (error)
 				throw new Error(
 					`Supabase find error in ${collection}: ${error.message}`,
 				);
+			const rows = data ?? [];
+			docs.push(...toDocs<T>(rows));
+			if (rows.length < PAGE_ROWS) break;
+		}
+		return docs.filter((doc) => matchesWhere(doc, where));
+	};
+
+	const selectMatchPage = (query: MatchQuery, limit: number) => {
+		const { userId, waitingForUserId, status, game, dueBy, after } = query;
+		let rows = client.from('matches').select('id, version, data');
+		if (userId !== undefined)
+			rows = rows.contains('match_users', `{${quoted(userId)}}`);
+		if (waitingForUserId !== undefined)
+			rows = rows.contains('match_awaited', `{${quoted(waitingForUserId)}}`);
+		if (status !== undefined) rows = rows.eq('data->>status', status);
+		if (game !== undefined) rows = rows.eq('data->>game', game);
+		if (dueBy !== undefined) rows = rows.lte('match_deadline', dueBy);
+		const [column, past] =
+			dueBy === undefined
+				? ['match_updated_at', 'lt']
+				: ['match_deadline', 'gt'];
+		if (after)
+			rows = rows.or(
+				`${column}.${past}.${after.at},and(${column}.eq.${after.at},id.${past}.${quoted(after.id)})`,
+			);
+		const ascending = dueBy !== undefined;
+		return rows
+			.order(column, { ascending })
+			.order('id', { ascending })
+			.limit(limit);
+	};
+
+	let warned = false;
+	const findMatches = async <T>(query: MatchQuery): Promise<Doc<T>[]> => {
+		const { limit = Number.POSITIVE_INFINITY } = query;
+		const found: Doc<T>[] = [];
+		let { after } = query;
+		while (found.length < limit) {
+			const wanted = Math.min(limit - found.length, PAGE_ROWS);
+			const { data, error } = await selectMatchPage(
+				{ ...query, after },
+				wanted,
+			);
+			if (error?.code === UNDEFINED_COLUMN) {
+				if (!warned)
+					console.warn(
+						'[bame] The "matches" table has no "match_*" columns, so every match list reads all of it. Run the SQL in the README of @bame/storage-supabase.',
+					);
+				warned = true;
+				return scanMatches<T>({ find }, query);
 			}
+			if (error)
+				throw new Error(`Supabase find error in matches: ${error.message}`);
+			const page = toDocs<T>(data ?? []);
+			found.push(...page);
+			const last = page.at(-1) as unknown as
+				| { id: string; updatedAt: number; deadline: number }
+				| undefined;
+			if (!last || page.length < wanted) break;
+			after = {
+				id: last.id,
+				at: query.dueBy === undefined ? last.updatedAt : last.deadline,
+			};
+		}
+		return found;
+	};
 
-			const docs = (data ?? []).map((row) => ({
-				...(row.data as T),
-				id: row.id,
-				version: row.version,
-			}));
-
-			return docs.filter((doc) => matchesWhere(doc, where));
-		},
+	return {
+		commit,
+		get: getDoc,
+		find,
+		findMatches,
 		create: createDoc,
 		update: updateDoc,
 		delete: deleteDoc,

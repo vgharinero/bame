@@ -200,6 +200,8 @@ const {
 } = useMatchesList({ status: 'active' });
 ```
 
+The most recently updated come first, at most 100 from a server. Pass `limit` for fewer, and `after` (the last match of a page) to show the next page instead.
+
 ### `useNotifications(optionsOrUserId?)`
 Subscribes to real-time in-game notifications (both custom `ctx.notify(...)` events and automatic `'your_turn'` alerts), with optional native Browser Desktop Notifications (`window.Notification`) and document tab title badges:
 

@@ -25,11 +25,44 @@ import { ticTacToe } from './game';
 
 export const bame = createBame({
 	games: [ticTacToe],
-	storage: firestoreStorage(db, {
-		prefix: 'bame_', // Optional collection prefix (e.g., 'bame_lobbies', 'bame_matches', 'bame_profiles')
-	}),
+	storage: firestoreStorage(db),
 });
 ```
+
+---
+
+## Match lists
+
+`matches.list` and `matches.expireDue` can read only the matches they return, through a `bameIndex` field that this adapter adds to every match it stores and removes from every match it returns. Until you complete these steps, on a new project too, each of those calls reads the whole `matches` collection:
+
+1. Create the composite index, by adding it to `firestore.indexes.json` and running `firebase deploy --only firestore:indexes`. Wait until it is built.
+
+   ```json
+   {
+     "indexes": [
+       {
+         "collectionGroup": "matches",
+         "queryScope": "COLLECTION",
+         "fields": [
+           { "fieldPath": "bameIndex.keys", "arrayConfig": "CONTAINS" },
+           { "fieldPath": "updatedAt", "order": "DESCENDING" }
+         ]
+       }
+     ]
+   }
+   ```
+
+   `expireDue` uses the index Firestore creates by itself for `bameIndex.deadline`, so do not exempt that field from indexing.
+
+2. Once **every** server runs a version of this package with `indexMatches`, call it once from a script:
+
+   ```ts
+   console.log(await firestoreStorage(db).indexMatches()); // how many matches it had to index
+   ```
+
+   It reads every match, writes those without an up-to-date index, and records that it is done in `bame_meta/matchIndex`, which running servers notice by themselves. It rejects, changing nothing, if the composite index is missing.
+
+It is safe to repeat. Call it again if a server with an older version has written matches since (e.g. after a rollback): until then those may be missing from lists.
 
 ---
 

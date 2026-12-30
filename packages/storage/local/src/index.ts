@@ -19,7 +19,7 @@ export interface LocalFileStorageOptions {
 	reuseInProcess?: boolean;
 }
 
-export interface LocalFileStorage extends Storage {
+export interface LocalFileStorage extends Required<Storage> {
 	close(): Promise<void>;
 }
 
@@ -65,7 +65,7 @@ export const localFileStorage = (
 		if (fs.existsSync(lock) && fs.readFileSync(lock, 'utf8') === token)
 			fs.unlinkSync(lock);
 	};
-	let store: Storage;
+	let store: Required<Storage>;
 	try {
 		const raw = fs.existsSync(file)
 			? JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -128,6 +128,7 @@ export const localFileStorage = (
 		commit,
 		get: (collection, id) => store.get(collection, id),
 		find: (collection, where) => store.find(collection, where),
+		findMatches: (query) => store.findMatches(query),
 		async close() {
 			closed = true;
 			await queue;

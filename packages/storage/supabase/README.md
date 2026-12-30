@@ -41,6 +41,62 @@ create table if not exists public.profiles (
 );
 ```
 
+Then run this, also **when upgrading** a project that already has the tables. It lets Postgres filter `matches.list` and `matches.expireDue`:
+
+```sql
+begin;
+
+-- The users who control a seat now.
+create or replace function public.bame_match_users(doc jsonb)
+returns text[] language sql immutable parallel safe as $$
+  select coalesce(array_agg(coalesce(p->>'userId', p->>'id')), '{}')
+  from jsonb_array_elements(doc->'players') as p
+$$;
+
+-- Those among them the match is waiting for.
+create or replace function public.bame_match_awaited(doc jsonb)
+returns text[] language sql immutable parallel safe as $$
+  select coalesce(array_agg(coalesce(p->>'userId', p->>'id')), '{}')
+  from jsonb_array_elements(doc->'players') as p
+  where doc->>'status' = 'active'
+    and not coalesce(doc->'turn'->'eliminated' @> (p->'id'), false)
+    and case
+      when jsonb_array_length(coalesce(doc->'turn'->'waitingFor', '[]'::jsonb)) > 0
+        then doc->'turn'->'waitingFor' @> (p->'id')
+      else doc->'turn'->'currentPlayerId' = p->'id'
+    end
+$$;
+
+alter table public.matches
+  add column if not exists match_users text[]
+    generated always as (public.bame_match_users(data)) stored,
+  add column if not exists match_awaited text[]
+    generated always as (public.bame_match_awaited(data)) stored,
+  add column if not exists match_updated_at numeric
+    generated always as ((data->>'updatedAt')::numeric) stored,
+  add column if not exists match_deadline numeric
+    generated always as (
+      case when data->>'status' = 'active' then (data->>'deadline')::numeric end
+    ) stored;
+
+create index if not exists matches_match_users_idx
+  on public.matches using gin (match_users);
+create index if not exists matches_match_awaited_idx
+  on public.matches using gin (match_awaited);
+create index if not exists matches_match_updated_at_idx
+  on public.matches (match_updated_at desc, id desc);
+create index if not exists matches_match_deadline_idx
+  on public.matches (match_deadline, id) where match_deadline is not null;
+
+commit;
+
+notify pgrst, 'reload schema';
+```
+
+- Postgres fills the columns of the matches already stored and keeps them right whatever version of this package writes a match, so you can run it before or after deploying. It rewrites the table and blocks it meanwhile: with many matches, choose a quiet moment.
+- Without these columns everything still works, but each list reads the whole table, as before, and the server logs a warning.
+- "Max rows" in the project's API settings (1000 by default) must be at least 500, the most this adapter asks for at a time. With less, long lists would be cut short.
+
 ---
 
 ## 2. Usage with `createBame`

@@ -11,6 +11,7 @@ import {
 } from '../store/index.js';
 import { retryOnConflict } from './conflicts.js';
 import { bestEffort, type ErrorReporter } from './errors.js';
+import { findMatches } from './find-matches.js';
 
 export interface ProfileStats {
 	wins: number;
@@ -182,7 +183,8 @@ export const createProfilesService = (
 						updatedAt: Date.now(),
 					};
 					// Re-read on every attempt so a retry never writes stale stats.
-					for (const match of await storage.find<Match>('matches', {
+					for (const match of await findMatches(storage, {
+						userId: id,
 						status: 'finished',
 					})) {
 						const seat = seatOf(match, id);

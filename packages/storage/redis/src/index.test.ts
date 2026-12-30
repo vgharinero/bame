@@ -1,102 +1,123 @@
 import { EventEmitter } from 'node:events';
-import { createBame, defineGame, VersionConflictError } from '@bame/core';
+import {
+	createBame,
+	createMatch,
+	defineGame,
+	type MatchQuery,
+	VersionConflictError,
+} from '@bame/core';
+import { defineStorageContract } from '@bame/core/testing';
 import { describe, expect, it, vi } from 'vitest';
 import {
+	REDIS_COMMIT_LUA,
+	REDIS_RANGE_LUA,
 	type RedisClientLike,
 	type RedisSubscriberLike,
 	redisRealtime,
 	redisStorage,
 } from './index';
 
+let docsRead = 0;
+
+/** Redis with a JavaScript version of the adapter's Lua scripts. */
 function createMockRedis() {
 	const kv = new Map<string, { value: string; ttl?: number }>();
 	const sets = new Map<string, Set<string>>();
+	const zsets = new Map<string, Map<string, number>>();
+	const hashes = new Map<string, Map<string, string>>();
 	const emitter = new EventEmitter();
+	const at = <T>(map: Map<string, T>, key: string, empty: () => T): T => {
+		const value = map.get(key) ?? empty();
+		map.set(key, value);
+		return value;
+	};
+	const set = (key: string) => at(sets, key, () => new Set<string>());
+	const zset = (key: string) => at(zsets, key, () => new Map<string, number>());
+	const inOrder = (key: string) =>
+		[...zset(key)].sort(([a, x], [b, y]) => x - y || (a < b ? -1 : 1));
 
 	const publish = async (channel: string, message: string) => {
 		emitter.emit('message', channel, message);
 		return emitter.listenerCount('message');
+	};
+	const range = ([key]: string[], [command, from, to, count]: string[]) => {
+		const score = (text: string) => Number(text.replace('inf', 'Infinity'));
+		const reverse = command === 'ZREVRANGEBYSCORE';
+		const [min, max] = (reverse ? [to, from] : [from, to]).map(score);
+		const found = inOrder(key).filter(([, x]) => x >= min && x <= max);
+		return (reverse ? found.reverse() : found)
+			.slice(0, Number(count))
+			.flatMap(([id, x]) => [id, String(x)]);
+	};
+	const commit = (keys: string[], argv: string[]) => {
+		const [n, ttl] = argv.map(Number);
+		const [entriesKey, readyKey, allKey, matchIdsKey] = keys.slice(2 * n);
+		const entries = at(hashes, entriesKey, () => new Map<string, string>());
+		const leaveLists = (id: string) => {
+			for (const [key] of JSON.parse(entries.get(id) ?? '[]'))
+				zset(key).delete(id);
+			entries.delete(id);
+		};
+		const ops = Array.from({ length: n }, (_, i) => {
+			const [type, collection, id, expected, doc, lists] = argv.slice(
+				3 + i * 6,
+				9 + i * 6,
+			);
+			const [key, idxKey] = [keys[i], keys[n + i]];
+			return { type, collection, id, expected, doc, lists, key, idxKey };
+		});
+		for (const { collection, id, expected, key, type } of ops) {
+			const raw = kv.get(key)?.value;
+			const current = raw
+				? (JSON.parse(raw) as { version: number }).version
+				: 0;
+			if (current !== Number(expected) || (type !== 'create' && current === 0))
+				return ['CONFLICT', collection, id, expected, String(current)];
+		}
+		for (const { type, collection, id, doc, lists, key, idxKey } of ops) {
+			if (collection === 'matches') {
+				if (type === 'create' && set(idxKey).size === 0)
+					kv.set(readyKey, { value: '1' });
+				leaveLists(id);
+				for (const [list, score] of JSON.parse(lists))
+					zset(list).set(id, Number(score));
+				if (lists !== '[]') entries.set(id, lists);
+			}
+			if (type === 'delete') {
+				kv.delete(key);
+				set(idxKey).delete(id);
+			} else if (type !== 'index') {
+				kv.set(key, { value: doc, ttl: ttl > 0 ? ttl : undefined });
+				set(idxKey).add(id);
+			}
+		}
+		if (ttl > 0)
+			for (const [id] of inOrder(allKey).slice(0, 2))
+				if (!kv.has(argv[2] + id)) {
+					leaveLists(id);
+					set(matchIdsKey).delete(id);
+				}
+		return ['OK'];
 	};
 	const client: RedisClientLike = {
 		async get(key) {
 			return kv.get(key)?.value ?? null;
 		},
 		async mget(...keys) {
+			docsRead += keys.length;
 			return keys.map((k) => kv.get(k)?.value ?? null);
 		},
 		async smembers(key) {
-			return [...(sets.get(key) ?? [])];
+			return [...set(key)];
 		},
 		publish,
-		async eval(_script, numKeys, ...rest) {
+		async eval(script, numKeys, ...rest) {
 			const keys = rest.slice(0, numKeys).map(String);
-			const argv = rest.slice(numKeys);
-			const n = Number(argv[0]);
-			const ttl = Number(argv[1]);
-			const half = keys.length / 2;
-
-			const expectedMap = new Map<string, number>();
-			for (let i = 0; i < n; i++) {
-				const base = 2 + i * 5;
-				const opType = String(argv[base]);
-				const col = String(argv[base + 1]);
-				const id = String(argv[base + 2]);
-				const expected = Number(argv[base + 3]);
-				const docKey = keys[i];
-
-				let cur = expectedMap.get(docKey);
-				if (cur === undefined) {
-					const raw = kv.get(docKey)?.value;
-					cur = raw
-						? Number((JSON.parse(raw) as { version: number }).version)
-						: 0;
-				}
-
-				if (opType === 'create') {
-					if (cur !== 0) return ['CONFLICT', col, id, '0', String(cur)];
-					const next = JSON.parse(String(argv[base + 4])) as {
-						version: number;
-					};
-					expectedMap.set(docKey, next.version);
-				} else if (opType === 'update') {
-					if (cur === 0 || cur !== expected) {
-						return ['CONFLICT', col, id, String(expected), String(cur)];
-					}
-					const next = JSON.parse(String(argv[base + 4])) as {
-						version: number;
-					};
-					expectedMap.set(docKey, next.version);
-				} else if (opType === 'delete') {
-					if (cur === 0 || cur !== expected) {
-						return ['CONFLICT', col, id, String(expected), String(cur)];
-					}
-					expectedMap.set(docKey, 0);
-				}
-			}
-
-			for (let i = 0; i < n; i++) {
-				const base = 2 + i * 5;
-				const opType = String(argv[base]);
-				const id = String(argv[base + 2]);
-				const docKey = keys[i];
-				const idxKey = keys[half + i];
-				if (opType === 'delete') {
-					kv.delete(docKey);
-					sets.get(idxKey)?.delete(id);
-				} else {
-					kv.set(docKey, {
-						value: String(argv[base + 4]),
-						ttl: ttl > 0 ? ttl : undefined,
-					});
-					let set = sets.get(idxKey);
-					if (!set) {
-						set = new Set();
-						sets.set(idxKey, set);
-					}
-					set.add(id);
-				}
-			}
-			return ['OK'];
+			const argv = rest.slice(numKeys).map(String);
+			if (script === REDIS_COMMIT_LUA) return commit(keys, argv);
+			if (script === REDIS_RANGE_LUA) return range(keys, argv);
+			kv.set(keys[0], { value: '1' });
+			return null;
 		},
 	};
 
@@ -122,13 +143,68 @@ function createMockRedis() {
 		client,
 		subscriber,
 		kv,
+		sets,
+		zsets,
 		subscribeCalls,
 		unsubscribeCalls,
 		publish,
 	};
 }
 
+defineStorageContract({
+	name: 'redis',
+	storage: () => redisStorage(createMockRedis().client),
+	documentsRead: () => docsRead,
+});
+
+const old = defineGame({
+	name: 'old',
+	players: 2,
+	setup: () => ({}),
+	moves: { pass: () => {} },
+});
+const oldMatch = (id: string) => ({
+	...createMatch(old, { id, players: ['a', 'b'] }),
+	deadline: 5,
+});
+
 describe('@bame/storage-redis', () => {
+	it('keeps listing matches stored without the index, before and after indexMatches()', async () => {
+		const { client, kv, sets } = createMockRedis();
+		const ids = Array.from({ length: 120 }, (_, i) => `m${i}`);
+		sets.set('bame:idx:matches', new Set(ids));
+		for (const id of ids)
+			kv.set(`bame:matches:${id}`, { value: JSON.stringify(oldMatch(id)) });
+		const storage = redisStorage(client);
+		await storage.create('matches', oldMatch('new'));
+		const count = async (query: MatchQuery) =>
+			(await storage.findMatches(query)).length;
+
+		expect(await count({ userId: 'a', limit: 100 })).toBe(100);
+		expect(await count({ dueBy: 5 })).toBe(121);
+
+		expect(await storage.indexMatches()).toBe(121);
+		docsRead = 0;
+		expect(await count({ userId: 'a', limit: 3 })).toBe(3);
+		expect(docsRead).toBe(3);
+		expect(await count({ dueBy: 5 })).toBe(121);
+	});
+
+	it('fills pages past expired matches and clears up after them', async () => {
+		const { client, kv, sets, zsets } = createMockRedis();
+		const storage = redisStorage(client, { ttlSeconds: 60 });
+		for (let i = 0; i < 8; i++)
+			await storage.create('matches', { ...oldMatch(`m${i}`), updatedAt: i });
+		for (const i of [0, 1, 5, 6]) kv.delete(`bame:matches:m${i}`);
+
+		const page = await storage.findMatches({ userId: 'a', limit: 3 });
+		expect(page.map(({ id }) => id)).toEqual(['m7', 'm4', 'm3']);
+
+		await storage.create('profiles', { id: 'p', version: 1 });
+		expect(sets.get('bame:idx:matches')?.size).toBe(6);
+		for (const list of zsets.values()) expect(list.has('m0')).toBe(false);
+	});
+
 	it('enforces atomic batch CAS, TTLs, find filtering, and deletion', async () => {
 		const mock = createMockRedis();
 		const storage = redisStorage(mock.client, {

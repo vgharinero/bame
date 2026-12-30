@@ -1,9 +1,11 @@
 import { matchesWhere, withDocumentWrites } from './adapter.js';
 import { validateBatch } from './batch.js';
 import { jsonClone } from './json.js';
+import { selectMatches } from './match-index.js';
 import type {
 	CollectionName,
 	Doc,
+	MatchQuery,
 	Realtime,
 	Storage,
 	StorageOperation,
@@ -13,7 +15,7 @@ import type {
 
 export const memoryStorage = (
 	initial?: Partial<Record<CollectionName, Doc<unknown>[]>>,
-): Storage => {
+): Required<Storage> => {
 	const collections: Record<CollectionName, Map<string, Doc<unknown>>> = {
 		lobbies: new Map(),
 		matches: new Map(),
@@ -46,7 +48,7 @@ export const memoryStorage = (
 			else collections[op.collection].set(op.doc.id, op.doc);
 		}
 	};
-	return withDocumentWrites({
+	return withDocumentWrites<Required<Storage>>({
 		commit,
 		async get<T>(collection: CollectionName, id: string) {
 			return jsonClone(
@@ -57,6 +59,11 @@ export const memoryStorage = (
 			return [...collections[collection].values()]
 				.filter((doc) => matchesWhere(doc, where))
 				.map((doc) => jsonClone(doc) as Doc<T>);
+		},
+		async findMatches<T>(query: MatchQuery) {
+			return selectMatches([...collections.matches.values()], query).map(
+				(doc) => jsonClone(doc) as Doc<T>,
+			);
 		},
 	});
 };

@@ -148,7 +148,15 @@ export const guessNumber = defineGame({
   - They leave time limits and open `waitFor` questions as they were: answers other players are preparing stay valid. If a race move changes what those players are deciding, call `waitFor(ids, { newQuestion: true })` in it.
 - **In-Game Notifications (`ctx.notify`) & Multi-Day Async Play (`matches.list`, `hooks`)**:
   - Call `ctx.notify({ to: 'opponents', type: 'trade_offer', message: '...' })` inside any move to broadcast real-time notifications (`bame.matches.subscribeNotifications(userId, cb)`).
-  - Query a returning player's active multi-day matches via `await bame.matches.list({ userId: 'alice', status: 'active' })`.
+  - Query a returning player's active multi-day matches via `await bame.matches.list({ userId: 'alice', status: 'active' })`, or only those that need an answer with `waitingForUserId: 'alice'`. A user's matches are those where they control a seat now. The most recently updated come first.
+  - Long lists come in pages: `limit` sets the size and `after` takes the last match of the previous page. A page shorter than `limit` is the last one. Through `createBameClient` a page has 100 matches unless you ask for fewer; server code gets every match unless it passes a `limit`.
+
+    ```ts
+    const page = await bame.matches.list({ userId: 'alice', status: 'finished', limit: 20 });
+    const next = await bame.matches.list({ userId: 'alice', status: 'finished', limit: 20, after: page.at(-1) });
+    ```
+
+  - The database does this filtering, and that of `expireDue()`, in every official storage adapter. Redis, Supabase and Firestore need one setup step for it; see their READMEs.
   - Pass `hooks: { onMove, onNotify }` to `createBame({ ... })` on your server to trigger emails, web push notifications, or webhooks when a player's turn begins or a market offer is proposed.
 - **`invalid(reason)` (`ctx.invalid(reason)` or `return invalid(reason)`)**: Reject an illegal move with a human-readable error message without mutating state or advancing the turn.
 
@@ -415,20 +423,37 @@ For multi-variant or hidden-information board games, `@bame/core/patterns` provi
 
 ## 6. Writing a Custom Storage or Realtime Adapter
 
-Implement the 5-method `Storage` interface for collections `'lobbies' | 'matches' | 'profiles'`:
+Implement `Storage` for collections `'lobbies' | 'matches' | 'profiles'`. `withDocumentWrites` adds `create`, `update` and `delete` to your `commit`:
 
 ```ts
-import { VersionConflictError, type Storage } from '@bame/core';
+import { type Storage, validateBatch, withDocumentWrites } from '@bame/core';
 
-export const myCustomStorage = (): Storage => ({
+export const myCustomStorage = (): Storage => withDocumentWrites({
 	async get(collection, id) { /* ... */ },
 	async find(collection, filter) { /* ... */ },
-	async create(collection, doc) { /* ... */ },
-	async update(collection, doc, expectedVersion) {
-		// Compare stored version with expectedVersion; throw new VersionConflictError(collection, doc.id, expectedVersion) on mismatch
+	async commit(operations) {
+		// In one transaction: read the current documents, validateBatch(operations, current)
+		// (throws VersionConflictError on a stale version), then write them all.
 	},
-	async delete(collection, id) { /* ... */ },
+	async findMatches(query) { /* optional, see below */ },
 });
+```
+
+**`findMatches(query)`** is optional. Without it, `matches.list` and `matches.expireDue` load every match with `find` and filter in memory, which is right but slow with thousands of them. To let your database do it, store what `matchIndexEntries(doc)` returns with each match, in the same transaction, and answer a query by reading the entries under `matchQueryKey(query)`:
+
+- Each entry is `{ key, at }`: a list the match belongs to and its place in it. Replace all of a match's entries on every write and remove them when it is deleted.
+- Order by `at`, then by ID: newest first, or soonest first with `query.dueBy`, which also limits `at` to that time. Honour `limit` and `after`.
+- Never return the entries with the document.
+- Matches stored before you added this have no entries. Until you have indexed them, answer with `scanMatches({ find }, query)`.
+
+If you wrap another adapter, pass its `findMatches` on, or leave it out to fall back to `find`.
+
+**Check an adapter** with the contract the official ones pass. It cleans up after itself, so it can also run against a real database:
+
+```ts
+import { defineStorageContract } from '@bame/core/testing';
+
+defineStorageContract({ name: 'my storage', storage: () => myCustomStorage() });
 ```
 
 ---

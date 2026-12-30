@@ -1,10 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
+import { defineStorageContract } from '../testing/index.js';
 import {
 	MatchFeed,
 	memoryRealtime,
 	memoryStorage,
 	VersionConflictError,
 } from './index';
+
+defineStorageContract({ name: 'memory', storage: () => memoryStorage() });
+defineStorageContract({
+	name: 'an adapter without findMatches',
+	storage: () => ({ ...memoryStorage(), findMatches: undefined }),
+});
 
 describe('memoryStorage', () => {
 	it('should create, get, find, update with CAS, and delete documents', async () => {

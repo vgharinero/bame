@@ -27,6 +27,7 @@ import {
 import {
 	assertJson,
 	canonicalJson,
+	matchesQuery,
 	type Realtime,
 	type Storage,
 	type StorageOperation,
@@ -36,6 +37,7 @@ import {
 } from '../store/index.js';
 import { retryOnConflict } from './conflicts.js';
 import { bestEffort, type ErrorReporter } from './errors.js';
+import { findMatches } from './find-matches.js';
 import { matchPlayerChannel } from './lobbies.js';
 import { prepareResultWrites, profileChannel } from './profiles.js';
 import { matchSpectatorChannel, publishSpectatorView } from './spectators.js';
@@ -82,6 +84,16 @@ export interface ListMatchesFilter {
 	status?: MatchStatus;
 	/** Filter by game name (`game.name`) */
 	game?: string;
+	/**
+	 * Return at most this many, the most recently updated first. Default: all of
+	 * them, or 100 (also the most you can ask for) through `createBameClient`.
+	 */
+	limit?: number;
+	/**
+	 * Return the matches that follow this one: pass the last match of the
+	 * previous page. A page shorter than `limit` is the last one.
+	 */
+	after?: Pick<MatchView, 'id' | 'updatedAt'>;
 }
 
 export interface BameMoveHookEvent {
@@ -576,26 +588,37 @@ export const createMatchesService = (
 		async list<TView = unknown>(
 			filter: ListMatchesFilter = {},
 		): Promise<MatchView<TView>[]> {
-			const storageFilter: Record<string, unknown> = {};
-			if (filter.status) storageFilter.status = filter.status;
-			if (filter.game) storageFilter.game = filter.game;
-
-			const allMatches = await storage.find<Match>('matches', storageFilter);
-			let filtered = filter.userId
-				? allMatches.filter((m) => isMatchPlayer(m, filter.userId))
-				: allMatches;
-
-			if (filter.waitingForUserId) {
-				const target = filter.waitingForUserId;
-				filtered = filtered.filter((m) => {
-					const seat = seatOf(m, target);
-					return seat !== undefined && isAwaitingPlayer(m, seat.id);
+			const { limit, after } = filter;
+			if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+				throw new BameError({
+					code: 'INVALID_REQUEST',
+					message: 'limit must be a positive integer',
 				});
-			}
+			const userId = filter.userId || undefined;
+			const waitingForUserId = filter.waitingForUserId || undefined;
+			const wanted = {
+				userId,
+				waitingForUserId,
+				status: filter.status || undefined,
+				game: filter.game || undefined,
+			};
+			if (waitingForUserId && wanted.status === 'finished') return [];
+			const filterHere =
+				waitingForUserId && userId && userId !== waitingForUserId;
+			const found = await findMatches(storage, {
+				...(waitingForUserId
+					? { waitingForUserId, game: wanted.game }
+					: wanted),
+				limit: filterHere ? undefined : limit,
+				after: after && { at: after.updatedAt, id: after.id },
+			});
+			// Checked again because the spectator view of a match is not for everyone.
+			const matches = found
+				.filter((match) => matchesQuery(match, wanted))
+				.sort((a, b) => b.updatedAt - a.updatedAt)
+				.slice(0, limit);
 
-			filtered.sort((a, b) => b.updatedAt - a.updatedAt);
-
-			return filtered.map((m) => {
+			return matches.map((m) => {
 				const game = requireGame(m.game);
 				return viewFor(
 					game,
@@ -626,9 +649,9 @@ export const createMatchesService = (
 		 * job or `setInterval`) so matches nobody has open also move on.
 		 */
 		async expireDue(): Promise<number> {
-			const active = await storage.find<Match>('matches', { status: 'active' });
+			const due = await findMatches(storage, { dueBy: Date.now() });
 			let changed = 0;
-			for (const { id } of active.filter((match) => isOverdue(match)))
+			for (const { id } of due)
 				await bestEffort(
 					async () => {
 						if (await settleOverdue(id)) changed += 1;
