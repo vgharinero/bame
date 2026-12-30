@@ -114,6 +114,10 @@ Set `pollIntervalMs` to periodically fetch the latest match snapshot alongside
 the realtime subscription. This helps clients recover when a proxy delays or
 drops stream updates. Recovery polling is disabled by default.
 
+Someone without a seat watches the match live if the server's `canSpectate` allows it:
+`view.playerId` is `null`, `isMyTurn` and `isWaitingForMe` stay `false`, and moves return
+`NOT_A_PLAYER`.
+
 ### `useLobby(controlledLobbyId?)`
 Subscribes to a lobby's realtime state (controlled or uncontrolled) and provides helpers to create, join by ID or 6-letter join code, toggle ready, leave, or start the match:
 

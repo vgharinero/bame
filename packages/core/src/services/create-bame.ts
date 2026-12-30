@@ -61,7 +61,7 @@ export const createBame = (options: CreateBameOptions) => {
 		realtime,
 		profiles,
 		presence,
-		lobbies: createLobbiesService(gameMap, storage, realtime),
+		lobbies: createLobbiesService(gameMap, storage, realtime, options.onError),
 		matches: createMatchesService(
 			gameMap,
 			storage,

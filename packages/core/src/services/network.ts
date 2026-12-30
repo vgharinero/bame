@@ -34,6 +34,7 @@ import {
 	type MoveInput,
 	matchPlayerChannel,
 	matchPresenceScope,
+	matchSpectatorChannel,
 	type PresenceSnapshot,
 	type PresenceStatus,
 	type Profile,
@@ -150,6 +151,13 @@ export async function isOriginPermitted(
 export interface CreateBameHandlerOptions {
 	getUserId?: (req: Request) => string | null | Promise<string | null>;
 	unsafeTrustClientIds?: true;
+	/**
+	 * Who may watch a match without a seat, through `matches.get` and
+	 * `matches.subscribe`; without it, nobody. `userId` is `null` for someone who
+	 * is not signed in. Open streams ask again before every update and every 15
+	 * seconds, and close with `FORBIDDEN` once this returns `false`, so keep it
+	 * cheap.
+	 */
 	canSpectate?: (context: {
 		request: Request;
 		userId: string | null;
@@ -262,6 +270,24 @@ export const createBameHandler = (
 		if (await options.canSpectate?.({ request: req, userId: user, match }))
 			return null;
 		return fail(403, 'FORBIDDEN', 'Forbidden: match membership required');
+	};
+	/** The player a match stream belongs to, or `null` for an allowed spectator. */
+	const authorizeMatchStream = async (
+		req: Request,
+		id: string,
+		claimed?: string,
+	) => {
+		const user = await identity(req, claimed, false);
+		if (user || !claimed) return authorizeMatch(req, id, user);
+		// Signed out: may watch under an unverified ID, but never as a player.
+		const match = await bame.storage.get<Match>('matches', id);
+		if (
+			match &&
+			!isMatchPlayer(match, claimed) &&
+			(await options.canSpectate?.({ request: req, userId: null, match }))
+		)
+			return null;
+		return fail(401, 'UNAUTHORIZED', 'Unauthorized');
 	};
 	const authorizePresenceScope = async (
 		req: Request,
@@ -442,6 +468,10 @@ export const createBameHandler = (
 		};
 		interface StreamEntry {
 			channel: string;
+			/** Realtime channel to listen to; for a match, set by `authorize`. */
+			source: string;
+			/** Match streams: the player, or `null` for a spectator. */
+			viewer?: string | null;
 			isMatch: boolean;
 			isNotification: boolean;
 			isPresence: boolean;
@@ -455,7 +485,9 @@ export const createBameHandler = (
 			serial: Promise<void>;
 		}
 		const parseEntry = (channel: string): StreamEntry => {
-			const match = /^match:([^:]+):player:([^:]+)$/.exec(channel),
+			const match = /^match:([^:]+):(?:player:([^:]+)|spectators)$/.exec(
+					channel,
+				),
 				lobby = /^lobby:([^:]+)$/.exec(channel),
 				profile = /^profile:([^:]+)$/.exec(channel),
 				notification = /^user:([^:]+):notifications$/.exec(channel),
@@ -463,7 +495,7 @@ export const createBameHandler = (
 			if (!match && !lobby && !profile && !notification && !presence)
 				fail(400, 'INVALID_CHANNEL', 'Unknown subscription channel');
 			const owner = match
-				? decode(match[2])
+				? match[2] && decode(match[2])
 				: notification
 					? decode(notification[1])
 					: undefined;
@@ -480,6 +512,7 @@ export const createBameHandler = (
 			const isPresence = Boolean(presence);
 			const entry: StreamEntry = {
 				channel,
+				source: channel,
 				isMatch: Boolean(match),
 				isNotification: Boolean(notification),
 				isPresence,
@@ -498,6 +531,17 @@ export const createBameHandler = (
 						);
 						return;
 					}
+					if (match) {
+						const viewer = await authorizeMatchStream(req, resource, owner);
+						if (entry.viewer !== undefined && viewer !== entry.viewer)
+							fail(403, 'FORBIDDEN', 'Forbidden: match access changed');
+						entry.viewer = viewer;
+						entry.source = viewer
+							? matchPlayerChannel(resource, viewer)
+							: matchSpectatorChannel(resource);
+						if (viewer) entry.presenceUserId = viewer;
+						return;
+					}
 					const user = await identity(
 						req,
 						owner ??
@@ -506,12 +550,6 @@ export const createBameHandler = (
 								: undefined),
 						Boolean(owner),
 					);
-					if (match) {
-						const viewer = await authorizeMatch(req, resource, user);
-						if (viewer !== owner)
-							fail(403, 'FORBIDDEN', 'Forbidden player channel');
-						if (viewer) entry.presenceUserId = viewer;
-					}
 					if (lobby) {
 						const current = await bame.storage.get<Lobby>('lobbies', resource);
 						if (!current) return fail(404, 'NOT_FOUND', 'Lobby not found');
@@ -524,7 +562,7 @@ export const createBameHandler = (
 					isPresence && presenceScope
 						? await bame.presence.get(presenceScope)
 						: match
-							? await bame.matches.get(resource, owner)
+							? await bame.matches.get(resource, entry.viewer)
 							: lobby
 								? lobbyView(
 										await bame.lobbies.get(
@@ -671,7 +709,7 @@ export const createBameHandler = (
 						continue;
 					}
 					entry.unsub = bame.realtime.subscribe(
-						entry.channel,
+						entry.source,
 						(payload) => emitEntry(entry, payload),
 						{
 							onReady: async () => {
@@ -1537,7 +1575,7 @@ const createScopedBameClient = (
 				}),
 			subscribe: <TView = unknown>(
 				matchId: string,
-				userId: string,
+				userId: string | null,
 				callback: (
 					view: MatchView<TView>,
 					version: number,
@@ -1545,9 +1583,11 @@ const createScopedBameClient = (
 				subscription?: SubscriptionOptions,
 			) =>
 				subscribeChannel<VersionedSnapshot<MatchView<TView>>>(
-					matchPlayerChannel(matchId, userId),
+					userId
+						? matchPlayerChannel(matchId, userId)
+						: matchSpectatorChannel(matchId),
 					(snapshot) => callback(snapshot.view, snapshot.version),
-					{ ...subscription, userId },
+					{ ...subscription, userId: userId || undefined },
 				),
 			subscribeNotifications: <TData = unknown>(
 				userId: string,

@@ -45,6 +45,7 @@ const MAX_DEADLINE_RETRY_MS = 30_000;
 
 export interface MatchStoreSnapshot<TView = unknown> {
 	matchId: string | null;
+	/** `''` when the store was opened without a user ID. */
 	userId: string;
 	view: MatchView<TView> | null;
 	state: TView | null;
@@ -62,7 +63,8 @@ export interface MatchStoreSnapshot<TView = unknown> {
 }
 
 export interface CreateMatchStoreOptions {
-	userId: string;
+	/** Omit it, or pass the ID of someone without a seat, to watch as a spectator. */
+	userId?: string;
 	matchId?: string | null;
 	pollIntervalMs?: number | false;
 	slowActingMs?: number;
@@ -115,7 +117,7 @@ export function createMatchStore<
 	type TMoves = MovesOf<TGame>;
 
 	let currentMatchId = options.matchId ?? null;
-	let currentUserId = options.userId;
+	let currentUserId = options.userId ?? '';
 	let pollIntervalMs = options.pollIntervalMs || 0;
 	let slowActingMs = options.slowActingMs ?? DEFAULT_SLOW_ACTING_MS;
 	let autoSwitchSeat = options.autoSwitchSeat ?? false;
@@ -174,13 +176,22 @@ export function createMatchStore<
 		slowActing = false;
 	};
 
+	/** `false` for a spectator, and until the first view arrives. */
+	const isSeated = () =>
+		view !== null &&
+		view.playerId !== null &&
+		view.players.some((p) => p.id === currentUserId);
+
 	const buildSnapshot = (): MatchStoreSnapshot<TView> => {
 		const turn = view?.turn ?? null;
 		const status = view?.status ?? null;
 		const isMyTurn =
-			status === 'active' && turn?.currentPlayerId === currentUserId;
+			status === 'active' &&
+			isSeated() &&
+			turn?.currentPlayerId === currentUserId;
 		const isWaitingForMe =
 			status === 'active' &&
+			isSeated() &&
 			Boolean(
 				turn?.waitingFor?.includes(currentUserId) ||
 					turn?.currentPlayerId === currentUserId,
@@ -247,7 +258,7 @@ export function createMatchStore<
 				const latest = await withAbortSignal(
 					bame,
 					controller.signal,
-				).matches.get<TView>(targetMatchId, targetUserId);
+				).matches.get<TView>(targetMatchId, targetUserId || null);
 				if (!latest) throw new Error('Match not found');
 				return { version: latest.version, view: latest };
 			},
@@ -283,7 +294,7 @@ export function createMatchStore<
 
 		unsubRealtime = bame.matches.subscribe<TView>(
 			targetMatchId,
-			targetUserId,
+			targetUserId || null,
 			(incoming, version) => {
 				if (isCurrent()) feed.receive({ version, view: incoming });
 			},
@@ -333,6 +344,17 @@ export function createMatchStore<
 			};
 			error = err.error;
 			errorDetails = { code: 'MATCH_NOT_ACTIVE' };
+			emitter.emit();
+			return err;
+		}
+		if (view ? !isSeated() : !currentUserId) {
+			const err: ErrorResult = {
+				ok: false,
+				error: 'You are not a player in this match',
+				code: 'NOT_A_PLAYER',
+			};
+			error = err.error;
+			errorDetails = { code: 'NOT_A_PLAYER' };
 			emitter.emit();
 			return err;
 		}
@@ -465,7 +487,7 @@ export function createMatchStore<
 		if (
 			!view ||
 			view.status !== 'active' ||
-			!view.players.some((p) => p.id === currentUserId) ||
+			!isSeated() ||
 			view.turn.eliminated?.includes(currentUserId) ||
 			!Object.hasOwn(game.moves, moveName)
 		) {

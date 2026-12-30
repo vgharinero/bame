@@ -1,6 +1,8 @@
 import {
 	type BameRuntime,
 	createBame,
+	createBameClient,
+	createBameHandler,
 	defineGame,
 	invalid,
 	type MatchView,
@@ -535,4 +537,61 @@ it('accepts a move made before the first view has loaded', async () => {
 	expect(store.getSnapshot().view).toBeNull();
 	expect(await store.moves.add(1)).toMatchObject({ ok: true });
 	store.destroy();
+});
+
+describe('watching a match without a seat', () => {
+	it.each([
+		['in process', 'eve'],
+		['in process', undefined],
+		['over HTTP', 'eve'],
+		['over HTTP', undefined],
+	])('stays live and refuses moves (%s, user %s)', async (where, userId) => {
+		const server = createBame({ games: [counterGame] });
+		const handler = createBameHandler(server, {
+			unsafeTrustClientIds: true,
+			canSpectate: () => true,
+		});
+		const bame =
+			where === 'in process'
+				? server
+				: createBameClient({
+						url: 'http://localhost/api/bame',
+						fetch: (input, init) => handler.fetch(new Request(input, init)),
+					});
+		const { id } = await startLobbyMatch(server.lobbies, {
+			game: counterGame.name,
+			players: ['alice', 'bob'],
+		});
+		const store = createMatchStore(bame, counterGame, { userId, matchId: id });
+		try {
+			await vi.waitFor(() =>
+				expect(store.getSnapshot()).toMatchObject({
+					connection: 'connected',
+					state: { count: 0 },
+				}),
+			);
+			await server.matches.move({
+				userId: 'alice',
+				matchId: id,
+				move: 'askOther',
+				args: ['bob'],
+			});
+			await vi.waitFor(() =>
+				expect(store.getSnapshot().turn?.waitingFor).toEqual(['bob']),
+			);
+			expect(store.getSnapshot()).toMatchObject({
+				view: { playerId: null },
+				isMyTurn: false,
+				isWaitingForMe: false,
+				error: null,
+			});
+			expect(store.canMove('add', 1)).toBe(false);
+			for (const act of [() => store.moves.add(1), store.undo, store.forfeit])
+				expect(await act()).toMatchObject({ ok: false, code: 'NOT_A_PLAYER' });
+			expect(store.getSnapshot().acting).toBe(false);
+			expect((await server.matches.get(id))?.version).toBe(2);
+		} finally {
+			store.destroy();
+		}
+	});
 });

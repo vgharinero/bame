@@ -231,6 +231,7 @@ export interface EndIfContext<TState, TConfig = unknown> {
 
 export interface ViewContext<TState, TConfig = unknown> {
 	state: TState;
+	/** Whose view this is; `null` for a spectator, who should see no secrets. */
 	playerId: string | null;
 	players: PlayerRef[];
 	turn: TurnState;

@@ -33,6 +33,7 @@ import { retryOnConflict } from './conflicts.js';
 import { bestEffort, type ErrorReporter } from './errors.js';
 import { matchPlayerChannel } from './lobbies.js';
 import { prepareResultWrites, profileChannel } from './profiles.js';
+import { matchSpectatorChannel, publishSpectatorView } from './spectators.js';
 
 export const userNotificationChannel = (userId: string) =>
 	`user:${encodeURIComponent(userId)}:notifications`;
@@ -250,6 +251,7 @@ export const createMatchesService = (
 				{ ...context, operation: 'match.publish' },
 				onError,
 			);
+		await publishSpectatorView(game, outcome.match, realtime, onError, eventId);
 		for (const notification of notifications) {
 			for (const id of notification.toPlayerIds)
 				await bestEffort(
@@ -472,6 +474,7 @@ export const createMatchesService = (
 		);
 	};
 	return {
+		/** The view of `userId`, or the spectator view if they have no seat. */
 		async get<TView = unknown>(
 			matchId: string,
 			userId: string | null = null,
@@ -480,7 +483,11 @@ export const createMatchesService = (
 			if (!match) return null;
 
 			const game = requireGame(match.game);
-			return viewFor(game, match, userId) as MatchView<TView>;
+			return viewFor(
+				game,
+				match,
+				isMatchPlayer(match, userId) ? userId : null,
+			) as MatchView<TView>;
 		},
 
 		async list<TView = unknown>(
@@ -541,20 +548,52 @@ export const createMatchesService = (
 				);
 			return changed;
 		},
+		/**
+		 * Live views for `userId`, or the spectator view if they have no seat (or
+		 * pass `null`). In-process callers are trusted; `createBameHandler` is
+		 * what checks who may watch.
+		 */
 		subscribe<TView = unknown>(
 			matchId: string,
-			userId: string,
+			userId: string | null,
 			callback: (
 				view: MatchView<TView>,
 				version: number,
 			) => void | Promise<void>,
 			options?: SubscriptionOptions,
 		): Unsubscribe {
-			return realtime.subscribe<VersionedSnapshot<MatchView<TView>>>(
-				matchPlayerChannel(matchId, userId),
-				(snapshot) => callback(snapshot.view, snapshot.version),
-				options,
-			);
+			type Snapshot = VersionedSnapshot<MatchView<TView>>;
+			if (!userId)
+				return realtime.subscribe<Snapshot>(
+					matchSpectatorChannel(matchId),
+					({ view, version }) => callback(view, version),
+					options,
+				);
+			// Who is seated is only known from the match, so listen to both and
+			// drop spectator views for players.
+			const ready = new Set<string>();
+			const listen = (channel: string, spectating: boolean) =>
+				realtime.subscribe<Snapshot>(
+					channel,
+					({ view, version }) => {
+						if (!spectating || !isMatchPlayer(view, userId))
+							return callback(view, version);
+					},
+					{
+						...options,
+						onReady: () => {
+							ready.add(channel);
+							if (ready.size === 2) return options?.onReady?.();
+						},
+					},
+				);
+			const stops = [
+				listen(matchSpectatorChannel(matchId), true),
+				listen(matchPlayerChannel(matchId, userId), false),
+			];
+			return () => {
+				for (const stop of stops) stop();
+			};
 		},
 		/**
 		 * Dev tooling: the stored `Match` with its seed and full history.
@@ -573,7 +612,7 @@ export const createMatchesService = (
 
 		/**
 		 * Dev tooling: store a whole `Match` (create or overwrite by `id`) and
-		 * publish every seat's view, as after a move. Validated like
+		 * publish every seat's and the spectators' view, as after a move. Validated like
 		 * `restoreMatch`; the stored version is bumped above the existing one
 		 * so subscribers accept it. Requires `allowMatchLoad`.
 		 */
@@ -631,6 +670,7 @@ export const createMatchesService = (
 					{ matchId: doc.id, operation: 'match.publish' },
 					onError,
 				);
+			await publishSpectatorView(game, doc, realtime, onError);
 		},
 
 		subscribeNotifications<TData = unknown>(

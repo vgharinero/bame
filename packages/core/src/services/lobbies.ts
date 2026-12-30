@@ -16,7 +16,9 @@ import {
 	type Unsubscribe,
 } from '../store/index.js';
 import { retryOnConflict } from './conflicts.js';
+import type { ErrorReporter } from './errors.js';
 import type { Profile } from './profiles.js';
+import { publishSpectatorView } from './spectators.js';
 
 const JOIN_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
@@ -171,6 +173,7 @@ export const createLobbiesService = (
 	games: Map<string, Game<any, any, any, any>>,
 	storage: Storage,
 	realtime: Realtime,
+	onError?: ErrorReporter,
 ) => {
 	// biome-ignore lint/suspicious/noExplicitAny: heterogeneous game registry
 	const requireGame = (name: string): Game<any, any, any, any> => {
@@ -599,6 +602,7 @@ export const createLobbiesService = (
 						version: match.version,
 						view: viewFor(game, match, player.id),
 					});
+				await publishSpectatorView(game, match, realtime, onError);
 				return match;
 			}, 'Concurrent lobby start'),
 

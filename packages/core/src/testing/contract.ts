@@ -502,6 +502,10 @@ export function defineGameContract<
 									const view = sim.view(sim.turn.currentPlayerId);
 									assertJson(view.state, `fuzz view step ${step}`);
 								}
+								assertJson(
+									sim.view(null).state,
+									`fuzz spectator view step ${step}`,
+								);
 							}
 							if (fuzzSteps > 0 && startedActive) {
 								assertCondition(

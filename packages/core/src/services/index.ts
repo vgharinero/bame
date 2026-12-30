@@ -8,4 +8,5 @@ export * from './notifications.js';
 export * from './presence.js';
 export * from './profiles.js';
 export * from './slots.js';
+export { matchSpectatorChannel } from './spectators.js';
 export * from './version.js';

@@ -99,6 +99,30 @@ describe('defineGameContract failure detection', () => {
 		expect(failures.some((f) => f.includes('JSON'))).toBe(true);
 	});
 
+	it('catches a view that breaks for spectators once play is under way', async () => {
+		const game = defineGame({
+			name: 'seat-only-view',
+			players: 2,
+			setup: () => ({ passed: {} as Record<string, string> }),
+			moves: {
+				pass: ({ state, player }) => {
+					state.passed[player.id] = 'yes';
+				},
+			},
+			view: ({ state, playerId }) =>
+				Object.keys(state.passed).length > 0
+					? state.passed[playerId as string].length
+					: 0,
+		});
+		const failures = await collectContractFailures(game, (sim) => {
+			const { currentPlayerId } = sim.turn;
+			return sim.state.passed[currentPlayerId]
+				? null
+				: { playerId: currentPlayerId, move: 'pass', args: [] };
+		});
+		expect(failures).toEqual([expect.stringContaining('fuzz walks')]);
+	});
+
 	it('catches inert sampleMove callbacks that return null without advancing active matches', async () => {
 		const activeGame = defineGame({
 			name: 'inert-sampler',

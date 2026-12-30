@@ -16,7 +16,7 @@ pnpm add @bame/core @bame/vanilla
 
 ## Domain Modules
 
-- **Match (`match.ts`)**: `createMatchStore`, `createLocalMatchStore`, `createMatchesListStore`, `createMoveActionStore`, `resolveMatchResult`
+- **Match (`match.ts`)**: `createMatchStore`, `createLocalMatchStore`, `createMatchesListStore`, `createMoveActionStore`, `resolveMatchResult`. To watch as a spectator, open `createMatchStore` with the ID of someone without a seat or omit `userId`
 - **Lobby (`lobby.ts`)**: `createLobbyStore`, `createLobbySessionStore`, `resumeLobby`, `readStoredLobbyId`, `writeStoredLobbyId`, `clearStoredLobbyId`
 - **Profile & Leaderboard (`profile.ts`)**: `createProfileStore`, `createLeaderboardStore`, `createProfilesStore`
 - **Presence (`presence.ts`)**: `createPresenceStore`

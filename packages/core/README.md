@@ -293,6 +293,22 @@ import { createBameClient } from '@bame/core';
 const bameClient = createBameClient({ url: '/api/bame' });
 ```
 
+### Spectators (`canSpectate`)
+By default only players can read a match. Pass `canSpectate` to let others watch it live:
+
+```ts
+createBameHandler(serverBame, {
+	getUserId,
+	canSpectate: ({ userId, match }) => (match.config as MyConfig).isPublic, // userId is null when signed out
+});
+```
+
+An allowed spectator uses `matches.get`, `matches.subscribe` and the client stores like anyone else, with their own user ID or without one (`matches.subscribe(id, null, cb)`), and gets `view({ playerId: null })`. They cannot open a player's stream, make moves, or appear in the match's presence. Open streams check `canSpectate` again before every update and every 15 seconds, and close with `FORBIDDEN` once it returns `false`; what was already sent stays with the client.
+
+**Handle `playerId: null` in `view`** and hide every secret there: spectators see exactly what it returns, and without a `view` they see the whole state. If it throws, players are not affected, spectators get no update and the error goes to `createBame({ onError })`. `defineGameContract` checks this view too.
+
+In process (`createBame`) there is no `canSpectate`: the calling code is trusted, and any user ID without a seat gets the spectator view.
+
 ### App Version Tracking & Update Detection
 Every `createBameHandler` and `createBameClient` supports optional `appVersion?: string | AppVersionInfo` for zero-config or host-injected build version tracking:
 
