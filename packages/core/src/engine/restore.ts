@@ -50,9 +50,18 @@ export const restoreMatch = <
 	const players: PlayerRef[] = input.players.map((player, index) =>
 		typeof player === 'string'
 			? { id: player, index }
-			: { id: player.id, index },
+			: {
+					id: player.id,
+					index,
+					...(player.userId && player.userId !== player.id
+						? { userId: player.userId }
+						: {}),
+				},
 	);
-	if (new Set(players.map((p) => p.id)).size !== players.length)
+	if (
+		new Set(players.map((p) => p.id)).size !== players.length ||
+		new Set(players.map((p) => p.userId ?? p.id)).size !== players.length
+	)
 		throw new Error('Duplicate player IDs are not allowed');
 	if (players.length < game.minPlayers || players.length > game.maxPlayers)
 		throw new Error(

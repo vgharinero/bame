@@ -82,6 +82,20 @@ describe('runBotStep', () => {
 		expect(decide).not.toHaveBeenCalled();
 	});
 
+	it('plays a seat that was handed to the bot, and no longer for the one that had it', async () => {
+		const { bame, runtime, matchId, state } = await setup();
+		const decide = vi.fn((view: MatchView<State>) => [
+			{ move: 'add', args: [view.playerId === 'a' ? 5 : 1] },
+		]);
+		const step = (botId: string) =>
+			runBotStep<State>({ runtime, matchId, botId, decide });
+		await bame.matches.assignSeat({ matchId, playerId: 'a', userId: 'bot' });
+		expect(await step('a')).toMatchObject({ reason: 'not-awaiting' });
+		expect(decide).not.toHaveBeenCalled();
+		expect(await step('bot')).toMatchObject({ status: 'moved' });
+		expect((await state()).total).toBe(5);
+	});
+
 	it('falls through hidden-information rejections listed in retryOn', async () => {
 		const { runtime, matchId, state } = await setup();
 		const decide = () =>

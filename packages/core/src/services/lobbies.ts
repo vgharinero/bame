@@ -528,7 +528,10 @@ export const createLobbiesService = (
 				return save(lobby, { ...lobby, status: 'closed' });
 			}),
 
-		/** Reopen a completed round with the same members, readiness, code, and config. */
+		/**
+		 * Reopen a completed round with the same members, readiness, code, and
+		 * config. Someone who took over a seat only during the match is not one.
+		 */
 		rematch: (input: RematchLobbyInput): Promise<Lobby> =>
 			retryOnConflict(async () => {
 				const lobby = await loadAsHost(input);

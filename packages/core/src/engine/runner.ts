@@ -12,6 +12,7 @@ import {
 	type RandomProvider,
 	resolveRandomProvider,
 } from './random.js';
+import { rulesPlayer, rulesView } from './seats.js';
 import { isTurnAllowed } from './turn.js';
 import {
 	nextClock,
@@ -62,12 +63,6 @@ export interface ActionOptions {
 }
 
 const generateId = (): string => globalThis.crypto.randomUUID();
-
-/** `true` when `userId` holds a seat in `match`. */
-export const isMatchPlayer = (
-	match: Pick<Match, 'players'>,
-	userId: string | null | undefined,
-): boolean => userId != null && match.players.some((p) => p.id === userId);
 
 export const createMatch = <
 	TState,
@@ -210,7 +205,7 @@ function checkActor<TPlayer extends { id: string }>(
 		players: TPlayer[];
 		turn: { eliminated?: string[] };
 	},
-	userId: string,
+	playerId: string,
 	{ allowEliminated = false } = {},
 ): ErrorResult | { ok: true; player: TPlayer } {
 	if (match.status !== 'active')
@@ -219,14 +214,14 @@ function checkActor<TPlayer extends { id: string }>(
 			error: 'Match is already finished',
 			code: 'MATCH_FINISHED',
 		};
-	const player = match.players.find((p) => p.id === userId);
+	const player = match.players.find((p) => p.id === playerId);
 	if (!player)
 		return {
 			ok: false,
 			error: 'You are not a player in this match',
 			code: 'NOT_A_PLAYER',
 		};
-	if (!allowEliminated && match.turn.eliminated?.includes(userId))
+	if (!allowEliminated && match.turn.eliminated?.includes(playerId))
 		return ELIMINATED;
 	return { ok: true, player };
 }
@@ -240,13 +235,13 @@ export const applyMove = <
 >(
 	game: Game<TState, TMoves, TConfig, TView>,
 	match: Match<TState, TConfig>,
-	userId: string,
+	playerId: string,
 	moveName: K,
 	args: MoveArgs<TMoves[K]>,
 	now: number = Date.now(),
 	{ timedOut = false }: ActionOptions = {},
 ): ApplyMoveOutcome<TState, TConfig> => {
-	const actor = checkActor(match, userId);
+	const actor = checkActor(match, playerId);
 	if (!actor.ok) return actor;
 	const { player } = actor;
 
@@ -268,12 +263,12 @@ export const applyMove = <
 		};
 	}
 
-	const isOutOfTurn = match.turn.currentPlayerId !== userId;
+	const isOutOfTurn = match.turn.currentPlayerId !== playerId;
 	const isFreeMove = Boolean(game.turn?.freeMoves?.includes(moveName));
 	if (
 		!isTurnAllowed(game.turn as TurnOptions<string> | undefined, moveName, {
 			state: match.state,
-			playerId: userId,
+			playerId,
 			turn: match.turn,
 		})
 	)
@@ -297,7 +292,7 @@ export const applyMove = <
 		run: (ctx) => handler(ctx, ...clonedArgs),
 		record: {
 			turn: match.turn.number,
-			playerId: userId,
+			playerId,
 			move: moveName,
 			args: clonedArgs,
 			timestamp: now,
@@ -307,7 +302,7 @@ export const applyMove = <
 		// Free moves and out-of-turn moves do not consume one of the turn owner's moves.
 		countsAsTurnMove: !isOutOfTurn && !isFreeMove,
 		answersQuestion:
-			!isFreeMove && Boolean(match.turn.waitingFor?.includes(userId)),
+			!isFreeMove && Boolean(match.turn.waitingFor?.includes(playerId)),
 	});
 };
 
@@ -334,7 +329,7 @@ const runStep = <
 	step: Step<TState, TConfig>,
 ): ApplyMoveOutcome<TState, TConfig> => {
 	const { player, record, provider, countsAsTurnMove } = step;
-	const userId = player.id;
+	const playerId = player.id;
 	const now = record.timestamp;
 	const leaving = record.kind === 'forfeit';
 	const workingState = structuredClone(match.state);
@@ -352,7 +347,7 @@ const runStep = <
 	let explicitNextPlayerId: string | undefined;
 	const previousWaitingFor = match.turn.waitingFor ?? [];
 	const stillAwaited = previousWaitingFor.filter(
-		(id) => !leaving || id !== userId,
+		(id) => !leaving || id !== playerId,
 	);
 	let nextWaitingFor: string[] | undefined =
 		stillAwaited.length > 0 ? stillAwaited : undefined;
@@ -360,15 +355,15 @@ const runStep = <
 	let newQuestion = false;
 	const nextEliminated: string[] = [
 		...(match.turn.eliminated ?? []),
-		...(leaving ? [userId] : []),
+		...(leaving ? [playerId] : []),
 	];
 	let invalidEliminatedPlayerId: string | undefined;
 	const pendingNotifications: GameNotification[] = [];
 
 	const ctx: MoveContext<TState, TConfig> = {
 		state: workingState,
-		player: { ...player },
-		players: structuredClone(match.players),
+		player: rulesPlayer(player),
+		players: match.players.map(rulesPlayer),
 		turn: structuredClone(match.turn),
 		config: structuredClone(match.config),
 		random,
@@ -392,7 +387,7 @@ const runStep = <
 				recipients = match.players.map((p) => p.id);
 			} else if (input.to === 'opponents') {
 				recipients = match.players
-					.filter((p) => p.id !== userId)
+					.filter((p) => p.id !== playerId)
 					.map((p) => p.id);
 			} else if (typeof input.to === 'string') {
 				recipients = [input.to];
@@ -404,7 +399,7 @@ const runStep = <
 				id: generateId(),
 				matchId: match.id,
 				game: match.game,
-				fromPlayerId: userId,
+				fromPlayerId: playerId,
 				toPlayerIds: recipients,
 				type: input.type,
 				message: input.message,
@@ -430,7 +425,7 @@ const runStep = <
 					.map((p) => p.id);
 			} else if (target === 'opponents') {
 				ids = match.players
-					.filter((p) => p.id !== userId && !nextEliminated.includes(p.id))
+					.filter((p) => p.id !== playerId && !nextEliminated.includes(p.id))
 					.map((p) => p.id);
 			} else if (typeof target === 'string') {
 				ids = [target];
@@ -521,8 +516,8 @@ const runStep = <
 	assertJson(nextState, 'state');
 	const rawEndResult = game.endIf?.({
 		state: structuredClone(nextState),
-		player: { ...player },
-		players: structuredClone(match.players),
+		player: rulesPlayer(player),
+		players: match.players.map(rulesPlayer),
 		turn: {
 			...structuredClone(match.turn),
 			movesMade: nextMovesMade,
@@ -538,7 +533,7 @@ const runStep = <
 			? undefined
 			: rawEndResult;
 	const unknownWinner = rawOutcome?.winners?.find(
-		(id) => !isMatchPlayer(match, id),
+		(id) => !match.players.some((p) => p.id === id),
 	);
 	if (unknownWinner !== undefined)
 		return {
@@ -561,7 +556,7 @@ const runStep = <
 					),
 				}
 			: leaving && remaining.length === 1
-				? forfeitResult(match, userId, nextEliminated)
+				? forfeitResult(match, playerId, nextEliminated)
 				: undefined);
 
 	const eliminatedField =
@@ -618,7 +613,7 @@ const runStep = <
 		(newQuestion ||
 			nextTurn.number !== match.turn.number ||
 			!step.answersQuestion ||
-			awaited.includes(userId) ||
+			awaited.includes(playerId) ||
 			awaited.some((id) => !previousWaitingFor.includes(id)));
 	const sameQuestion = step.answersQuestion && !askedAgain;
 	const nextMatch: Match<TState, TConfig> = {
@@ -635,7 +630,7 @@ const runStep = <
 				? Object.fromEntries(
 						awaited.map((id) => [
 							id,
-							sameQuestion && id !== userId
+							sameQuestion && id !== playerId
 								? (match.waitingSince?.[id] ?? version)
 								: version,
 						]),
@@ -670,7 +665,7 @@ export const viewFor = <
 		? game.view({
 				state: clonedState,
 				playerId,
-				players: structuredClone(match.players),
+				players: match.players.map(rulesPlayer),
 				turn: structuredClone(match.turn),
 				config: structuredClone(match.config),
 			})
@@ -709,13 +704,13 @@ export const validateMove = <
 >(
 	game: Game<TState, TMoves, TConfig, TView>,
 	matchOrView: Match<TState, TConfig> | MatchView<TState>,
-	userId: string,
+	playerId: string,
 	moveName: K,
 	args: MoveArgs<TMoves[K]>,
 ): { ok: true } | ErrorResult => {
-	if (matchOrView.turn.eliminated?.includes(userId)) return ELIMINATED;
+	if (matchOrView.turn.eliminated?.includes(playerId)) return ELIMINATED;
 	if ('rngState' in matchOrView) {
-		const outcome = applyMove(game, matchOrView, userId, moveName, args);
+		const outcome = applyMove(game, matchOrView, playerId, moveName, args);
 		return outcome.ok ? { ok: true } : outcome;
 	}
 
@@ -723,13 +718,13 @@ export const validateMove = <
 		if (
 			!isTurnAllowed(game.turn as TurnOptions<string> | undefined, moveName, {
 				state: matchOrView.state,
-				playerId: userId,
+				playerId,
 				turn: matchOrView.turn,
 			})
 		)
 			return { ok: false, error: 'Not your turn', code: 'NOT_YOUR_TURN' };
 		const res = game.checkMove(
-			matchOrView as unknown as MatchView<TView>,
+			rulesView(matchOrView as unknown as MatchView<TView>),
 			moveName,
 			args,
 		);
@@ -756,12 +751,12 @@ export const validateMove = <
 		seed: 'dry-run-seed',
 		history: [],
 	};
-	const outcome = applyMove(game, syntheticMatch, userId, moveName, args);
+	const outcome = applyMove(game, syntheticMatch, playerId, moveName, args);
 	return outcome.ok ? { ok: true } : outcome;
 };
 
 /**
- * Returns `true` if `userId` can legally execute `moveName` with `args` right now.
+ * Returns `true` if `playerId` can legally execute `moveName` with `args` right now.
  * Ideal for disabling or highlighting buttons in React / Console UIs without duplicating rules.
  */
 export const canMove = <
@@ -773,12 +768,15 @@ export const canMove = <
 >(
 	game: Game<TState, TMoves, TConfig, TView>,
 	matchOrView: Match<TState, TConfig> | MatchView<TState>,
-	userId: string,
+	playerId: string,
 	moveName: K,
 	...args: MoveArgs<TMoves[K]>
-): boolean => validateMove(game, matchOrView, userId, moveName, args).ok;
+): boolean => validateMove(game, matchOrView, playerId, moveName, args).ok;
 
-/** The match right after setup, rebuilt from its id, players, config, seed, random provider and `createdAt`. */
+/**
+ * The match right after setup, rebuilt from its id, players, config, seed,
+ * random provider and `createdAt`. Seats stay with whoever controls them now.
+ */
 export const initialMatch = <
 	TState,
 	TMoves extends MoveMap<TState>,
@@ -790,15 +788,17 @@ export const initialMatch = <
 		Match<TState, TConfig>,
 		'id' | 'players' | 'config' | 'seed' | 'createdAt'
 	> & { randomProviderId?: string },
-): Match<TState, TConfig> =>
-	createMatch(game, {
+): Match<TState, TConfig> => ({
+	...createMatch(game, {
 		id: match.id,
 		players: match.players.map((p) => p.id),
 		config: match.config,
 		seed: match.seed,
 		randomProviderId: match.randomProviderId,
 		now: match.createdAt,
-	});
+	}),
+	players: structuredClone(match.players),
+});
 
 /** Apply one recorded move or forfeit to `match`. */
 export const applyRecord = <
@@ -888,7 +888,7 @@ export const undoMove = <
 >(
 	game: Game<TState, TMoves, TConfig, TView>,
 	match: Match<TState, TConfig>,
-	userId: string,
+	playerId: string,
 	now: number = Date.now(),
 ): ApplyMoveOutcome<TState, TConfig> => {
 	if (!game.turn?.allowUndo) {
@@ -898,7 +898,7 @@ export const undoMove = <
 			code: 'UNDO_DISABLED',
 		};
 	}
-	const actor = checkActor(match, userId, { allowEliminated: true });
+	const actor = checkActor(match, playerId, { allowEliminated: true });
 	if (!actor.ok) return actor;
 	if (match.history.length === 0) {
 		return { ok: false, error: 'No moves to undo', code: 'NOTHING_TO_UNDO' };
@@ -906,7 +906,7 @@ export const undoMove = <
 
 	const last = match.history.at(-1);
 	// Leaving, or running out of time, is final.
-	if (last?.playerId !== userId || last.kind || last.timedOut)
+	if (last?.playerId !== playerId || last.kind || last.timedOut)
 		return {
 			ok: false,
 			error: 'Only the last mover may undo',
@@ -950,7 +950,7 @@ function forfeitResult(
 }
 
 /**
- * Forfeit / resign a match on behalf of `userId`.
+ * Forfeit / resign a match on behalf of `playerId`.
  * When the game defines `onForfeit`, it runs, then `endIf` may give the result.
  * Failing that, a single remaining opponent wins and two or more play on.
  * Without `onForfeit`, two or more opponents finish with `{ winner: null, reason }`.
@@ -963,16 +963,16 @@ export const forfeitMatch = <
 >(
 	game: Game<TState, TMoves, TConfig, TView>,
 	match: Match<TState, TConfig>,
-	userId: string,
+	playerId: string,
 	now: number = Date.now(),
 	{ timedOut = false }: ActionOptions = {},
 ): ApplyMoveOutcome<TState, TConfig> => {
-	const actor = checkActor(match, userId);
+	const actor = checkActor(match, playerId);
 	if (!actor.ok) return actor;
 	const eliminated = match.turn.eliminated ?? [];
 	const record: MoveRecord = {
 		turn: match.turn.number,
-		playerId: userId,
+		playerId,
 		move: 'forfeit',
 		args: [],
 		timestamp: now,
@@ -981,7 +981,7 @@ export const forfeitMatch = <
 	};
 
 	const remainingOpponents = match.players.filter(
-		(p) => p.id !== userId && !eliminated.includes(p.id),
+		(p) => p.id !== playerId && !eliminated.includes(p.id),
 	);
 	const notifications: GameNotification[] =
 		remainingOpponents.length > 0
@@ -990,10 +990,10 @@ export const forfeitMatch = <
 						id: generateId(),
 						matchId: match.id,
 						game: match.game,
-						fromPlayerId: userId,
+						fromPlayerId: playerId,
 						toPlayerIds: remainingOpponents.map((p) => p.id),
 						type: 'forfeit',
-						message: `${userId} forfeited the match`,
+						message: `${playerId} forfeited the match`,
 						timestamp: now,
 					},
 				]
@@ -1025,7 +1025,7 @@ export const forfeitMatch = <
 		...match,
 		version: match.version + 1,
 		status: 'finished',
-		result: forfeitResult(match, userId, [...eliminated, userId]),
+		result: forfeitResult(match, playerId, [...eliminated, playerId]),
 		history: [...match.history, record],
 		waitingSince: undefined,
 		updatedAt: now,

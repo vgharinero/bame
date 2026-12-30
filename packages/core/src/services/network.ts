@@ -1,4 +1,4 @@
-import { isMatchPlayer } from '../engine/runner.js';
+import { isMatchPlayer } from '../engine/seats.js';
 import { isLobbyMember } from './lobbies.js';
 import { requestScope } from './request-scope.js';
 import { BameTransportError } from './transport-error.js';
@@ -271,6 +271,14 @@ export const createBameHandler = (
 			return null;
 		return fail(403, 'FORBIDDEN', 'Forbidden: match membership required');
 	};
+	/** The match as `user` may see it, even if seats change hands meanwhile. */
+	const readMatch = async (req: Request, id: string, user: string | null) => {
+		for (;;) {
+			const viewer = await authorizeMatch(req, id, user);
+			const view = await bame.matches.get(id, viewer);
+			if (!view || !viewer || view.playerId !== null) return view;
+		}
+	};
 	/** The player a match stream belongs to, or `null` for an allowed spectator. */
 	const authorizeMatchStream = async (
 		req: Request,
@@ -342,7 +350,7 @@ export const createBameHandler = (
 			const trusted = { ...input, userId: user as string };
 			if (action.method === 'start') {
 				const match = await bame.lobbies.start(trusted as StartLobbyInput);
-				return bame.matches.get(match.id, user);
+				return readMatch(req, match.id, user);
 			}
 			// Every other lobby write takes the trusted input and returns a snapshot.
 			return lobbyView(await bame.lobbies[action.method](trusted as never));
@@ -350,8 +358,7 @@ export const createBameHandler = (
 		if (action.service === 'matches') {
 			if (action.method === 'get') {
 				const user = await identity(req, action.args[1], false);
-				const viewer = await authorizeMatch(req, action.args[0], user);
-				return bame.matches.get(action.args[0], viewer);
+				return readMatch(req, action.args[0], user);
 			}
 			if (action.method === 'list') {
 				const filter = action.args[0] ?? {};
@@ -470,6 +477,10 @@ export const createBameHandler = (
 			channel: string;
 			/** Realtime channel to listen to; for a match, set by `authorize`. */
 			source: string;
+			/** The `source` that `unsub` stops. */
+			listeningTo?: string;
+			/** The client has been told that the stream is live. */
+			ready: boolean;
 			/** Match streams: the player, or `null` for a spectator. */
 			viewer?: string | null;
 			isMatch: boolean;
@@ -477,7 +488,7 @@ export const createBameHandler = (
 			isPresence: boolean;
 			presenceScope?: string;
 			presenceUserId?: string;
-			presenceStreamKey?: string;
+			presenceHeld?: { key: string; scope: string; userId: string };
 			authorize: () => Promise<void>;
 			snapshot: () => Promise<unknown>;
 			unsub: Unsubscribe;
@@ -513,6 +524,7 @@ export const createBameHandler = (
 			const entry: StreamEntry = {
 				channel,
 				source: channel,
+				ready: false,
 				isMatch: Boolean(match),
 				isNotification: Boolean(notification),
 				isPresence,
@@ -533,13 +545,14 @@ export const createBameHandler = (
 					}
 					if (match) {
 						const viewer = await authorizeMatchStream(req, resource, owner);
-						if (entry.viewer !== undefined && viewer !== entry.viewer)
+						// The same user may gain or lose a seat; another user never takes over.
+						if (entry.viewer && viewer && viewer !== entry.viewer)
 							fail(403, 'FORBIDDEN', 'Forbidden: match access changed');
 						entry.viewer = viewer;
 						entry.source = viewer
 							? matchPlayerChannel(resource, viewer)
 							: matchSpectatorChannel(resource);
-						if (viewer) entry.presenceUserId = viewer;
+						entry.presenceUserId = viewer ?? undefined;
 						return;
 					}
 					const user = await identity(
@@ -596,7 +609,11 @@ export const createBameHandler = (
 		const acquirePresence = (entry: StreamEntry) => {
 			if (!entry.presenceScope || !entry.presenceUserId) return;
 			const key = `${entry.presenceScope}::${entry.presenceUserId}`;
-			entry.presenceStreamKey = key;
+			entry.presenceHeld = {
+				key,
+				scope: entry.presenceScope,
+				userId: entry.presenceUserId,
+			};
 			const pending = pendingOffline.get(key);
 			if (pending) {
 				clearTimeout(pending);
@@ -605,11 +622,9 @@ export const createBameHandler = (
 			activePresenceStreams.set(key, (activePresenceStreams.get(key) ?? 0) + 1);
 		};
 		const releasePresence = (entry: StreamEntry) => {
-			const key = entry.presenceStreamKey;
-			const scope = entry.presenceScope;
-			const uid = entry.presenceUserId;
-			if (!key || !scope || !uid) return;
-			entry.presenceStreamKey = undefined;
+			if (!entry.presenceHeld) return;
+			const { key, scope, userId } = entry.presenceHeld;
+			entry.presenceHeld = undefined;
 			const remaining = (activePresenceStreams.get(key) ?? 1) - 1;
 			if (remaining <= 0) {
 				activePresenceStreams.delete(key);
@@ -620,7 +635,7 @@ export const createBameHandler = (
 					if ((activePresenceStreams.get(key) ?? 0) <= 0) {
 						void bame.presence.report({
 							scope,
-							userId: uid,
+							userId,
 							status: 'offline',
 						});
 					}
@@ -678,28 +693,72 @@ export const createBameHandler = (
 						dispose();
 					}
 				};
-				const emitEntry = (entry: StreamEntry, payload?: unknown) => {
+				/** Run `task` after the entry's earlier ones, so access checks never cross. */
+				const enqueue = (entry: StreamEntry, task: () => Promise<unknown>) => {
 					entry.serial = entry.serial
 						.then(async () => {
-							if (closed || entry.disposed) return;
-							await entry.authorize();
-							let out: unknown;
-							if (entry.isNotification || entry.isPresence) {
-								if (payload) out = payload;
-								else if (entry.isPresence) out = await entry.snapshot();
-							} else {
-								const current = await entry.snapshot();
-								if (entry.isMatch) {
-									const view = current as MatchView;
-									out = { version: view.version, view };
-								} else out = current;
-							}
-							if (out !== undefined && !closed && !entry.disposed) {
-								send(mux ? { channel: entry.channel, data: out } : out);
-							}
+							if (!closed && !entry.disposed) await task();
 						})
 						.catch((err) => entryError(entry, err));
 					return entry.serial;
+				};
+				/**
+				 * Check access again. When the user gained or lost their seat, move
+				 * the stream to the channel that is theirs now, which sends a fresh
+				 * view, and return `false`.
+				 */
+				const recheck = async (entry: StreamEntry): Promise<boolean> => {
+					await entry.authorize();
+					if (closed || entry.disposed) return false;
+					if (entry.source === entry.listeningTo) return true;
+					entry.unsub();
+					releasePresence(entry);
+					acquirePresence(entry);
+					listen(entry, true);
+					return false;
+				};
+				const emitEntry = (entry: StreamEntry, payload?: unknown) =>
+					enqueue(entry, async () => {
+						if (!(await recheck(entry))) return;
+						let out: unknown;
+						if (entry.isNotification || entry.isPresence) {
+							if (payload) out = payload;
+							else if (entry.isPresence) out = await entry.snapshot();
+						} else {
+							const current = await entry.snapshot();
+							if (entry.isMatch) {
+								const view = current as MatchView;
+								// The seat was handed over since the check above.
+								if (entry.viewer && view.playerId === null) {
+									void emitEntry(entry);
+									return;
+								}
+								out = { version: view.version, view };
+							} else out = current;
+						}
+						if (out !== undefined && !closed && !entry.disposed) {
+							send(mux ? { channel: entry.channel, data: out } : out);
+						}
+					});
+				const listen = (entry: StreamEntry, moved = false) => {
+					let quiet = moved;
+					entry.listeningTo = entry.source;
+					entry.unsub = bame.realtime.subscribe(
+						entry.source,
+						(payload) => emitEntry(entry, payload),
+						{
+							onReady: async () => {
+								await emitEntry(entry);
+								if (closed || entry.disposed) return;
+								// A move is not a new connection for the client.
+								if (!quiet || !entry.ready)
+									send(mux ? { channel: entry.channel } : {}, 'ready');
+								entry.ready = true;
+								quiet = false;
+							},
+							onError: (err) => entryError(entry, err),
+						},
+					);
 				};
 				for (let i = 0; i < entries.length; i++) {
 					const entry = entries[i];
@@ -708,24 +767,12 @@ export const createBameHandler = (
 						entryError(entry, initErr);
 						continue;
 					}
-					entry.unsub = bame.realtime.subscribe(
-						entry.source,
-						(payload) => emitEntry(entry, payload),
-						{
-							onReady: async () => {
-								await emitEntry(entry);
-								if (!closed && !entry.disposed) {
-									send(mux ? { channel: entry.channel } : {}, 'ready');
-								}
-							},
-							onError: (err) => entryError(entry, err),
-						},
-					);
+					listen(entry);
 				}
 				timer = setInterval(() => {
 					for (const entry of entries) {
 						if (entry.disposed) continue;
-						void entry.authorize().catch((err) => entryError(entry, err));
+						void enqueue(entry, () => recheck(entry));
 					}
 					if (!closed) controller.enqueue(encoder.encode(': heartbeat\n\n'));
 				}, 15000);

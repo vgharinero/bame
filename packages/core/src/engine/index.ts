@@ -8,6 +8,7 @@ export * from './restore.js';
 export * from './result.js';
 export * from './rng.js';
 export * from './runner.js';
+export * from './seats.js';
 export * from './turn.js';
 export * from './turn-timeout.js';
 export * from './turn-timer.js';

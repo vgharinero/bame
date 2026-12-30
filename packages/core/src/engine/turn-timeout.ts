@@ -1,4 +1,5 @@
 import { omitUndefined } from '../store/json.js';
+import { rulesPlayer } from './seats.js';
 import { awaitingPlayers, isAwaitingPlayer } from './turn.js';
 import type {
 	ClockLimits,
@@ -38,7 +39,7 @@ const timeoutContext = <TState, TConfig>(
 ): TurnTimeoutContext<TState, TConfig> =>
 	structuredClone({
 		state: match.state,
-		players: match.players,
+		players: match.players.map(rulesPlayer),
 		turn: match.turn,
 		config: match.config,
 	});
@@ -351,7 +352,7 @@ export const nextTimeout = <
 		playerId,
 		action: game.turnTimeout.action({
 			...timeoutContext(match),
-			player: { ...player },
+			player: rulesPlayer(player),
 			clock: bankEmpty === undefined ? 'turn' : 'bank',
 		}),
 	};

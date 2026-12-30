@@ -150,6 +150,7 @@ export function useBotTurn<TView, TProfile = unknown>(
 			options.state,
 			options.turn,
 			options.aiPlayers,
+			options.players,
 			options.actor,
 			options.enabled,
 			options.delayMs,

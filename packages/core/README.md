@@ -309,6 +309,35 @@ An allowed spectator uses `matches.get`, `matches.subscribe` and the client stor
 
 In process (`createBame`) there is no `canSpectate`: the calling code is trusted, and any user ID without a seat gets the spectator view.
 
+### Handing a Seat to Someone Else (`matches.assignSeat`)
+When a player goes away, another person or a bot can continue for them:
+
+```ts
+await serverBame.matches.assignSeat({ matchId, playerId: 'alice', userId: 'carol' });
+```
+
+Carol gets everything the seat has (its private view, moves, undo, forfeit, notifications, the thinking time left) and its result goes to her profile. Alice is left as a spectator at once, on her open streams too: they switch to the spectator view if `canSpectate` allows her, and close with `FORBIDDEN` otherwise. Hand the seat back with `userId: 'alice'`. It fails with `UNKNOWN_PLAYER`, `PLAYER_ELIMINATED`, `MATCH_FINISHED`, or `ALREADY_SEATED` when that user already has another seat, since a user controls at most one.
+
+**A seat is not a user.** `players[].id` is the seat, permanent and the only identity your rules, turns, history and results ever see. `players[].userId` appears only on a seat someone else took over. So:
+- On clients, compare turns with `view.playerId` (the viewer's seat), never with the signed-in user's ID. The client stores already do.
+- For a seat's name, avatar or presence use `controllerOf(view, playerId)`. `seatOf(match, userId)` goes the other way.
+- Hooks receive seats: in `onNotify` alert `notification.toUserIds ?? notification.toPlayerIds`, and in `onMove` use `controllerOf(event.match, id)`.
+
+`assignSeat` checks no permission, so remote clients cannot call it and `createBameClient` does not have it. Decide who may in an endpoint of your own, e.g. the lobby host replacing an absent player with a bot:
+
+```ts
+const match = await serverBame.storage.get<Match>('matches', matchId);
+const lobby = match && (await serverBame.storage.get<Lobby>('lobbies', match.lobbyId ?? match.id));
+if (!match || lobby?.hostId !== sessionUserId) return new Response(null, { status: 403 });
+const { entries } = await serverBame.presence.get(matchPresenceScope(matchId));
+if (entries[controllerOf(match, playerId)]?.status === 'online') return new Response(null, { status: 409 });
+await serverBame.matches.assignSeat({ matchId, playerId, userId: 'bot-1' }); // then run the bot on your server
+```
+
+To let players pass on only their own seat, take it from the session instead: `playerId: seatOf(match, sessionUserId)?.id`.
+
+The change is not a move: it is not in the history, cannot be undone with `undo`, and survives undo, replays, forks and snapshots. The lobby does not change either: its members, and so the next `rematch`, are still the original people. Whoever stood in joins the reopened lobby like anyone else, and the host can `kick` a member who is gone.
+
 ### App Version Tracking & Update Detection
 Every `createBameHandler` and `createBameClient` supports optional `appVersion?: string | AppVersionInfo` for zero-config or host-injected build version tracking:
 
@@ -343,7 +372,7 @@ Or pass `appVersion` explicitly to `createBameHandler(bame, { appVersion, ... })
 - `lobbies.kick({ userId, lobbyId, targetUserId })` *(host only, while open)* removes another waiting member without closing the room; repeated kicks are idempotent.
 - `lobbies.close({ userId, lobbyId })` *(host only)* persists/publishes a `closed` lobby snapshot without deleting completed matches; closed rooms cannot be joined or started.
 - `lobbies.start({ userId, lobbyId })` *(host only)* is idempotent on repeated calls and returns the existing active match.
-- `lobbies.rematch({ userId, lobbyId, matchId })` *(host only, after completion)* reopens the same room with its members, readiness, code, and config for a new match.
+- `lobbies.rematch({ userId, lobbyId, matchId })` *(host only, after completion)* reopens the same room with its members, readiness, code, and config for a new match. Someone who only took over a seat (`matches.assignSeat`) is not a member.
 - `lobbies.previewByCode(code)` inspects an open invitation without joining it (returning game/player limits and member names/avatars while redacting config, readiness, stats, and match state; returns `null` when closed, started, missing, or ambiguous).
 
 ### Remote Client Identity, Deadlines & Cancellation

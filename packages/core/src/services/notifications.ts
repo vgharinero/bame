@@ -9,7 +9,7 @@ export interface MoveWaitingEvent {
 }
 
 /**
- * Returns unique player IDs that newly require an action after a move
+ * Returns unique player IDs (reach their users with `controllerOf`) that newly require an action after a move
  * (excluding the mover, players already waiting before the move, and any
  * already-alerted recipients).
  */

@@ -1,13 +1,14 @@
 import {
 	applyRecords,
-	createMatch,
 	defaultRandomProvider,
 	type Game,
 	type GameResult,
+	initialMatch,
 	type Match,
 	type MatchStatus,
 	type MoveMap,
 	type MoveRecord,
+	type PlayerRef,
 	resolveRandomProvider,
 	restoreMatch,
 	startClock,
@@ -34,6 +35,8 @@ export interface MatchSnapshot<TState = unknown, TConfig = unknown> {
 	rulesVersion: string;
 	randomProviderId: string;
 	players: string[];
+	/** Who controls each seat that was handed to someone else, by player ID. */
+	controllers?: Record<string, string>;
 	config: TConfig;
 	seed: string;
 	/** The match's creation time (replays start from it). Absent in older snapshots. */
@@ -58,6 +61,9 @@ export function exportSnapshot<TState, TConfig>(
 		throw new Error(
 			`Match belongs to game "${match.game}", not "${game.name}"`,
 		);
+	const handedOver = match.players.flatMap(({ id, userId }) =>
+		userId ? [[id, userId] as const] : [],
+	);
 	return jsonClone({
 		format: 'bame.snapshot',
 		version: 1,
@@ -65,6 +71,9 @@ export function exportSnapshot<TState, TConfig>(
 		rulesVersion: match.rulesVersion,
 		randomProviderId: match.randomProviderId,
 		players: match.players.map((p) => p.id),
+		...(handedOver.length > 0
+			? { controllers: Object.fromEntries(handedOver) }
+			: {}),
 		config: match.config,
 		seed: match.seed,
 		createdAt: match.createdAt,
@@ -118,6 +127,13 @@ export function importSnapshot<
 		);
 	const now = options.now ?? Date.now();
 	const id = options.id ?? globalThis.crypto.randomUUID();
+	const players: PlayerRef[] = snapshot.players.map((playerId, index) => ({
+		id: playerId,
+		index,
+		...(snapshot.controllers?.[playerId]
+			? { userId: snapshot.controllers[playerId] }
+			: {}),
+	}));
 	const createdAt = snapshot.createdAt ?? snapshot.meta?.createdAt ?? now;
 
 	let error: string;
@@ -128,13 +144,13 @@ export function importSnapshot<
 		error = `Rules version changed (${snapshot.rulesVersion} → ${rulesVersion})`;
 	else {
 		try {
-			const start = createMatch(game, {
+			const start = initialMatch(game, {
 				id,
-				players: snapshot.players,
+				players,
 				config: snapshot.config,
 				seed: snapshot.seed,
 				randomProviderId: snapshot.randomProviderId,
-				now: createdAt,
+				createdAt,
 			});
 			const replayed = applyRecords(game, start, snapshot.history);
 			const diverged =
@@ -158,7 +174,7 @@ export function importSnapshot<
 
 	const match = restoreMatch(game, {
 		id,
-		players: snapshot.players,
+		players,
 		config: snapshot.config,
 		seed: snapshot.seed,
 		rngState: snapshot.rngState,

@@ -595,3 +595,68 @@ describe('watching a match without a seat', () => {
 		}
 	});
 });
+
+it.each([
+	['spectators allowed', true],
+	['spectators refused', false],
+])('follows a seat that changes hands over HTTP (%s)', async (_, open) => {
+	const server = createBame({ games: [counterGame] });
+	const handler = createBameHandler(server, {
+		unsafeTrustClientIds: true,
+		canSpectate: () => open,
+	});
+	const bame = createBameClient({
+		url: 'http://localhost/api/bame',
+		fetch: (input, init) => handler.fetch(new Request(input, init)),
+	});
+	const { id } = await startLobbyMatch(server.lobbies, {
+		game: counterGame.name,
+		players: ['alice', 'bob'],
+	});
+	const openStore = async (userId: string) => {
+		const store = createMatchStore(bame, counterGame, { userId, matchId: id });
+		await vi.waitFor(() =>
+			expect(store.getSnapshot().connection).toBe('connected'),
+		);
+		return store;
+	};
+	const alice = await openStore('alice');
+	const early = open ? await openStore('carol') : undefined;
+	expect(early?.canMove('add', 1) ?? false).toBe(false);
+	await server.matches.assignSeat({
+		matchId: id,
+		playerId: 'alice',
+		userId: 'carol',
+	});
+	const carol = early ?? (await openStore('carol'));
+	try {
+		await vi.waitFor(() =>
+			expect(carol.getSnapshot()).toMatchObject({
+				view: { playerId: 'alice' },
+				isMyTurn: true,
+				isWaitingForMe: true,
+				error: null,
+			}),
+		);
+		expect(carol.checkMove('add', 1)).toBe('allowed');
+		await vi.waitFor(() =>
+			expect(alice.getSnapshot()).toMatchObject(
+				open
+					? { connection: 'connected', isMyTurn: false, error: null }
+					: { connection: 'error', errorDetails: { code: 'FORBIDDEN' } },
+			),
+		);
+		expect(await alice.moves.add(1)).toMatchObject({ ok: false });
+		expect(await carol.moves.add(1)).toMatchObject({ ok: true });
+		expect(carol.getSnapshot()).toMatchObject({
+			isMyTurn: false,
+			state: { count: 1 },
+		});
+		expect(carol.canMove('add', 1)).toBe(false);
+		expect(await carol.undo()).toMatchObject({ ok: true });
+		expect(await carol.forfeit()).toMatchObject({ ok: true });
+	} finally {
+		alice.destroy();
+		carol.destroy();
+	}
+});

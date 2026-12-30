@@ -118,6 +118,10 @@ Someone without a seat watches the match live if the server's `canSpectate` allo
 `view.playerId` is `null`, `isMyTurn` and `isWaitingForMe` stay `false`, and moves return
 `NOT_A_PLAYER`.
 
+The server can hand a seat to another user mid-match (`matches.assignSeat`), so compare turns
+with `view.playerId` (your seat), not with `userId`, and use `controllerOf(view, playerId)` from
+`@bame/core` for the user behind a seat (name, avatar, presence).
+
 ### `useLobby(controlledLobbyId?)`
 Subscribes to a lobby's realtime state (controlled or uncontrolled) and provides helpers to create, join by ID or 6-letter join code, toggle ready, leave, or start the match:
 

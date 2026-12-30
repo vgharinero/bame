@@ -127,6 +127,7 @@ export type UseBotTurnOptions<TView, TProfile = unknown> = WithRefs<
 	| 'state'
 	| 'turn'
 	| 'aiPlayers'
+	| 'players'
 	| 'actor'
 	| 'enabled'
 	| 'speedMultiplier'
@@ -156,6 +157,7 @@ export function useBotTurn<TView, TProfile = unknown>(
 		state: toValue(options.state),
 		turn: toValue(options.turn),
 		aiPlayers: toValue(options.aiPlayers),
+		players: toValue(options.players),
 		actor: toValue(options.actor),
 		enabled: toValue(options.enabled),
 		delayMs: options.delayMs,

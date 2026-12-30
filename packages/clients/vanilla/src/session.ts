@@ -1,4 +1,10 @@
-import { awaitingPlayers, type BameRuntime, type TurnState } from '@bame/core';
+import {
+	awaitingPlayers,
+	type BameRuntime,
+	controllerOf,
+	type PlayerRef,
+	type TurnState,
+} from '@bame/core';
 import { createListenerSet, type ReadableStore } from './internal.js';
 
 export interface SessionSeat<TProfile = unknown> {
@@ -46,15 +52,20 @@ export function deriveSessionRoster<
 }
 
 /**
- * Determine which AI seat (if any) should act next. Checks out-of-turn
+ * Determine which AI player (if any) should act next. Checks out-of-turn
  * `turn.waitingFor` interrupts before falling back to `turn.currentPlayerId`.
+ * Pass the view's `players` to follow seats that were handed over: the result
+ * is then the bot in control, as in `aiPlayers`.
  */
 export function resolveBotActor(
 	turn: Pick<TurnState, 'currentPlayerId' | 'waitingFor'> | null | undefined,
 	aiPlayers: ReadonlySet<string>,
+	players: PlayerRef[] = [],
 ): string | undefined {
 	if (!turn || aiPlayers.size === 0) return undefined;
-	return awaitingPlayers(turn).find((playerId) => aiPlayers.has(playerId));
+	return awaitingPlayers(turn)
+		.map((playerId) => controllerOf({ players }, playerId))
+		.find((userId) => aiPlayers.has(userId));
 }
 
 export interface BotTurnContext<TView, TProfile = unknown> {
@@ -73,7 +84,9 @@ export interface BotTurnOptions<TView, TProfile = unknown> {
 	state: TView | null;
 	turn?: TurnState | null;
 	aiPlayers?: ReadonlySet<string>;
-	/** Explicit actor ID; defaults to `resolveBotActor(turn, aiPlayers)`. */
+	/** The view's `players`, so bots play the seats handed to them. */
+	players?: PlayerRef[];
+	/** Explicit actor ID; defaults to `resolveBotActor(turn, aiPlayers, players)`. */
 	actor?: string;
 	enabled: boolean;
 	/** Base think delay in ms or resolver callback (default `400`). */
@@ -142,7 +155,7 @@ export function createBotTurnController<TView, TProfile = unknown>(
 	const resolveActor = (opts: BotTurnOptions<TView, TProfile>) =>
 		opts.actor ??
 		(opts.aiPlayers
-			? resolveBotActor(opts.turn ?? null, opts.aiPlayers)
+			? resolveBotActor(opts.turn ?? null, opts.aiPlayers, opts.players)
 			: undefined);
 
 	const getScope = (opts: BotTurnOptions<TView, TProfile>) =>

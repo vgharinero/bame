@@ -1,6 +1,7 @@
 import readline from 'node:readline/promises';
 import {
 	type BameRuntime,
+	controllerOf,
 	createBame,
 	type Game,
 	type Lobby,
@@ -406,10 +407,11 @@ const runOnlineConsoleSession = async <
 					return;
 				}
 
-				if (view.turn.currentPlayerId !== myUserId) {
+				const { playerId } = view;
+				if (playerId === null || view.turn.currentPlayerId !== playerId) {
 					helpers.print(
 						c.dim(
-							`⏳ Waiting for ${c.bold(view.turn.currentPlayerId)} to make a move...`,
+							`⏳ Waiting for ${c.bold(controllerOf(view, view.turn.currentPlayerId))} to make a move...`,
 						),
 					);
 					return;
@@ -422,7 +424,7 @@ const runOnlineConsoleSession = async <
 						await options.onTurn({
 							...helpers,
 							view,
-							playerId: myUserId,
+							playerId,
 							move: async (moveName, ...args) => {
 								const res = await bame.matches.move<TView, TMoves>({
 									userId: myUserId,
@@ -577,7 +579,7 @@ export const runConsoleGame = async <
 				if (publicCheck.status === 'finished') {
 					const finalView = await bame.matches.get<TView>(
 						match.id,
-						publicCheck.turn.currentPlayerId,
+						controllerOf(publicCheck, publicCheck.turn.currentPlayerId),
 					);
 					if (finalView) {
 						helpers.print('');
@@ -589,27 +591,28 @@ export const runConsoleGame = async <
 				}
 
 				const activePlayerId = publicCheck.turn.currentPlayerId;
+				const activeUserId = controllerOf(publicCheck, activePlayerId);
 
 				if (
 					options.passAndPlay &&
 					playerIds.length > 1 &&
-					activePlayerId !== currentTerminalHolder
+					activeUserId !== currentTerminalHolder
 				) {
 					helpers.clear();
 					helpers.print('');
 					helpers.print(
 						formatBox(
-							`Pass the terminal to ${c.bold(c.yellow(activePlayerId))} and press ${c.bold('[Enter]')}`,
+							`Pass the terminal to ${c.bold(c.yellow(activeUserId))} and press ${c.bold('[Enter]')}`,
 							{ title: c.yellow('🔒 Pass & Play'), color: c.yellow },
 						),
 					);
 					await helpers.ask('');
-					currentTerminalHolder = activePlayerId;
+					currentTerminalHolder = activeUserId;
 				}
 
 				const playerView = await bame.matches.get<TView>(
 					match.id,
-					activePlayerId,
+					activeUserId,
 				);
 				if (!playerView) break;
 
@@ -624,7 +627,7 @@ export const runConsoleGame = async <
 						playerId: activePlayerId,
 						move: async (moveName, ...args) => {
 							const res = await bame.matches.move<TView, TMoves>({
-								userId: activePlayerId,
+								userId: activeUserId,
 								matchId: match.id,
 								move: moveName,
 								args,

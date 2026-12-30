@@ -1,3 +1,4 @@
+import { controllerOf } from '@bame/core';
 import { html } from 'lit-html';
 import { live } from 'lit-html/directives/live.js';
 import { NETWORK_OVERRIDES } from '../../network.js';
@@ -85,7 +86,7 @@ export function networkTab(ctx: TabContext) {
 			<div class="settings-card">
 				<div class="card-body">
 					${players.map(({ id }) => {
-						const key = `${NETWORK_OVERRIDES.presencePrefix}${id}`;
+						const key = `${NETWORK_OVERRIDES.presencePrefix}${controllerOf({ players }, id)}`;
 						const value = overrides[key];
 						const current = typeof value === 'string' ? value : '';
 						return html`<div class="card-row">

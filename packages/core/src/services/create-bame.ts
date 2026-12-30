@@ -92,9 +92,12 @@ export interface BameRuntime {
 	};
 	/**
 	 * `load`/`getFull` are local dev tooling only (`allowMatchLoad`);
-	 * `expireDue` is for the server's own schedule.
+	 * `expireDue` and `assignSeat` are for the server's own code.
 	 */
-	matches: Omit<BameInstance['matches'], 'load' | 'getFull' | 'expireDue'> &
+	matches: Omit<
+		BameInstance['matches'],
+		'load' | 'getFull' | 'expireDue' | 'assignSeat'
+	> &
 		Partial<Pick<BameInstance['matches'], 'load' | 'getFull'>>;
 	profiles: Pick<
 		BameInstance['profiles'],

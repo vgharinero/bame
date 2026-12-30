@@ -7,7 +7,7 @@ export const matchSpectatorChannel = (matchId: string) =>
 	`match:${encodeURIComponent(matchId)}:spectators`;
 
 /**
- * Send spectators their view of a stored match. A `view` that cannot handle
+ * Send spectators (and the channel `alsoTo`) their view of a stored match. A `view` that cannot handle
  * `playerId: null` is reported and leaves them without this update; it never
  * affects the players.
  */
@@ -17,16 +17,15 @@ export const publishSpectatorView = (
 	match: Match,
 	realtime: Realtime,
 	onError?: ErrorReporter,
-	eventId?: string,
+	{ eventId, alsoTo }: { eventId?: string; alsoTo?: string } = {},
 ): Promise<void> =>
 	bestEffort(
-		() => {
+		async () => {
 			const view = viewFor(game, match, null);
 			assertJson(view, 'view');
-			return realtime.publish(matchSpectatorChannel(match.id), {
-				version: match.version,
-				view,
-			});
+			const snapshot = { version: match.version, view };
+			await realtime.publish(matchSpectatorChannel(match.id), snapshot);
+			if (alsoTo) await realtime.publish(alsoTo, snapshot);
 		},
 		{
 			matchId: match.id,

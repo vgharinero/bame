@@ -1,6 +1,6 @@
 import type { GameResult, Match } from '../engine/index.js';
 import { playerOutcome } from '../engine/result.js';
-import { isMatchPlayer } from '../engine/runner.js';
+import { controllerOf, seatOf } from '../engine/seats.js';
 import {
 	type Realtime,
 	type Storage,
@@ -66,8 +66,9 @@ function addResult(
 	profile: Profile,
 	result: GameResult,
 	game: string,
+	playerId: string,
 ): Profile {
-	const outcome = playerOutcome(result, profile.id);
+	const outcome = playerOutcome(result, playerId);
 	const add = (stats: ProfileStats): ProfileStats => ({
 		wins: stats.wins + Number(outcome === 'win'),
 		losses: stats.losses + Number(outcome === 'loss'),
@@ -85,13 +86,16 @@ function addResult(
 			...profile.statsByGame,
 			[game]: {
 				...add(previous),
-				totalScore: previous.totalScore + (result.scores?.[profile.id] ?? 0),
+				totalScore: previous.totalScore + (result.scores?.[playerId] ?? 0),
 			},
 		},
 	};
 }
 
-/** Prepare result writes; the caller commits these with the terminal match. */
+/**
+ * Prepare result writes, for whoever controls each seat now. The caller commits these with
+ * the terminal match.
+ */
 export async function prepareResultWrites(
 	storage: Storage,
 	match: Match,
@@ -100,11 +104,13 @@ export async function prepareResultWrites(
 		profiles: Profile[] = [];
 	if (!match.result) return { operations, profiles };
 	for (const player of match.players) {
-		const existing = await storage.get<Profile>('profiles', player.id);
+		const userId = controllerOf(match, player.id);
+		const existing = await storage.get<Profile>('profiles', userId);
 		const updated = addResult(
-			existing ?? newProfile(player.id),
+			existing ?? newProfile(userId),
 			match.result,
 			match.game,
+			player.id,
 		);
 		updated.version = existing ? existing.version + 1 : 1;
 		updated.updatedAt = Date.now();
@@ -160,7 +166,7 @@ export const createProfilesService = (
 						...(await storage.find<Profile>('profiles')).map((p) => p.id),
 						...(
 							await storage.find<Match>('matches', { status: 'finished' })
-						).flatMap((m) => m.players.map((p) => p.id)),
+						).flatMap((m) => m.players.map((p) => controllerOf(m, p.id))),
 					]),
 				];
 		const rebuilt: Profile[] = [];
@@ -178,9 +184,11 @@ export const createProfilesService = (
 					// Re-read on every attempt so a retry never writes stale stats.
 					for (const match of await storage.find<Match>('matches', {
 						status: 'finished',
-					}))
-						if (match.result && isMatchPlayer(match, id))
-							next = addResult(next, match.result, match.game);
+					})) {
+						const seat = seatOf(match, id);
+						if (match.result && seat)
+							next = addResult(next, match.result, match.game, seat.id);
+					}
 					await storage.update('profiles', next, current.version);
 					await publish(next);
 					return next;
@@ -197,7 +205,9 @@ export const createProfilesService = (
 			if (!match || match.status !== 'finished')
 				throw new Error('A finished match is required');
 			return (
-				await Promise.all(match.players.map((p) => rebuildStats(p.id)))
+				await Promise.all(
+					match.players.map((p) => rebuildStats(controllerOf(match, p.id))),
+				)
 			).flat();
 		},
 		get: (id: string) => storage.get<Profile>('profiles', id),

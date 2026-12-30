@@ -35,6 +35,17 @@ describe('session helpers & stores', () => {
 			resolveBotActor({ currentPlayerId: 'human', waitingFor: ['bot-2'] }, ai),
 		).toBe('bot-2');
 		expect(resolveBotActor({ currentPlayerId: 'bot-1' }, ai)).toBe('bot-1');
+		// Seats that changed hands: bot-1 took over the human's, a guest took over bot-2's.
+		const players = [
+			{ id: 'human', index: 0, userId: 'bot-1' },
+			{ id: 'bot-2', index: 1, userId: 'guest' },
+		];
+		expect(resolveBotActor({ currentPlayerId: 'human' }, ai, players)).toBe(
+			'bot-1',
+		);
+		expect(
+			resolveBotActor({ currentPlayerId: 'bot-2' }, ai, players),
+		).toBeUndefined();
 
 		const roster = deriveSessionRoster([
 			{ id: 'h1', username: 'human', isAi: false, avatar: 2 },

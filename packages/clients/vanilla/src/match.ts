@@ -1,6 +1,7 @@
 import {
 	type BameRuntime,
 	canMove as checkCanMove,
+	controllerOf,
 	type ErrorDetails,
 	type ErrorResult,
 	type Game,
@@ -16,7 +17,9 @@ import {
 	type MoveResult,
 	type MovesOf,
 	resultWinners,
+	rulesView,
 	type StateOf,
+	seatOf,
 	startLobbyMatch,
 	type TurnOptions,
 	type TurnState,
@@ -176,25 +179,25 @@ export function createMatchStore<
 		slowActing = false;
 	};
 
-	/** `false` for a spectator, and until the first view arrives. */
-	const isSeated = () =>
-		view !== null &&
-		view.playerId !== null &&
-		view.players.some((p) => p.id === currentUserId);
+	/** The seat this user plays: none for a spectator, or until the first view arrives. */
+	const mySeat = (): string | undefined =>
+		view && view.playerId !== null
+			? seatOf(view, currentUserId)?.id
+			: undefined;
 
 	const buildSnapshot = (): MatchStoreSnapshot<TView> => {
 		const turn = view?.turn ?? null;
 		const status = view?.status ?? null;
+		const seat = mySeat();
 		const isMyTurn =
 			status === 'active' &&
-			isSeated() &&
-			turn?.currentPlayerId === currentUserId;
+			seat !== undefined &&
+			turn?.currentPlayerId === seat;
 		const isWaitingForMe =
 			status === 'active' &&
-			isSeated() &&
+			seat !== undefined &&
 			Boolean(
-				turn?.waitingFor?.includes(currentUserId) ||
-					turn?.currentPlayerId === currentUserId,
+				turn?.waitingFor?.includes(seat) || turn?.currentPlayerId === seat,
 			);
 		return {
 			matchId: currentMatchId,
@@ -347,7 +350,7 @@ export function createMatchStore<
 			emitter.emit();
 			return err;
 		}
-		if (view ? !isSeated() : !currentUserId) {
+		if (view ? mySeat() === undefined : !currentUserId) {
 			const err: ErrorResult = {
 				ok: false,
 				error: 'You are not a player in this match',
@@ -410,10 +413,10 @@ export function createMatchStore<
 					if (
 						autoSwitchSeat &&
 						nextView.status === 'active' &&
-						nextView.turn.currentPlayerId &&
-						nextView.turn.currentPlayerId !== currentUserId
+						nextView.turn.currentPlayerId
 					) {
-						pendingSeatSwitch = nextView.turn.currentPlayerId;
+						const next = controllerOf(nextView, nextView.turn.currentPlayerId);
+						if (next !== currentUserId) pendingSeatSwitch = next;
 					}
 				}
 			}
@@ -484,11 +487,12 @@ export function createMatchStore<
 		moveName: K,
 		...args: MoveArgs<TMoves[K]>
 	): MoveCheck => {
+		const seat = mySeat();
 		if (
 			!view ||
 			view.status !== 'active' ||
-			!isSeated() ||
-			view.turn.eliminated?.includes(currentUserId) ||
+			seat === undefined ||
+			view.turn.eliminated?.includes(seat) ||
 			!Object.hasOwn(game.moves, moveName)
 		) {
 			return 'denied';
@@ -496,20 +500,20 @@ export function createMatchStore<
 		if (
 			!isTurnAllowed(game.turn as TurnOptions<string> | undefined, moveName, {
 				state: view.state,
-				playerId: currentUserId,
+				playerId: seat,
 				turn: view.turn,
 			})
 		) {
 			return 'denied';
 		}
 		if (game.checkMove) {
-			return game.checkMove(structuredClone(view), moveName, args);
+			return game.checkMove(structuredClone(rulesView(view)), moveName, args);
 		}
 		if (!game.view) {
 			return checkCanMove(
 				game,
 				view as unknown as MatchView<StateOf<TGame>>,
-				currentUserId,
+				seat,
 				moveName,
 				...args,
 			)

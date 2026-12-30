@@ -5,8 +5,14 @@ import type { GameRandom, RandomProvider } from './random.js';
 export type PlayerConfig = number | { min: number; max: number };
 
 export interface PlayerRef {
+	/** The seat's permanent identity: the only one that rules, turns and results use. */
 	id: string;
 	index: number;
+	/**
+	 * The user who controls the seat, set only while that is not user `id`
+	 * (see `matches.assignSeat`). Game rules never receive it.
+	 */
+	userId?: string;
 }
 
 /** How a match ended. Use `playerOutcome` to ask how it went for one player. */
@@ -67,6 +73,11 @@ export interface GameNotification<TData = unknown> {
 	game: string;
 	fromPlayerId: string;
 	toPlayerIds: string[];
+	/**
+	 * The users to reach, set only when someone else controls a recipient's
+	 * seat; otherwise they are `toPlayerIds`.
+	 */
+	toUserIds?: string[];
 	type: string;
 	message: string;
 	data?: TData;

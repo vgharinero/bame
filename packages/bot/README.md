@@ -153,10 +153,11 @@ createBotTurnController({
 
 Each call makes **at most one successful move**. Candidates are tried best-first:
 - A `(state fingerprint, action)` pair that already succeeded this turn is skipped, which stops no-op loops. The memory is a bounded per-runtime `WeakMap`, keyed per `(matchId, botId)` and reset on a new turn or a new `generation`.
+- `botId` is the bot's user ID. To let a bot continue for a player who left, hand it the seat on the server with `bame.matches.assignSeat({ matchId, playerId, userId: botId })`; its seat is then `view.playerId`, so use that, not `botId`, inside `decide`. The bot turn controller (`useBotTurn`) follows such seats when you also pass it `players: view.players`.
 - When a match is replaced in place (undo to an earlier turn, a devtools fork, import or scenario), pass a new `generation`: otherwise the bot skips moves it already made from the same state in the same turn. With the controller, change its `resetKey` (`useBotTurn({ resetKey })` in React/Vue) and forward it: `runStep: ({ resetKey, ... }) => runBotStep({ ..., generation: resetKey })`.
 - `maxUsesPerTurn` is counted per `usageKey`.
 - Only `retryOn` codes fall through to the next candidate. Any other rejection throws a `BameError`. `DEFAULT_FATAL_CODES` (`CONFLICT`, `FORBIDDEN`, `NOT_YOUR_TURN`, …) always halt, and thrown transport errors propagate.
-- By default the bot only acts when core's `isAwaitingPlayer(view, botId)` holds (override with `shouldAct`).
+- By default the bot only acts when core's `isAwaitingPlayer(view, view.playerId)` holds, and never without a seat (override with `shouldAct`).
 
 It returns `{ status: 'moved', action, view }` or `{ status: 'idle', reason }`.
 

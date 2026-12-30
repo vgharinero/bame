@@ -3,11 +3,14 @@ import {
 	type ApplyMoveOutcome,
 	applyMove,
 	applyTimeout,
+	assignSeat,
 	awaitingPlayers,
+	controllerOf,
 	forfeitMatch,
 	type Game,
 	type GameNotification,
 	isAwaitingPlayer,
+	isMatchPlayer,
 	isOverdue,
 	type Match,
 	type MatchStatus,
@@ -15,10 +18,10 @@ import {
 	type MoveArgs,
 	type MoveMap,
 	restoreMatch,
+	seatOf,
 	undoMove,
 	viewFor,
 } from '../engine/index.js';
-import { isMatchPlayer } from '../engine/runner.js';
 import {
 	assertJson,
 	canonicalJson,
@@ -58,6 +61,16 @@ export interface MatchActionInput {
 	matchId: string;
 }
 
+export interface AssignSeatInput {
+	matchId: string;
+	/** The seat to hand over (`players[].id` in views). */
+	playerId: string;
+	/** Who controls it from now on: a person or a bot. */
+	userId: string;
+}
+
+export type AssignSeatResult = { ok: true; version: number } | ErrorResult;
+
 export interface ListMatchesFilter {
 	/** Only return matches where this user is a participant (and project the view for this user) */
 	userId?: string;
@@ -74,6 +87,7 @@ export interface BameMoveHookEvent {
 	requestId?: string;
 	match: Match;
 	previousMatch: Match;
+	/** The seat that moved; `controllerOf(match, playerId)` is its user. */
 	playerId: string;
 	move: string;
 	args: unknown[];
@@ -95,7 +109,8 @@ export interface BameHooks {
 	onMove?: (event: BameMoveHookEvent) => void | Promise<void>;
 	/**
 	 * Invoked for each notification emitted via `ctx.notify(...)` inside a move
-	 * (e.g. trade offers or discard requests).
+	 * (e.g. trade offers or discard requests). Alert
+	 * `notification.toUserIds ?? notification.toPlayerIds`.
 	 */
 	onNotify?: (notification: GameNotification) => void | Promise<void>;
 }
@@ -129,7 +144,7 @@ type AnyGame = Game<any, any, any, any>;
 
 interface CommittedAction {
 	kind: 'move' | 'undo' | 'forfeit';
-	userId: string;
+	playerId: string;
 	move?: string;
 	args?: unknown[];
 	requestId?: string;
@@ -145,14 +160,14 @@ interface CommittedAction {
 const isStale = (
 	kind: CommittedAction['kind'],
 	match: Match,
-	userId: string,
+	playerId: string,
 	expectedVersion: number,
 ): boolean => {
 	if (expectedVersion === match.version) return false;
 	if (expectedVersion > match.version) return true;
 	if (kind === 'forfeit') return false;
-	const askedAt = match.turn.waitingFor?.includes(userId)
-		? match.waitingSince?.[userId]
+	const askedAt = match.turn.waitingFor?.includes(playerId)
+		? match.waitingSince?.[playerId]
 		: undefined;
 	return kind !== 'move' || askedAt === undefined || expectedVersion < askedAt;
 };
@@ -177,6 +192,76 @@ export const createMatchesService = (
 		if (!game) throw new Error(`Unknown game ${name}`);
 		return game;
 	};
+	/**
+	 * What every player is about to see. Built before the write, so a broken
+	 * game view cannot produce an ambiguous success.
+	 */
+	const viewsOf = (game: AnyGame, match: Match) =>
+		match.players.map(({ id: playerId }) => {
+			const view = viewFor(game, match, playerId);
+			assertJson(view, 'view');
+			return { playerId, view };
+		});
+	const publishViews = async (
+		match: Match,
+		views: ReturnType<typeof viewsOf>,
+		context: { matchId: string; eventId?: string },
+	) => {
+		for (const { playerId, view } of views)
+			await bestEffort(
+				() =>
+					realtime.publish(
+						matchPlayerChannel(match.id, controllerOf(match, playerId)),
+						{ version: match.version, view },
+					),
+				{ ...context, operation: 'match.publish' },
+				onError,
+			);
+	};
+	const turnNotification = (
+		match: Match,
+		eventId: string,
+		fromPlayerId: string,
+		toPlayerIds: string[],
+	): GameNotification => ({
+		id: JSON.stringify([eventId, 'turn']),
+		matchId: match.id,
+		game: match.game,
+		fromPlayerId,
+		toPlayerIds,
+		type: 'your_turn',
+		message: `Action required from you in ${match.game}!`,
+		timestamp: match.updatedAt,
+	});
+	/** Say which users to reach where a recipient's seat was handed over. */
+	const addressed = (
+		match: Match,
+		notification: GameNotification,
+	): GameNotification => {
+		const { toPlayerIds } = notification;
+		const toUserIds = toPlayerIds.map((id) => controllerOf(match, id));
+		return toUserIds.some((id, i) => id !== toPlayerIds[i])
+			? { ...notification, toUserIds }
+			: notification;
+	};
+	const notify = async (
+		notifications: readonly GameNotification[],
+		context: { matchId: string; eventId: string },
+	) => {
+		for (const notification of notifications) {
+			for (const id of notification.toUserIds ?? notification.toPlayerIds)
+				await bestEffort(
+					() => realtime.publish(userNotificationChannel(id), notification),
+					{ ...context, operation: 'notification.publish' },
+					onError,
+				);
+			await bestEffort(
+				() => hooks?.onNotify?.(structuredClone(notification)),
+				{ ...context, operation: 'hook.onNotify' },
+				onError,
+			);
+		}
+	};
 	/** Persist an accepted action, then publish views, notifications and hooks. */
 	const commit = async (
 		game: AnyGame,
@@ -186,10 +271,9 @@ export const createMatchesService = (
 	) => {
 		const { kind, timedOut } = action;
 		const eventId = JSON.stringify([match.id, outcome.match.version, kind]);
-		const notifications = outcome.notifications.map((n, i) => ({
-			...n,
-			id: JSON.stringify([eventId, i]),
-		}));
+		const notifications = outcome.notifications.map((n, i) =>
+			addressed(match, { ...n, id: JSON.stringify([eventId, i]) }),
+		);
 		if (kind !== 'undo' && outcome.match.status === 'active') {
 			const before = new Set(awaitingPlayers(match.turn));
 			// "Someone left" goes to everyone, so it does not replace a turn alert.
@@ -199,27 +283,23 @@ export const createMatchesService = (
 					.flatMap((n) => n.toPlayerIds),
 			);
 			const recipients = awaitingPlayers(outcome.match.turn).filter(
-				(id) => id !== action.userId && !before.has(id) && !notified.has(id),
+				(id) => id !== action.playerId && !before.has(id) && !notified.has(id),
 			);
 			if (recipients.length)
-				notifications.push({
-					id: JSON.stringify([eventId, 'turn']),
-					matchId: match.id,
-					game: match.game,
-					fromPlayerId: action.userId,
-					toPlayerIds: recipients,
-					type: 'your_turn',
-					message: `Action required from you in ${match.game}!`,
-					timestamp: outcome.match.updatedAt,
-				});
+				notifications.push(
+					addressed(
+						match,
+						turnNotification(
+							outcome.match,
+							eventId,
+							action.playerId,
+							recipients,
+						),
+					),
+				);
 		}
 		assertJson(notifications, 'notifications');
-		// Projection is checked before commit so a broken game view cannot produce an ambiguous success.
-		const views = outcome.match.players.map((player) => ({
-			player,
-			view: viewFor(game, outcome.match, player.id),
-		}));
-		for (const { view } of views) assertJson(view, 'view');
+		const views = viewsOf(game, outcome.match);
 		const resultWrites =
 			outcome.match.status === 'finished'
 				? await prepareResultWrites(storage, outcome.match)
@@ -241,30 +321,11 @@ export const createMatchesService = (
 				{ ...context, operation: 'profile.publish' },
 				onError,
 			);
-		for (const { player, view } of views)
-			await bestEffort(
-				() =>
-					realtime.publish(matchPlayerChannel(match.id, player.id), {
-						version: outcome.match.version,
-						view,
-					}),
-				{ ...context, operation: 'match.publish' },
-				onError,
-			);
-		await publishSpectatorView(game, outcome.match, realtime, onError, eventId);
-		for (const notification of notifications) {
-			for (const id of notification.toPlayerIds)
-				await bestEffort(
-					() => realtime.publish(userNotificationChannel(id), notification),
-					{ ...context, operation: 'notification.publish' },
-					onError,
-				);
-			await bestEffort(
-				() => hooks?.onNotify?.(structuredClone(notification)),
-				{ ...context, operation: 'hook.onNotify' },
-				onError,
-			);
-		}
+		await publishViews(outcome.match, views, context);
+		await publishSpectatorView(game, outcome.match, realtime, onError, {
+			eventId,
+		});
+		await notify(notifications, context);
 		if (kind === 'move')
 			await bestEffort(
 				() =>
@@ -273,7 +334,7 @@ export const createMatchesService = (
 						requestId: action.requestId,
 						match: structuredClone(outcome.match),
 						previousMatch: structuredClone(match),
-						playerId: action.userId,
+						playerId: action.playerId,
 						move: action.move ?? '',
 						args: structuredClone(action.args ?? []),
 						turnChanged:
@@ -296,7 +357,7 @@ export const createMatchesService = (
 						requestId: action.requestId,
 						match: structuredClone(outcome.match),
 						previousMatch: structuredClone(match),
-						playerId: action.userId,
+						playerId: action.playerId,
 						action: kind,
 						...(timedOut ? { timedOut } : {}),
 					}),
@@ -331,7 +392,7 @@ export const createMatchesService = (
 					const record = outcome.match.history[match.history.length];
 					await commit(game, match, outcome, {
 						kind: record.kind ?? 'move',
-						userId: record.playerId,
+						playerId: record.playerId,
 						move: record.move,
 						args: record.args,
 						timedOut: true,
@@ -397,7 +458,8 @@ export const createMatchesService = (
 				const match = await loadCurrent(input.matchId);
 				if (!match)
 					return { ok: false, error: 'Match not found', code: 'NOT_FOUND' };
-				if (!isMatchPlayer(match, input.userId))
+				const playerId = seatOf(match, input.userId)?.id;
+				if (playerId === undefined)
 					return {
 						ok: false,
 						error: 'You are not a player in this match',
@@ -419,14 +481,14 @@ export const createMatchesService = (
 						};
 					return {
 						ok: true,
-						view: viewFor(game, match, input.userId) as MatchView<TView>,
+						view: viewFor(game, match, playerId) as MatchView<TView>,
 						appliedVersion: receipt.appliedVersion,
 						duplicate: true,
 					};
 				}
 				if (
 					input.expectedVersion !== undefined &&
-					isStale(kind, match, input.userId, input.expectedVersion)
+					isStale(kind, match, playerId, input.expectedVersion)
 				)
 					return {
 						ok: false,
@@ -438,13 +500,13 @@ export const createMatchesService = (
 						? applyMove(
 								game,
 								match,
-								input.userId,
+								playerId,
 								input.move ?? '',
 								input.args ?? [],
 							)
 						: kind === 'undo'
-							? undoMove(game, match, input.userId)
-							: forfeitMatch(game, match, input.userId);
+							? undoMove(game, match, playerId)
+							: forfeitMatch(game, match, playerId);
 				if (!outcome.ok) return outcome;
 				if (input.requestId)
 					outcome.match.receipts = [
@@ -457,10 +519,16 @@ export const createMatchesService = (
 							digest,
 						},
 					].slice(-64);
-				const views = await commit(game, match, outcome, { ...input, kind });
+				const views = await commit(game, match, outcome, {
+					kind,
+					playerId,
+					move: input.move,
+					args: input.args,
+					requestId: input.requestId,
+				});
 				return {
 					ok: true,
-					view: views.find((v) => v.player.id === input.userId)
+					view: views.find((v) => v.playerId === playerId)
 						?.view as MatchView<TView>,
 					appliedVersion: outcome.match.version,
 					duplicate: false,
@@ -486,7 +554,7 @@ export const createMatchesService = (
 			return viewFor(
 				game,
 				match,
-				isMatchPlayer(match, userId) ? userId : null,
+				seatOf(match, userId)?.id ?? null,
 			) as MatchView<TView>;
 		},
 
@@ -504,14 +572,21 @@ export const createMatchesService = (
 
 			if (filter.waitingForUserId) {
 				const target = filter.waitingForUserId;
-				filtered = filtered.filter((m) => isAwaitingPlayer(m, target));
+				filtered = filtered.filter((m) => {
+					const seat = seatOf(m, target);
+					return seat !== undefined && isAwaitingPlayer(m, seat.id);
+				});
 			}
 
 			filtered.sort((a, b) => b.updatedAt - a.updatedAt);
 
 			return filtered.map((m) => {
 				const game = requireGame(m.game);
-				return viewFor(game, m, filter.userId ?? null) as MatchView<TView>;
+				return viewFor(
+					game,
+					m,
+					seatOf(m, filter.userId)?.id ?? null,
+				) as MatchView<TView>;
 			});
 		},
 
@@ -549,6 +624,66 @@ export const createMatchesService = (
 			return changed;
 		},
 		/**
+		 * Hand a seat of an active match to another person or bot. They get
+		 * everything its player has, and whoever had it is left as a spectator.
+		 * Trusted: it checks no permission, so remote clients cannot call it.
+		 * Decide who may, then call it from the server.
+		 */
+		async assignSeat(input: AssignSeatInput): Promise<AssignSeatResult> {
+			const { matchId, playerId, userId } = input;
+			if (!userId)
+				return {
+					ok: false,
+					error: 'userId is required',
+					code: 'INVALID_REQUEST',
+				};
+			return retryOnConflict(
+				async (): Promise<AssignSeatResult> => {
+					const match = await loadCurrent(matchId);
+					if (!match)
+						return { ok: false, error: 'Match not found', code: 'NOT_FOUND' };
+					const game = requireGame(match.game);
+					const outcome = assignSeat(match, playerId, userId);
+					if (!outcome.ok) return outcome;
+					const next = outcome.match;
+					if (next === match) return { ok: true, version: match.version };
+					const views = viewsOf(game, next);
+					await storage.commit([
+						{
+							type: 'update',
+							collection: 'matches',
+							doc: next,
+							expectedVersion: match.version,
+						},
+					]);
+					const eventId = JSON.stringify([matchId, next.version, 'assignSeat']);
+					const context = { matchId, eventId };
+					await publishViews(next, views, context);
+					await publishSpectatorView(game, next, realtime, onError, {
+						eventId,
+						// Makes the open streams of whoever had the seat check their access.
+						alsoTo: matchPlayerChannel(matchId, controllerOf(match, playerId)),
+					});
+					if (isAwaitingPlayer(next, playerId))
+						await notify(
+							[
+								addressed(
+									next,
+									turnNotification(next, eventId, playerId, [playerId]),
+								),
+							],
+							context,
+						);
+					return { ok: true, version: next.version };
+				},
+				() => ({
+					ok: false,
+					error: 'Concurrent updates; retry later',
+					code: 'CONFLICT',
+				}),
+			);
+		},
+		/**
 		 * Live views for `userId`, or the spectator view if they have no seat (or
 		 * pass `null`). In-process callers are trusted; `createBameHandler` is
 		 * what checks who may watch.
@@ -569,14 +704,16 @@ export const createMatchesService = (
 					({ view, version }) => callback(view, version),
 					options,
 				);
-			// Who is seated is only known from the match, so listen to both and
-			// drop spectator views for players.
+			// Who is seated is only known from the match and may change, so listen
+			// to both channels and keep only what each is for.
 			const ready = new Set<string>();
 			const listen = (channel: string, spectating: boolean) =>
 				realtime.subscribe<Snapshot>(
 					channel,
 					({ view, version }) => {
-						if (!spectating || !isMatchPlayer(view, userId))
+						if (
+							spectating ? !isMatchPlayer(view, userId) : view.playerId !== null
+						)
 							return callback(view, version);
 					},
 					{
@@ -642,12 +779,7 @@ export const createMatchesService = (
 					...restored,
 					version: (existing?.version ?? 0) + 1,
 				};
-				// Projection is checked before commit, as for moves.
-				const views = doc.players.map((player) => ({
-					player,
-					view: viewFor(game, doc, player.id),
-				}));
-				for (const { view } of views) assertJson(view, 'view');
+				const views = viewsOf(game, doc);
 				await storage.commit([
 					existing
 						? {
@@ -660,16 +792,7 @@ export const createMatchesService = (
 				]);
 				return { doc, views };
 			});
-			for (const { player, view } of views)
-				await bestEffort(
-					() =>
-						realtime.publish(matchPlayerChannel(doc.id, player.id), {
-							version: doc.version,
-							view,
-						}),
-					{ matchId: doc.id, operation: 'match.publish' },
-					onError,
-				);
+			await publishViews(doc, views, { matchId: doc.id });
 			await publishSpectatorView(game, doc, realtime, onError);
 		},
 

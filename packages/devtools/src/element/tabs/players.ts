@@ -1,3 +1,4 @@
+import { controllerOf } from '@bame/core';
 import { html, nothing } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { NETWORK_OVERRIDES } from '../../network.js';
@@ -232,7 +233,10 @@ export function playersTab(ctx: TabContext) {
 		({ id }) => {
 			const seat = host.view.seat?.(id);
 			const name = ctx.seatName(id);
-			const presence = overrides[`${NETWORK_OVERRIDES.presencePrefix}${id}`];
+			const presence =
+				overrides[
+					`${NETWORK_OVERRIDES.presencePrefix}${controllerOf(view, id)}`
+				];
 			const yours = sandbox ? sandbox.controlled.includes(id) : viewer === id;
 			const stalled =
 				Boolean(sandbox) &&

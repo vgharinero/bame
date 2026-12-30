@@ -478,5 +478,6 @@ export default function OnlinePage() {
   - Omit `userId` on `<BameProvider bame={bame} persist="local">` to auto-generate and persist a guest ID in `localStorage`, or pass `userId={session.user.id}` and `profile={{ displayName, avatarUrl }}` from your Auth provider.
   - On the server, pass `createBameHandler(serverBame, { getUserId: async (req) => ... })` to verify cookies/JWTs and block player impersonation.
 - **Spectators:** Pass `canSpectate: ({ userId, match }) => boolean` to `createBameHandler` (without it, only players can read a match). An allowed spectator opens `useMatch(game, matchId)` as usual and gets live `view({ playerId: null })` updates; `isMyTurn` and `isWaitingForMe` stay `false` and moves return `NOT_A_PLAYER`.
+- **Replacing a player mid-match:** On the server, `await bame.matches.assignSeat({ matchId, playerId: 'alice', userId: 'bot-1' })` hands Alice's seat to another person or bot. It checks no permission and remote clients cannot call it, so put your own rule in front. Rules keep seeing the seat (`'alice'`); in UI code compare turns with `view.playerId`, not the user ID, and use `controllerOf(view, playerId)` from `@bame/core` for names and avatars.
 - **Server push/email hooks (`createBame`):**
-  `createBame({ games: [catan], hooks: { onMove: async (evt) => { ... }, onNotify: async (n) => { ... } } })`
+  `createBame({ games: [catan], hooks: { onMove: async (evt) => { ... }, onNotify: async (n) => { ... } } })` (alert `n.toUserIds ?? n.toPlayerIds`)

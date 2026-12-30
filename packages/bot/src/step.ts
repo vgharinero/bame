@@ -137,13 +137,17 @@ export type BotDecision<TAction extends BotMove> =
 export interface RunBotStepOptions<TView, TAction extends BotMove = BotMove> {
 	runtime: BotMatchRuntime;
 	matchId: string;
+	/** The bot's user ID. Its seat is `view.playerId`, which differs once a seat is handed to it. */
 	botId: string;
 	/** Candidate moves best-first (typically `botActions(...)` or a search ranking). */
 	decide: (
 		view: MatchView<TView>,
 	) => Iterable<BotDecision<TAction>> | Promise<Iterable<BotDecision<TAction>>>;
-	/** Whether the bot should act on this view (default core `isAwaitingPlayer`). */
-	shouldAct?: (view: MatchView<TView>, botId: string) => boolean;
+	/**
+	 * Whether the bot, playing seat `playerId`, should act on this view (default
+	 * core `isAwaitingPlayer`). Not asked while the bot has no seat.
+	 */
+	shouldAct?: (view: MatchView<TView>, playerId: string) => boolean;
 	/**
 	 * Extra precondition (e.g. "the trade I was asked about is still pending").
 	 * Checked on the initial view and re-checked on a fresh view after every
@@ -218,7 +222,7 @@ export async function runBotStep<TView, TAction extends BotMove = BotMove>(
 	let attempts = 0;
 	const view = await runtime.matches.get<TView>(matchId, botId);
 	if (!view) return { status: 'idle', reason: 'missing', attempts };
-	if (!shouldAct(view, botId))
+	if (view.playerId === null || !shouldAct(view, view.playerId))
 		return { status: 'idle', reason: 'not-awaiting', attempts };
 	if (guard && !guard(view))
 		return { status: 'idle', reason: 'guard', attempts };
