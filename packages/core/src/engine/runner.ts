@@ -343,6 +343,7 @@ const runStep = <
 	// If an out-of-turn player makes an allowed out-of-turn move (e.g. accepting a trade
 	// or a forced discard), keep the turn on the current turn owner by default.
 	let shouldEndTurn = countsAsTurnMove ? nextMovesMade >= movesPerTurn : false;
+	let endedExplicitly = false;
 	let explicitNextPlayerId: string | undefined;
 	const previousWaitingFor = match.turn.waitingFor ?? [];
 	const stillAwaited = previousWaitingFor.filter(
@@ -369,11 +370,13 @@ const runStep = <
 		...(record.timedOut ? { timedOut: true } : {}),
 		endTurn: (nextPlayerId?: string) => {
 			shouldEndTurn = true;
+			endedExplicitly = true;
 			explicitNextPlayerId = nextPlayerId;
 			return createEndTurnDirective(nextPlayerId);
 		},
 		keepTurn: () => {
 			shouldEndTurn = false;
+			endedExplicitly = false;
 			explicitNextPlayerId = undefined;
 			return createKeepTurnDirective();
 		},
@@ -431,8 +434,8 @@ const runStep = <
 			}
 			const eligibleIds = ids.filter((id) => !nextEliminated.includes(id));
 			nextWaitingFor = eligibleIds.length > 0 ? eligibleIds : undefined;
-			// Waiting on players during a turn implicitly keeps the current turn open
-			if (nextWaitingFor) {
+			// Waiting on players keeps the current turn open unless the move ends it itself
+			if (nextWaitingFor && !endedExplicitly) {
 				shouldEndTurn = false;
 			}
 		},
@@ -584,6 +587,8 @@ const runStep = <
 			currentPlayerIndex: nextIndex,
 			currentPlayerId: match.players[nextIndex].id,
 			movesMade: 0,
+			// Only a question this step asked opens the next turn; older ones end with theirs.
+			...(asked && nextWaitingFor ? { waitingFor: nextWaitingFor } : {}),
 			...eliminatedField,
 		};
 	} else {
@@ -600,12 +605,13 @@ const runStep = <
 	assertJson(endResult, 'result');
 	const version = match.version + 1;
 	const awaited = nextTurn.waitingFor ?? [];
-	// The rest of the group is still on the same question only if this step was one
-	// of its answers and did not ask again (the actor, someone new, or everyone).
+	// The rest of the group is still on the same question only if this step was one of its
+	// answers, in the same turn, and did not ask again (the actor, someone new, or everyone).
 	const askedAgain =
 		asked &&
 		awaited.length > 0 &&
 		(newQuestion ||
+			nextTurn.number !== match.turn.number ||
 			!step.answersQuestion ||
 			awaited.includes(userId) ||
 			awaited.some((id) => !previousWaitingFor.includes(id)));

@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { checkReplayConsistency, simulate } from '../testing/index.js';
 import {
+	applyMove,
+	applyTimeout,
 	createMatch,
 	defineGame,
+	endTurn,
 	forfeitMatch,
+	keepTurn,
+	type Match,
 	type MoveContext,
 	replayMatch,
 	restoreMatch,
@@ -309,5 +314,154 @@ describe('turnTimeout', () => {
 		const untimed = simulate(game, { config: {} as never });
 		expect(untimed.match).not.toHaveProperty('deadline');
 		expect(() => untimed.expire()).toThrow('No turn timeout is running');
+	});
+});
+
+describe('asking a question in the move that ends the turn', () => {
+	type Step =
+		| ['waitFor', string[] | 'all' | null]
+		| ['endTurn', string?]
+		| ['keepTurn']
+		| ['eliminate', string]
+		| ['return endTurn', string?]
+		| ['return keepTurn'];
+	interface Scripted {
+		script: Step[];
+	}
+	const run = (ctx: MoveContext<Scripted>, steps: Step[]) => {
+		for (const [name, arg] of steps) {
+			if (name === 'waitFor') ctx.waitFor(arg as string[]);
+			else if (name === 'endTurn') ctx.endTurn(arg as string);
+			else if (name === 'keepTurn') ctx.keepTurn();
+			else if (name === 'eliminate') ctx.eliminate(arg as string);
+			else
+				return name === 'return endTurn' ? endTurn(arg as string) : keepTurn();
+		}
+	};
+	const scripted = defineGame({
+		name: 'scripted',
+		players: { min: 2, max: 4 },
+		setup: ({ config }: { config: Scripted }): Scripted => config,
+		moves: {
+			act: (ctx: MoveContext<Scripted>, steps: Step[]) => run(ctx, steps),
+			timeout: (ctx: MoveContext<Scripted>) => run(ctx, ctx.state.script),
+		},
+		onForfeit: (ctx) => run(ctx, ctx.state.script),
+		turnTimeout: { ms: 1000, action: () => ({ move: 'timeout' }) },
+	});
+	const start = (script: Step[] = []) =>
+		createMatch(scripted, { players, config: { script }, now: 0 });
+	const act = (
+		match: Match<Scripted, Scripted>,
+		playerId: string,
+		now: number,
+		...steps: Step[]
+	) => played(applyMove(scripted, match, playerId, 'act', [steps], now));
+	const played = (outcome: ReturnType<typeof applyTimeout>) => {
+		if (!outcome?.ok) throw new Error(outcome?.error ?? 'no outcome');
+		const match = outcome.match as Match<Scripted, Scripted>;
+		expect(checkReplayConsistency(scripted, match)).toEqual({ ok: true });
+		return match;
+	};
+
+	it.each<{ steps: Step[] }>([
+		{
+			steps: [
+				['waitFor', 'all'],
+				['return endTurn', 'c'],
+			],
+		},
+		{
+			steps: [
+				['waitFor', 'all'],
+				['endTurn', 'c'],
+			],
+		},
+		{
+			steps: [
+				['endTurn', 'c'],
+				['waitFor', 'all'],
+			],
+		},
+		{ steps: [['keepTurn'], ['endTurn', 'c'], ['waitFor', 'all']] },
+	])('opens the next turn with it: $steps', ({ steps }) => {
+		const match = act(start(), 'a', 100, ...steps);
+		expect(match.turn).toEqual({
+			number: 2,
+			currentPlayerId: 'c',
+			currentPlayerIndex: 2,
+			movesMade: 0,
+			waitingFor: players,
+		});
+		expect(match.waitingSince).toEqual({ a: 2, b: 2, c: 2, d: 2 });
+		expect(match.deadline).toBe(1100);
+	});
+
+	it.each<{ steps: Step[] }>([
+		{ steps: [['waitFor', ['b']]] },
+		{ steps: [['waitFor', ['b']], ['return keepTurn']] },
+		{ steps: [['endTurn'], ['waitFor', ['b']], ['keepTurn']] },
+		{ steps: [['endTurn'], ['keepTurn'], ['waitFor', ['b']]] },
+	])('stays in the turn when the move does not end it: $steps', ({ steps }) => {
+		expect(act(start(), 'a', 100, ...steps).turn).toMatchObject({
+			number: 1,
+			currentPlayerId: 'a',
+			waitingFor: ['b'],
+		});
+	});
+
+	it('drops a question left open by an earlier move, or cleared in this one', () => {
+		const asked = act(start(), 'a', 100, ['waitFor', ['c', 'd']]);
+		for (const steps of [
+			[['endTurn']],
+			[['endTurn'], ['waitFor', 'all'], ['waitFor', null]],
+		] as Step[][]) {
+			const { turn, waitingSince } = act(asked, 'a', 200, ...steps);
+			expect(turn).toMatchObject({ number: 2, currentPlayerId: 'b' });
+			expect(turn.waitingFor).toBeUndefined();
+			expect(waitingSince).toBeUndefined();
+		}
+	});
+
+	it('asks anew when an answer ends the turn and names only players still awaited', () => {
+		const asked = act(start(), 'a', 100, ['waitFor', ['b', 'c']]);
+		const next = act(asked, 'b', 200, ['waitFor', ['c']], ['endTurn']);
+		expect(next.turn).toMatchObject({ number: 2, waitingFor: ['c'] });
+		expect(next.waitingSince).toEqual({ c: 3 });
+		expect(next.deadline).toBe(1200);
+	});
+
+	it('skips players eliminated in the same move, including the turn owner', () => {
+		const match = act(
+			start(),
+			'a',
+			100,
+			['waitFor', 'all'],
+			['eliminate', 'a'],
+			['eliminate', 'b'],
+			['endTurn'],
+		);
+		expect(match.turn).toMatchObject({
+			number: 2,
+			currentPlayerId: 'c',
+			waitingFor: ['c', 'd'],
+		});
+	});
+
+	it('works when the turn owner leaves or runs out of time', () => {
+		const match = start([['endTurn'], ['waitFor', 'all']]);
+		const left = played(forfeitMatch(scripted, match, 'a', 500));
+		expect(left.turn).toMatchObject({
+			number: 2,
+			currentPlayerId: 'b',
+			waitingFor: ['b', 'c', 'd'],
+		});
+		const late = played(applyTimeout(scripted, match, 1000));
+		expect(late.turn).toMatchObject({
+			number: 2,
+			currentPlayerId: 'b',
+			waitingFor: players,
+		});
+		expect([left.deadline, late.deadline]).toEqual([1500, 2000]);
 	});
 });

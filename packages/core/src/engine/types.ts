@@ -149,10 +149,13 @@ export interface MoveContext<TState, TConfig = unknown> {
 	/**
 	 * Explicitly end the current player's turn and optionally jump to a specific
 	 * `nextPlayerId` (e.g. for snake drafts, reversed or skipped turns, or custom turn order).
+	 * A `waitFor` in the same move, before or after, opens the new turn with that question;
+	 * one left open by an earlier move is dropped.
 	 */
 	endTurn(nextPlayerId?: string): TurnDirective;
 	/**
 	 * Keep the turn on the current player after this move finishes.
+	 * If a move both keeps and ends the turn, the last one wins.
 	 */
 	keepTurn(): TurnDirective;
 	/**
@@ -169,6 +172,7 @@ export interface MoveContext<TState, TConfig = unknown> {
 	 * (e.g. waiting for several players to discard, or for an opponent to answer
 	 * a reaction card).
 	 * Pass `null` or `[]` once all responses are complete to resume normal turn flow.
+	 * The turn stays where it is unless the move also calls `endTurn`.
 	 *
 	 * Players who are still being asked the same question may answer at the same
 	 * moment without conflicting. Calling `waitFor` with only the remaining
