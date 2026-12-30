@@ -321,6 +321,25 @@ import { createBameClient } from '@bame/core';
 const bameClient = createBameClient({ url: '/api/bame' });
 ```
 
+### Limiting Requests (`rateLimit`)
+Bame does not limit requests by itself, because only you know how to tell your callers apart. Limit at least the join codes, which could otherwise be guessed:
+
+```ts
+createBameHandler(serverBame, {
+	getUserId,
+	// `allow` stands for your own limiter; `false` answers with status 429 (`TOO_MANY_REQUESTS`)
+	rateLimit: ({ request, action }) =>
+		action === 'lobbies.previewByCode' || action === 'lobbies.joinByCode'
+			? allow(request.headers.get('x-real-ip'), { perMinute: 20 })
+			: true,
+});
+```
+
+`action` is the service and method (`'matches.move'`), or `'subscribe'` for a live stream. Only trust an IP header that your own proxy sets.
+
+### Leaderboard (`profiles.list`)
+It names every player, so only signed-in users can read it. Pass `publicLeaderboard: true` to `createBameHandler` to show it to everyone. It comes in pages: `profiles.list({ limit: 20, after: lastProfileOfThePreviousPage })`, and a client gets 100 at most per call. A single profile (`profiles.get(id)`) needs no session.
+
 ### Spectators (`canSpectate`)
 By default only players can read a match. Pass `canSpectate` to let others watch it live:
 

@@ -9,8 +9,8 @@ export class HttpError extends Error {
 		super(message);
 	}
 }
-/** Most matches one remote `matches.list` returns, and how many by default. */
-export const MAX_LISTED_MATCHES = 100;
+/** Most matches or profiles one remote `list` returns, and how many by default. */
+export const MAX_LISTED = 100;
 const invalid = (message = 'Invalid RPC request'): never => {
 	throw new HttpError(400, 'INVALID_REQUEST', message);
 };
@@ -45,6 +45,15 @@ const presenceScope = (value: unknown) => {
 const bool = (value: unknown) => {
 	if (value !== undefined && typeof value !== 'boolean')
 		invalid('Expected boolean');
+};
+const listLimit = (value: unknown) => {
+	if (
+		value !== undefined &&
+		(!Number.isSafeInteger(value) ||
+			(value as number) < 1 ||
+			(value as number) > MAX_LISTED)
+	)
+		invalid(`limit must be between 1 and ${MAX_LISTED}`);
 };
 const profile = (value: unknown) => {
 	if (value === undefined || value === null) return;
@@ -136,13 +145,7 @@ export function validateRpc(value: unknown): RpcAction {
 				!['active', 'finished'].includes(filter.status as string)
 			)
 				invalid('Invalid match status');
-			if (
-				filter.limit !== undefined &&
-				(!Number.isSafeInteger(filter.limit) ||
-					(filter.limit as number) < 1 ||
-					(filter.limit as number) > MAX_LISTED_MATCHES)
-			)
-				invalid(`limit must be between 1 and ${MAX_LISTED_MATCHES}`);
+			listLimit(filter.limit);
 			if (filter.after !== undefined) {
 				const after = fields(filter.after, ['id', 'updatedAt']);
 				id(after.id);
@@ -185,8 +188,18 @@ export function validateRpc(value: unknown): RpcAction {
 				invalid('Invalid presence status');
 		} else invalid('Unknown presence method');
 	} else if (rpc.service === 'profiles') {
-		if (method === 'list') arity(0);
-		else if (method === 'get') {
+		if (method === 'list') {
+			arity(0, 1);
+			const filter = args[0] == null ? {} : fields(args[0], ['limit', 'after']);
+			listLimit(filter.limit);
+			if (filter.after !== undefined) {
+				const after = fields(filter.after, ['id', 'stats']);
+				id(after.id);
+				const stats = fields(after.stats, ['wins', 'totalGames']);
+				if (!Number.isFinite(stats.wins) || !Number.isFinite(stats.totalGames))
+					invalid('Invalid after');
+			}
+		} else if (method === 'get') {
 			arity(1);
 			id(args[0]);
 		} else if (method === 'ensure' || method === 'update') {

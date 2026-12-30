@@ -1,3 +1,14 @@
+import { BameError } from '../engine/errors.js';
+
+/** Check the `limit` of a list. */
+export function assertLimit(limit: number | undefined): void {
+	if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+		throw new BameError({
+			code: 'INVALID_REQUEST',
+			message: 'limit must be a positive integer',
+		});
+}
+
 export interface ErrorContext {
 	operation: string;
 	matchId?: string;

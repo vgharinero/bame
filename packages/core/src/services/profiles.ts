@@ -9,8 +9,9 @@ import {
 	type Unsubscribe,
 	VersionConflictError,
 } from '../store/index.js';
+import { compareStrings } from '../store/json.js';
 import { retryOnConflict } from './conflicts.js';
-import { bestEffort, type ErrorReporter } from './errors.js';
+import { assertLimit, bestEffort, type ErrorReporter } from './errors.js';
 import { findMatches } from './find-matches.js';
 
 export interface ProfileStats {
@@ -43,6 +44,28 @@ export interface UpdateProfileInput {
 	avatarUrl?: string | null;
 	metadata?: Record<string, unknown>;
 }
+
+export interface ListProfilesFilter {
+	/**
+	 * Return at most this many, the best first. Default: all of them, or 100
+	 * (also the most you can ask for) through `createBameClient`.
+	 */
+	limit?: number;
+	/**
+	 * Return the profiles that follow this one: pass the last profile of the
+	 * previous page. A page shorter than `limit` is the last one.
+	 */
+	after?: { id: string; stats: Pick<ProfileStats, 'wins' | 'totalGames'> };
+}
+
+/** Leaderboard order: most wins, then most games, then by ID so pages are stable. */
+const byRank = (
+	a: NonNullable<ListProfilesFilter['after']>,
+	b: NonNullable<ListProfilesFilter['after']>,
+): number =>
+	b.stats.wins - a.stats.wins ||
+	b.stats.totalGames - a.stats.totalGames ||
+	compareStrings(a.id, b.id);
 
 export const profileChannel = (userId: string) =>
 	`profile:${encodeURIComponent(userId)}`;
@@ -213,12 +236,13 @@ export const createProfilesService = (
 			).flat();
 		},
 		get: (id: string) => storage.get<Profile>('profiles', id),
-		async list() {
-			return (await storage.find<Profile>('profiles')).sort(
-				(a, b) =>
-					b.stats.wins - a.stats.wins ||
-					b.stats.totalGames - a.stats.totalGames,
-			);
+		/** Profiles in leaderboard order. */
+		async list({ limit, after }: ListProfilesFilter = {}): Promise<Profile[]> {
+			assertLimit(limit);
+			return (await storage.find<Profile>('profiles'))
+				.filter((profile) => !after || byRank(after, profile) < 0)
+				.sort(byRank)
+				.slice(0, limit);
 		},
 		update: (id: string, updates: UpdateProfileInput): Promise<Profile> =>
 			retryOnConflict(async () => {

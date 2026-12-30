@@ -36,7 +36,7 @@ import {
 	type VersionedSnapshot,
 } from '../store/index.js';
 import { retryOnConflict } from './conflicts.js';
-import { bestEffort, type ErrorReporter } from './errors.js';
+import { assertLimit, bestEffort, type ErrorReporter } from './errors.js';
 import { findMatches } from './find-matches.js';
 import { matchPlayerChannel } from './lobbies.js';
 import { prepareResultWrites, profileChannel } from './profiles.js';
@@ -589,11 +589,7 @@ export const createMatchesService = (
 			filter: ListMatchesFilter = {},
 		): Promise<MatchView<TView>[]> {
 			const { limit, after } = filter;
-			if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
-				throw new BameError({
-					code: 'INVALID_REQUEST',
-					message: 'limit must be a positive integer',
-				});
+			assertLimit(limit);
 			const userId = filter.userId || undefined;
 			const waitingForUserId = filter.waitingForUserId || undefined;
 			const wanted = {

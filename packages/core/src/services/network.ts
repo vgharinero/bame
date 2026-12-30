@@ -26,6 +26,7 @@ import {
 	type KickLobbyInput,
 	type LeaveLobbyInput,
 	type ListMatchesFilter,
+	type ListProfilesFilter,
 	type Lobby,
 	type LobbyPreview,
 	lobbyChannel,
@@ -52,7 +53,7 @@ import type { MoveResult } from './matches.js';
 import {
 	HttpError,
 	identifier,
-	MAX_LISTED_MATCHES,
+	MAX_LISTED,
 	validateRpc,
 } from './rpc-validation.js';
 import { delay, readSse } from './sse.js';
@@ -115,12 +116,23 @@ export type RpcAction =
 			args: [userId: string, defaults?: UpdateProfileInput];
 	  }
 	| { service: 'profiles'; method: 'get'; args: [userId: string] }
-	| { service: 'profiles'; method: 'list'; args: [] }
+	| {
+			service: 'profiles';
+			method: 'list';
+			args: [filter?: ListProfilesFilter];
+	  }
 	| {
 			service: 'profiles';
 			method: 'update';
 			args: [userId: string, updates: UpdateProfileInput];
 	  };
+
+/** What a request does, as `rateLimit` sees it. */
+export type RateLimitedAction =
+	| {
+			[S in RpcAction['service']]: `${S}.${Extract<RpcAction, { service: S }>['method']}`;
+	  }[RpcAction['service']]
+	| 'subscribe';
 
 export type AllowedOriginsOption =
 	| readonly string[]
@@ -167,6 +179,21 @@ export interface CreateBameHandlerOptions {
 		request: Request;
 		userId: string | null;
 		match: Match;
+	}) => boolean | Promise<boolean>;
+	/**
+	 * Let anyone read the leaderboard (`profiles.list`), which names every
+	 * player. Without it, only signed-in users can.
+	 */
+	publicLeaderboard?: boolean;
+	/**
+	 * Called before each request; return `false` to refuse it with status 429.
+	 * `action` is e.g. `'matches.move'`, or `'subscribe'` for a live stream.
+	 * Limit at least `lobbies.previewByCode` and `lobbies.joinByCode`, or join
+	 * codes can be guessed.
+	 */
+	rateLimit?: (context: {
+		request: Request;
+		action: RateLimitedAction;
 	}) => boolean | Promise<boolean>;
 	maxBodyBytes?: number;
 	allowedOrigins?: AllowedOriginsOption;
@@ -255,6 +282,10 @@ export const createBameHandler = (
 	const serverVersion = resolveServerAppVersion(options.appVersion);
 	const fail = (status: number, code: string, message: string): never => {
 		throw new HttpError(status, code, message);
+	};
+	const checkRate = async (request: Request, action: RateLimitedAction) => {
+		if (options.rateLimit && !(await options.rateLimit({ request, action })))
+			fail(429, 'TOO_MANY_REQUESTS', 'Too many requests; try again later');
 	};
 	const identity = async (
 		req: Request,
@@ -390,7 +421,7 @@ export const createBameHandler = (
 					fail(403, 'FORBIDDEN', 'Forbidden: another player filter');
 				return bame.matches.list({
 					...filter,
-					limit: filter.limit ?? MAX_LISTED_MATCHES,
+					limit: filter.limit ?? MAX_LISTED,
 					userId: user as string,
 				});
 			}
@@ -415,8 +446,17 @@ export const createBameHandler = (
 				status: input.status as PresenceStatus,
 			});
 		}
-		if (action.method === 'list')
-			return (await bame.profiles.list()).map(profileView);
+		if (action.method === 'list') {
+			// Clients that are trusted by their word have no identity to check here.
+			if (options.getUserId && !options.publicLeaderboard) await identity(req);
+			const filter = action.args[0];
+			return (
+				await bame.profiles.list({
+					...filter,
+					limit: filter?.limit ?? MAX_LISTED,
+				})
+			).map(profileView);
+		}
 		if (action.method === 'get')
 			return profileView(await bame.profiles.get(action.args[0]));
 		const user = await identity(req, action.args[0]);
@@ -468,6 +508,10 @@ export const createBameHandler = (
 			fail(400, 'INVALID_JSON', 'Invalid JSON');
 		}
 		const action = validateRpc(body);
+		await checkRate(
+			req,
+			`${action.service}.${action.method}` as RateLimitedAction,
+		);
 		const data = await dispatch(req, action);
 		return Response.json({ ok: true, data });
 	};
@@ -487,6 +531,7 @@ export const createBameHandler = (
 				{ headers: { 'Cache-Control': 'no-store' } },
 			);
 		}
+		await checkRate(req, 'subscribe');
 		const mux = url.searchParams.get('mux') === '1';
 		const rawChannels = mux
 			? [...new Set(url.searchParams.getAll('channel'))]
@@ -1697,11 +1742,25 @@ const createScopedBameClient = (
 					method: 'get',
 					args: [userId],
 				}),
-			list: () =>
+			list: ({ limit, after }: ListProfilesFilter = {}) =>
 				rpc<Profile[]>({
 					service: 'profiles',
 					method: 'list',
-					args: [],
+					args:
+						limit === undefined && !after
+							? []
+							: [
+									omitUndefined({
+										limit,
+										after: after && {
+											id: after.id,
+											stats: {
+												wins: after.stats.wins,
+												totalGames: after.stats.totalGames,
+											},
+										},
+									}),
+								],
 				}),
 			update: (userId: string, updates: UpdateProfileInput) =>
 				rpc<Profile>({
