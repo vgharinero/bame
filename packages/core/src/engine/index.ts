@@ -5,6 +5,7 @@ export * from './extend-game.js';
 export * from './invalid.js';
 export * from './random.js';
 export * from './restore.js';
+export * from './result.js';
 export * from './rng.js';
 export * from './runner.js';
 export * from './turn.js';

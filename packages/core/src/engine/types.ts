@@ -9,15 +9,18 @@ export interface PlayerRef {
 	index: number;
 }
 
+/** How a match ended. Use `playerOutcome` to ask how it went for one player. */
 export type GameResult =
 	| {
 			winner: string;
+			winners?: undefined;
 			scores?: Record<string, number>;
 			rankings?: string[];
 			reason?: string;
 	  }
 	| {
 			winner: null;
+			winners?: undefined;
 			draw?: boolean;
 			scores?: Record<string, number>;
 			rankings?: string[];
@@ -26,6 +29,19 @@ export type GameResult =
 	| {
 			draw: boolean;
 			winner?: null;
+			winners?: undefined;
+			scores?: Record<string, number>;
+			rankings?: string[];
+			reason?: string;
+	  }
+	| {
+			/**
+			 * Everyone listed won and everyone else lost (teams, co-op, shared
+			 * victories). An empty list means everybody lost.
+			 */
+			winners: string[];
+			winner?: undefined;
+			draw?: undefined;
 			scores?: Record<string, number>;
 			rankings?: string[];
 			reason?: string;
@@ -282,10 +298,12 @@ export interface GameSpec<
 	/** Choose who starts, right after `setup` (default: the first seat, i.e. the host). */
 	firstTurn?: (ctx: FirstTurnContext<TState, TConfig>) => FirstTurn | undefined;
 	/**
-	 * Lets a match continue when a player forfeits and two or more others
-	 * remain. The leaver is already eliminated and no longer awaited; use this
+	 * Runs when a player forfeits and at least one other remains, followed by
+	 * `endIf`. The leaver is already eliminated and no longer awaited; use this
 	 * to return their cards, resolve what they were blocking, or end the turn.
-	 * Without it, such a forfeit finishes the match with no winner.
+	 * If `endIf` gives no result, a single remaining player wins and two or more
+	 * play on. Without it, a forfeit always finishes the match, with no winner
+	 * when several players remain.
 	 */
 	onForfeit?: ForfeitHandler<TState, TConfig>;
 	/** Server-enforced time limit for turns and `waitFor` answers. */

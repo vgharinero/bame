@@ -483,12 +483,25 @@ describe('resolveMatchResult', () => {
 		expect(resolveMatchResult('finished', { winner: 'Bob' })).toEqual({
 			outcome: 'win',
 			winner: 'Bob',
+			winners: ['Bob'],
 			result: { winner: 'Bob' },
 		});
 		expect(resolveMatchResult('finished', { draw: true })).toEqual({
 			outcome: 'draw',
 			winner: null,
+			winners: [],
 			result: { draw: true },
+		});
+		expect(
+			resolveMatchResult('finished', { winners: ['Alice', 'Bob'] }),
+		).toMatchObject({
+			outcome: 'win',
+			winner: null,
+			winners: ['Alice', 'Bob'],
+		});
+		expect(resolveMatchResult('finished', { winners: [] })).toMatchObject({
+			outcome: 'loss',
+			winners: [],
 		});
 	});
 });

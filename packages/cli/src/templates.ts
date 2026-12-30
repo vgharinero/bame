@@ -201,9 +201,11 @@ function NimArena({
 				matchResult && (
 					<div>
 						<p>
-							{matchResult.winner
-								? \`Winner: \${matchResult.winner}!\`
-								: 'Draw Game!'}
+							{matchResult.outcome === 'win'
+								? \`Winner: \${matchResult.winners.join(', ')}!\`
+								: matchResult.outcome === 'loss'
+									? 'Everybody lost!'
+									: 'Draw Game!'}
 						</p>
 						{onAction && (
 							<button type="button" onClick={onAction}>

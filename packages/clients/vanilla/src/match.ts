@@ -15,6 +15,7 @@ import {
 	type MoveCheck,
 	type MoveResult,
 	type MovesOf,
+	resultWinners,
 	type StateOf,
 	startLobbyMatch,
 	type TurnOptions,
@@ -961,24 +962,29 @@ export function createMoveActionStore(
 }
 
 export interface MatchResultSummary {
-	outcome: 'win' | 'draw';
+	/** `'loss'`: everybody lost (e.g. a co-op defeat). */
+	outcome: 'win' | 'draw' | 'loss';
+	/** The only winner; `null` when nobody or several players won. */
 	winner: string | null;
+	/** Everyone who won. */
+	winners: string[];
 	result?: GameResult;
 }
 
 /**
- * Derive normalized `'win' | 'draw'` match outcome details when `status === 'finished'`.
+ * Derive normalized match outcome details when `status === 'finished'`. For
+ * how it went for one player, use `playerOutcome` from `@bame/core`.
  */
 export function resolveMatchResult(
 	status: MatchStatus | null,
 	result?: GameResult,
 ): MatchResultSummary | null {
 	if (status !== 'finished') return null;
-	const winner =
-		result && 'winner' in result && result.winner ? result.winner : null;
+	const winners = result ? resultWinners(result) : [];
 	return {
-		outcome: winner ? 'win' : 'draw',
-		winner,
+		outcome: winners.length > 0 ? 'win' : result?.winners ? 'loss' : 'draw',
+		winner: winners.length === 1 ? winners[0] : null,
+		winners,
 		result,
 	};
 }

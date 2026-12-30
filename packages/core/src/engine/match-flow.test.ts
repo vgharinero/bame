@@ -186,6 +186,38 @@ describe('onForfeit', () => {
 	});
 });
 
+describe('onForfeit with one player left', () => {
+	const rescue = defineGame({
+		name: 'rescue',
+		players: { min: 2, max: 4 },
+		setup: () => ({ abandoned: false }),
+		moves: { go: () => {} },
+		onForfeit: ({ state }) => {
+			state.abandoned = true;
+		},
+		endIf: ({ state }) =>
+			state.abandoned ? { winners: [], reason: 'abandoned' } : undefined,
+	});
+
+	it('lets endIf decide, so leaving a co-op game does not make the partner win', () => {
+		const sim = simulate(rescue, { players: ['a', 'b'] });
+		sim.forfeit('a');
+		expect(sim.status).toBe('finished');
+		expect(sim.result).toEqual({ winners: [], reason: 'abandoned' });
+		expect(checkReplayConsistency(rescue, sim.match)).toEqual({ ok: true });
+	});
+
+	it('makes the last player win when endIf gives no result, keeping what the hook did', () => {
+		const sim = simulate(bill, { players: ['a', 'b'] });
+		const hand = [...sim.state.hands.a];
+		sim.forfeit('a');
+		expect(sim.result).toEqual({ winner: 'b', reason: 'a forfeited' });
+		expect([...sim.state.discard].sort()).toEqual(hand.sort());
+		expect(sim.match.deadline).toBeUndefined();
+		expect(checkReplayConsistency(bill, sim.match)).toEqual({ ok: true });
+	});
+});
+
 describe('turnTimeout', () => {
 	it('acts for every absent player, marks the moves and replays them', () => {
 		const sim = simulate(bill, { players });

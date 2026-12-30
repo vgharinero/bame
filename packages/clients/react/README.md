@@ -270,13 +270,13 @@ if (isHidden) {
 ```
 
 ### `useMatchResult()` / `resolveMatchResult()`
-Evaluates `{ outcome, winner, result }` when `status === 'finished'` (or returns `null`):
+Evaluates `{ outcome, winner, winners, result }` when `status === 'finished'` (or returns `null`). `outcome` is `'win'`, `'draw'` or `'loss'` (everybody lost, e.g. a co-op defeat). `winners` lists everyone who won; `winner` is `null` unless there is exactly one. For how it went for one player, use `playerOutcome(result, userId)` from `@bame/core`.
 ```tsx
 const matchResult = useMatchResult(status, result);
 if (matchResult) {
 	return (
 		<div>
-			<p>{matchResult.winner ? `${matchResult.winner} wins!` : 'Draw!'}</p>
+			<p>{matchResult.outcome === 'win' ? `Won by ${matchResult.winners.join(', ')}` : matchResult.outcome === 'loss' ? 'Everybody lost!' : 'Draw!'}</p>
 			<button type="button" onClick={restart}>Play Again</button>
 		</div>
 	);

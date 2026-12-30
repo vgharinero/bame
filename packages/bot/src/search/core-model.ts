@@ -11,6 +11,7 @@ import {
 	type MoveArgs,
 	type MoveMap,
 	omitUndefined,
+	playerOutcome,
 	viewFor,
 } from '@bame/core';
 import type { BotMove } from '../step.js';
@@ -23,8 +24,8 @@ export interface TerminalValues {
 }
 
 /**
- * Value of a finished match for `playerId`: `win`/`loss`/`draw` from
- * `winner`, otherwise linear interpolation over `rankings`
+ * Value of a finished match for `playerId`: `win` or `loss` when the result
+ * names its winners, otherwise linear interpolation over `rankings`
  * (1st → `win`, last → `loss`), otherwise `draw`.
  */
 export function resultValue(
@@ -34,8 +35,8 @@ export function resultValue(
 ): number {
 	const { win = 1, draw = 0.5, loss = 0 } = values;
 	if (!result) return draw;
-	if (typeof result.winner === 'string')
-		return result.winner === playerId ? win : loss;
+	const outcome = playerOutcome(result, playerId);
+	if (outcome !== 'draw') return outcome === 'win' ? win : loss;
 	const rankings = result.rankings;
 	if (rankings && rankings.length > 1) {
 		const index = rankings.indexOf(playerId);

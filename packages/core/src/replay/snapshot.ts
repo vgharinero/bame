@@ -136,6 +136,7 @@ export function importSnapshot<
 			const diverged =
 				diffState(replayed.state, snapshot.state).length > 0 ||
 				diffState(replayed.turn, snapshot.turn).length > 0 ||
+				diffState(replayed.result, snapshot.result).length > 0 ||
 				replayed.status !== snapshot.status;
 			if (!diverged)
 				return {

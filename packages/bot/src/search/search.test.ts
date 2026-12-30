@@ -131,6 +131,11 @@ describe('resultValue', () => {
 		);
 		expect(resultValue({ winner: 'a' }, 'a', { win: 100 })).toBe(100);
 		expect(resultValue(undefined, 'a')).toBe(0.5);
+		const shared = { winners: ['a', 'b'], rankings: ['a', 'b', 'c'] };
+		expect(['a', 'b', 'c'].map((id) => resultValue(shared, id))).toEqual([
+			1, 1, 0,
+		]);
+		expect(resultValue({ winners: [] }, 'a')).toBe(0);
 	});
 });
 

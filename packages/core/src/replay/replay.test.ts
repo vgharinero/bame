@@ -3,6 +3,7 @@ import {
 	applyMove,
 	createMatch,
 	defineGame,
+	type GameResult,
 	type Match,
 	type MoveContext,
 	replayMatch,
@@ -247,6 +248,24 @@ describe('snapshots', () => {
 		const imported = importSnapshot(walk(), snapshot);
 		expect(imported).toMatchObject({ via: 'state', error: /diverged/ });
 		expect(imported.match.state.position).toBe(-1);
+	});
+
+	it('keeps the recorded result when the rules now give another one', () => {
+		const tie = (result: GameResult) =>
+			defineGame({
+				name: 'tie',
+				players: 3,
+				setup: () => ({}),
+				moves: { end: () => {} },
+				endIf: () => result,
+			});
+		const sim = simulate(tie({ draw: true }), { players: ['a', 'b', 'c'] });
+		sim.move('a', 'end');
+		const imported = importSnapshot(
+			tie({ winners: ['a', 'b'] }),
+			exportSnapshot(tie({ draw: true }), sim.match),
+		);
+		expect(imported.match.result).toEqual({ draw: true });
 	});
 
 	it('rejects foreign snapshots', () => {

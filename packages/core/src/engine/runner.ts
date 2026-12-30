@@ -19,6 +19,7 @@ import type {
 	Game,
 	GameNotification,
 	GameNotificationInput,
+	GameResult,
 	Match,
 	MatchView,
 	MoveArgs,
@@ -521,9 +522,6 @@ const runStep = <
 		},
 		config: structuredClone(match.config),
 	});
-	const allEliminated = match.players.every((p) =>
-		nextEliminated.includes(p.id),
-	);
 	const rawOutcome =
 		rawEndResult &&
 		'draw' in rawEndResult &&
@@ -531,9 +529,20 @@ const runStep = <
 		!('winner' in rawEndResult)
 			? undefined
 			: rawEndResult;
-	const endResult =
+	const unknownWinner = rawOutcome?.winners?.find(
+		(id) => !isMatchPlayer(match, id),
+	);
+	if (unknownWinner !== undefined)
+		return {
+			ok: false,
+			error: `Unknown winner "${unknownWinner}"`,
+			code: 'UNKNOWN_PLAYER',
+			params: { playerId: unknownWinner },
+		};
+	const remaining = match.players.filter((p) => !nextEliminated.includes(p.id));
+	const endResult: GameResult | undefined =
 		rawOutcome ??
-		(allEliminated
+		(remaining.length === 0
 			? {
 					winner: null,
 					draw: true,
@@ -543,7 +552,9 @@ const runStep = <
 						nextEliminated,
 					),
 				}
-			: undefined);
+			: leaving && remaining.length === 1
+				? forfeitResult(match, userId, nextEliminated)
+				: undefined);
 
 	const eliminatedField =
 		nextEliminated.length > 0 ? { eliminated: nextEliminated } : {};
@@ -913,11 +924,31 @@ export const undoMove = <
 	};
 };
 
+/** The result when `leaverId` leaving ends the match: a single survivor wins, otherwise nobody does. */
+function forfeitResult(
+	match: Pick<Match, 'players'>,
+	leaverId: string,
+	eliminated: readonly string[],
+): GameResult {
+	const ids = match.players.map((p) => p.id);
+	const survivors = ids.filter((id) => !eliminated.includes(id));
+	const winners = survivors.length === 1 ? survivors : [];
+	const details = {
+		reason: `${leaverId} forfeited`,
+		...(eliminated.length > 1
+			? { rankings: buildPlacementRankings(ids, eliminated, winners) }
+			: {}),
+	};
+	return winners.length === 1
+		? { winner: winners[0], ...details }
+		: { winner: null, ...details };
+}
+
 /**
  * Forfeit / resign a match on behalf of `userId`.
- * If exactly 1 opponent remains, that opponent wins. With more, the match goes
- * on without `userId` when the game defines `onForfeit`, and otherwise
- * finishes with `{ winner: null, reason }`.
+ * When the game defines `onForfeit`, it runs, then `endIf` may give the result.
+ * Failing that, a single remaining opponent wins and two or more play on.
+ * Without `onForfeit`, two or more opponents finish with `{ winner: null, reason }`.
  */
 export const forfeitMatch = <
 	TState,
@@ -968,7 +999,7 @@ export const forfeitMatch = <
 	// A match recorded under other rules cannot be played on, so it ends below.
 	const playable =
 		provider && match.rulesVersion === (game.rulesVersion ?? '1');
-	if (onForfeit && playable && remainingOpponents.length > 1) {
+	if (onForfeit && playable && remainingOpponents.length > 0) {
 		const outcome = runStep(game, match, {
 			player: actor.player,
 			run: onForfeit,
@@ -985,33 +1016,11 @@ export const forfeitMatch = <
 			: outcome;
 	}
 
-	const reason = `${userId} forfeited`;
-	const rankings =
-		eliminated.length > 0
-			? buildPlacementRankings(
-					match.players.map((p) => p.id),
-					[...eliminated, userId],
-					remainingOpponents.length === 1 ? [remainingOpponents[0].id] : [],
-				)
-			: undefined;
-	const result =
-		remainingOpponents.length === 1
-			? {
-					winner: remainingOpponents[0].id,
-					reason,
-					...(rankings ? { rankings } : {}),
-				}
-			: {
-					winner: null,
-					reason,
-					...(rankings ? { rankings } : {}),
-				};
-
 	const nextMatch: Match<TState, TConfig> = {
 		...match,
 		version: match.version + 1,
 		status: 'finished',
-		result,
+		result: forfeitResult(match, userId, [...eliminated, userId]),
 		history: [...match.history, record],
 		deadline: undefined,
 		waitingSince: undefined,

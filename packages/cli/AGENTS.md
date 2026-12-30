@@ -22,7 +22,7 @@ Follow every rule in this file strictly so the game compiles and runs with **zer
    - **Simultaneous answers (robber discards on a 7, votes, Rock-Paper-Scissors, 7 Wonders):** Call `waitFor('all')` or `waitFor(ids)`, then `waitFor(remainingIds)` after each answer and `waitFor(null)` after the last. Answers that arrive together never conflict. If an answer changes what the others are deciding, call `waitFor(ids, { newQuestion: true })`. To open the match this way, use `firstTurn: () => ({ waitFor: 'all' })`.
    - **Out-of-Turn Moves (Catan market trade responses):** Configure `turn: { allowOutOfTurn: ['acceptTrade', 'declineTrade'] }` (specific moves allowed by non-active players during another player's turn) or `allowOutOfTurn: true` (every move, by any player). Moves sent at the same instant conflict and one must be retried, so prefer `waitFor` when several players answer.
    - **Who starts:** The first seat (the lobby host) by default. Set `firstTurn: ({ state, players, config, random }) => ({ playerId })` to choose.
-   - **Leaving with 3+ players:** Define `onForfeit: ({ state, player }) => { ... }` to return the leaver's cards and let the others play on; without it a forfeit ends the match with no winner. Rules that count players must then skip `turn.eliminated`.
+   - **Leaving:** By default a forfeit ends the match: a single remaining opponent wins, several share no winner. Define `onForfeit: ({ state, player }) => { ... }` to return the leaver's cards and let the others play on. It runs while anyone else remains, then `endIf` runs; if that gives no result, a single remaining player still wins, so **co-op and team games must decide in `endIf`** (e.g. `if (state.abandoned) return { winners: [] }`). Rules that count players must skip `turn.eliminated`.
    - **Absent players:** Set `turnTimeout: { ms: 60_000, action: ({ state, player }) => ({ move: 'pass' }) }` (or return `'forfeit'`). The server plays it; show the countdown from `view.deadline`, and test it with `simulate(...).expire()`.
 4. **Never `throw new Error()` for illegal player moves.** Return `invalid('Clear message explaining why the move is illegal')` (or `ctx.invalid(...)`). Returning `invalid(...)` leaves state and turn unchanged and surfaces the message in `result.error` / `useMatch().error`.
 5. **State Mutation:** Inside a move function, you may either **mutate `state` in place** (the engine clones state before running your move) and return `void` / `keepTurn()` / `endTurn()`, **or** return a new state object.
@@ -62,7 +62,9 @@ import {
   `{ state: TState; player: PlayerRef; players: PlayerRef[]; turn: TurnState; config: TConfig }` $\to$ returns `GameResult | undefined`
   - Return `undefined` while the game is still active.
   - Return `{ winner: player.id, scores?: { ... }, reason?: '...' }` when a player wins.
-  - Return `{ draw: true }` or `{ winner: null }` for a draw.
+  - Return `{ winners: [...ids] }` when several players win (teams, co-op, a tie for first): everyone listed won, everyone else lost. `{ winners: [] }` means everybody lost.
+  - Return `{ draw: true }` or `{ winner: null }` for a draw. It counts as a draw for **every** player, so do not use it for a tie between only some of them.
+  - `playerOutcome(result, playerId)` from `@bame/core` returns `'win' | 'loss' | 'draw'`.
 
 ---
 
@@ -339,7 +341,7 @@ function LocalGameScreen() {
 					) : (
 						matchResult && (
 							<div>
-								<p>{matchResult.winner ? `Winner: ${matchResult.winner}` : 'Draw!'}</p>
+								<p>{matchResult.winners.length > 0 ? `Winner: ${matchResult.winners.join(', ')}` : matchResult.outcome === 'loss' ? 'Everybody lost!' : 'Draw!'}</p>
 								<button type="button" onClick={restart}>Play Again</button>
 							</div>
 						)
@@ -403,7 +405,7 @@ function OnlineMatchArena({
 			) : (
 				matchResult && (
 					<div>
-						<p>{matchResult.winner ? `Winner: ${matchResult.winner}` : 'Draw!'}</p>
+						<p>{matchResult.winners.length > 0 ? `Winner: ${matchResult.winners.join(', ')}` : matchResult.outcome === 'loss' ? 'Everybody lost!' : 'Draw!'}</p>
 						<button type="button" onClick={onLeave}>Back to Lobby</button>
 					</div>
 				)

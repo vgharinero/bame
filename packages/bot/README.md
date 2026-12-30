@@ -184,7 +184,7 @@ result.action; // best BotMove
 rankedSearchActions(result); // best-first fallback order for runBotStep's `decide`
 ```
 
-- Transitions run through `applyMove`, so search follows the same rules, `waitFor` interrupts, eliminations, and `endIf` as a live match. Finished matches score via `resultValue` (win 1 / draw 0.5 / loss 0, rankings interpolated). Pass `terminal` to customise this.
+- Transitions run through `applyMove`, so search follows the same rules, `waitFor` interrupts, eliminations, and `endIf` as a live match. Finished matches score via `resultValue` (win 1 / draw 0.5 / loss 0, rankings interpolated; each player in `winners` scores a win). Pass `terminal` to customise this.
 - **No peeking:** `reseed` (default on) draws a fresh engine RNG cursor for every move, so dice and shuffles are *sampled*, not read from the match's real future stream. The model reports which transitions actually drew randomness (`model.sampled`), so Expectimax only branches on real chance events.
 - **Hidden info:** `determinize` samples a plausible full state for the observer on every iteration/rollout. Client-side bots can rebuild a match from a projected view with `matchFromView(game, view, { state, config })`.
 

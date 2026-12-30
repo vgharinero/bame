@@ -8,6 +8,7 @@ import {
 	type MoveArgs,
 	type MoveMap,
 	type Profile,
+	resultWinners,
 	startLobbyMatch,
 } from '@bame/core';
 
@@ -149,14 +150,22 @@ export interface RunConsoleGameOptions<
 
 const formatMatchResultBanner = (view: MatchView<unknown>): string => {
 	const c = consoleStyle;
-	if (view.result && 'winner' in view.result && view.result.winner) {
+	const winners = view.result ? resultWinners(view.result) : [];
+	if (winners.length > 0) {
+		const label = winners.length === 1 ? 'Winner' : 'Winners';
 		return formatBox(
-			`${c.bold(c.green(`🏆 Winner: ${view.result.winner}!`))}`,
+			`${c.bold(c.green(`🏆 ${label}: ${winners.join(', ')}!`))}`,
 			{
 				title: c.green('Match Complete'),
 				color: c.green,
 			},
 		);
+	}
+	if (view.result?.winners) {
+		return formatBox(`${c.bold(c.red('Everybody lost!'))}`, {
+			title: c.red('Match Complete'),
+			color: c.red,
+		});
 	}
 	return formatBox(`${c.bold(c.yellow('🤝 Match ended in a draw!'))}`, {
 		title: c.yellow('Match Complete'),

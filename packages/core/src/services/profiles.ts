@@ -1,4 +1,5 @@
 import type { GameResult, Match } from '../engine/index.js';
+import { playerOutcome } from '../engine/result.js';
 import { isMatchPlayer } from '../engine/runner.js';
 import {
 	type Realtime,
@@ -66,14 +67,11 @@ function addResult(
 	result: GameResult,
 	game: string,
 ): Profile {
-	const draw =
-		('draw' in result && result.draw === true) ||
-		('winner' in result && result.winner === null);
-	const won = 'winner' in result && result.winner === profile.id;
+	const outcome = playerOutcome(result, profile.id);
 	const add = (stats: ProfileStats): ProfileStats => ({
-		wins: stats.wins + Number(won),
-		losses: stats.losses + Number(!draw && !won),
-		draws: stats.draws + Number(draw),
+		wins: stats.wins + Number(outcome === 'win'),
+		losses: stats.losses + Number(outcome === 'loss'),
+		draws: stats.draws + Number(outcome === 'draw'),
 		totalGames: stats.totalGames + 1,
 	});
 	const previous = profile.statsByGame?.[game] ?? {
