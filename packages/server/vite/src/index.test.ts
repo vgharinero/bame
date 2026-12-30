@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BAME_APP_VERSION_GLOBAL } from '@bame/server-node';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
 	createBame,
 	createBameHandler,
@@ -20,7 +20,20 @@ const savedGlobal = (globalThis as Record<string, unknown>)[
 	BAME_APP_VERSION_GLOBAL
 ];
 
+// CI and hosting platforms set these, and the version would then name their commit.
+const COMMIT_VARIABLES = [
+	'BAME_APP_VERSION',
+	'APP_VERSION',
+	'GITHUB_SHA',
+	'VERCEL_GIT_COMMIT_SHA',
+	'COMMIT_SHA',
+];
+beforeEach(() => {
+	for (const name of COMMIT_VARIABLES) vi.stubEnv(name, undefined);
+});
+
 afterEach(async () => {
+	vi.unstubAllEnvs();
 	for (const server of servers.splice(0)) {
 		const closed = new Promise<void>((resolve, reject) =>
 			server.close((err) => (err ? reject(err) : resolve())),
