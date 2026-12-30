@@ -96,10 +96,14 @@ describe('@bame/cli scaffoldProject', () => {
 		const binLink = path.join(binDir, 'bame');
 		fs.symlinkSync(distEntry, binLink);
 
-		execFileSync(binLink, ['init', 'react-app', '-t', 'react'], {
-			cwd: root,
-			stdio: 'pipe',
-		});
+		const options = { cwd: root, stdio: 'pipe' } as const;
+		// Windows cannot execute the link itself; npm puts a shim there that calls node.
+		const runCli = (...args: string[]) =>
+			process.platform === 'win32'
+				? execFileSync(process.execPath, [binLink, ...args], options)
+				: execFileSync(binLink, args, options);
+
+		runCli('init', 'react-app', '-t', 'react');
 		expect(
 			fs.existsSync(path.join(root, 'react-app/src/server/handler.ts')),
 		).toBe(true);
@@ -107,10 +111,7 @@ describe('@bame/cli scaffoldProject', () => {
 			true,
 		);
 
-		execFileSync(binLink, ['init', 'console-app', '-t', 'console'], {
-			cwd: root,
-			stdio: 'pipe',
-		});
+		runCli('init', 'console-app', '-t', 'console');
 		expect(fs.existsSync(path.join(root, 'console-app/src/play.ts'))).toBe(
 			true,
 		);

@@ -121,9 +121,9 @@ describe('@bame/core/patterns messages', () => {
 			fallbackLocale: 'en',
 			namespaces: ['app'],
 		});
-		expect(esMx({ key: 'greeting', params: { name: 'Ana', friend: 'Luis' } })).toBe(
-			'Hola Ana y Luis',
-		);
+		expect(
+			esMx({ key: 'greeting', params: { name: 'Ana', friend: 'Luis' } }),
+		).toBe('Hola Ana y Luis');
 		expect(esMx({ key: 'cards', params: { count: 1 } })).toBe('1 carta');
 		expect(esMx({ key: 'cards', params: { count: 3 } })).toBe('3 cartas');
 		// Fallback to English when Spanish lacks the key, with explicit ns containing colon in key

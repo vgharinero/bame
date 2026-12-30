@@ -88,7 +88,10 @@ describe('error codes across the server transport', () => {
 			for (const entry of readdirSync(dir, { withFileTypes: true })) {
 				const full = join(dir, entry.name);
 				if (entry.isDirectory()) walk(full);
-				else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
+				else if (
+					entry.name.endsWith('.ts') &&
+					!entry.name.endsWith('.test.ts')
+				) {
 					const content = readFileSync(full, 'utf8').replace(
 						/\/\*[\s\S]*?\*\/|\/\/.*$/gm,
 						'',

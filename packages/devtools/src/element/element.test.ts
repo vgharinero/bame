@@ -17,6 +17,7 @@ import {
 	defineSandboxPlugin,
 } from '@bame/sandbox';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { devtoolsMessagesEs } from '../locales/es.js';
 import { createDevtoolsStore, type DevtoolsStore } from '../store.js';
 import type { DevtoolsHost } from './host.js';
 import {
@@ -25,7 +26,6 @@ import {
 	mountDevtools,
 	resolvePick,
 } from './index.js';
-import { devtoolsMessagesEs } from '../locales/es.js';
 
 interface CounterState {
 	count: number;
@@ -1636,9 +1636,7 @@ describe('<bame-devtools>', () => {
 			const esDict = devtoolsMessagesEs.es.devtools;
 			expect(Object.keys(esDict).sort()).toEqual(Object.keys(enDict).sort());
 			const placeholders = (text: string) =>
-				[...text.matchAll(/\{([a-zA-Z0-9_.-]+)\}/g)]
-					.map((m) => m[1])
-					.sort();
+				[...text.matchAll(/\{([a-zA-Z0-9_.-]+)\}/g)].map((m) => m[1]).sort();
 			for (const key of Object.keys(enDict) as (keyof typeof enDict)[]) {
 				expect(esDict[key].trim()).not.toBe('');
 				expect(placeholders(esDict[key])).toEqual(placeholders(enDict[key]));

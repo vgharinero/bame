@@ -10,7 +10,6 @@ const workspaceRoot = path.resolve(
 	path.dirname(fileURLToPath(import.meta.url)),
 	'../../..',
 );
-const pnpmStore = path.join(workspaceRoot, 'node_modules/.pnpm');
 
 const tempDirs: string[] = [];
 
@@ -22,59 +21,33 @@ afterEach(() => {
 
 function linkStarterDependencies(target: string) {
 	const nm = path.join(target, 'node_modules');
-	const bameScope = path.join(nm, '@bame');
-	fs.mkdirSync(bameScope, { recursive: true });
-	fs.symlinkSync(
-		path.join(workspaceRoot, 'packages/core'),
-		path.join(bameScope, 'core'),
-	);
-	fs.symlinkSync(
-		path.join(workspaceRoot, 'packages/clients/react'),
-		path.join(bameScope, 'react'),
-	);
-	fs.symlinkSync(
-		path.join(workspaceRoot, 'packages/server/vite'),
-		path.join(bameScope, 'server-vite'),
-	);
-
-	const entries = fs.readdirSync(pnpmStore);
-	const linkFromPnpm = (
-		predicate: (entry: string) => boolean,
-		relTarget: string,
-	) => {
-		const match = entries.find(predicate);
-		if (!match) throw new Error(`Missing ${relTarget} in ${pnpmStore}`);
-		fs.symlinkSync(
-			path.join(pnpmStore, match, 'node_modules', relTarget),
-			path.join(nm, relTarget),
-		);
+	fs.mkdirSync(path.join(nm, '@bame'), { recursive: true });
+	const packages = {
+		'@bame/core': 'packages/core',
+		'@bame/react': 'packages/clients/react',
+		'@bame/server-vite': 'packages/server/vite',
+		react: 'node_modules/react',
+		'react-dom': 'node_modules/react-dom',
+		'happy-dom': 'node_modules/happy-dom',
+		vite: 'packages/server/vite/node_modules/vite',
+		vitest: 'node_modules/vitest',
 	};
-
-	fs.symlinkSync(
-		path.join(workspaceRoot, 'node_modules/react'),
-		path.join(nm, 'react'),
-	);
-	fs.symlinkSync(
-		path.join(workspaceRoot, 'node_modules/react-dom'),
-		path.join(nm, 'react-dom'),
-	);
-	fs.symlinkSync(
-		path.join(workspaceRoot, 'node_modules/happy-dom'),
-		path.join(nm, 'happy-dom'),
-	);
-	linkFromPnpm((e) => e.startsWith('vite@8.'), 'vite');
-	linkFromPnpm(
-		(e) => e.startsWith('vitest@') && e.includes('vite@8.'),
-		'vitest',
-	);
+	// Windows lets anyone create a junction, but not a symlink.
+	for (const [name, source] of Object.entries(packages))
+		fs.symlinkSync(
+			path.join(workspaceRoot, source),
+			path.join(nm, name),
+			'junction',
+		);
 
 	return path.join(nm, 'vitest/vitest.mjs');
 }
 
 describe('@bame/cli react starter hotseat', () => {
 	it('switches seats cleanly so both Alice and Bob can play moves', () => {
+		// The real path: Vite finds no files under a Windows short one (USERNA~1).
 		const root = fs.mkdtempSync(
-			path.join(os.tmpdir(), 'bame-starter-hotseat-'),
+			path.join(fs.realpathSync.native(os.tmpdir()), 'bame-starter-hotseat-'),
 		);
 		tempDirs.push(root);
 		const target = path.join(root, 'starter-app');
@@ -153,7 +126,7 @@ describe('generated react starter hotseat', () => {
 			'utf8',
 		);
 		const output = execFileSync(
-			'node',
+			process.execPath,
 			[
 				vitestBin,
 				'run',
