@@ -307,4 +307,32 @@ describe('lobby closure and rematches over HTTP', () => {
 		).rejects.toMatchObject({ code: 'LOBBY_STARTED' });
 		off();
 	});
+
+	it('keeps a later round tied to its lobby after an undo', async () => {
+		const steps = defineGame({
+			name: 'steps',
+			players: 2,
+			turn: { allowUndo: true },
+			setup,
+			moves: { step: () => {}, finish },
+			endIf,
+		});
+		const bame = createBame({ games: [steps] });
+		const lobby = await bame.lobbies.create({
+			userId: 'host',
+			game: steps.name,
+			readyByDefault: true,
+		});
+		const lobbyId = lobby.id;
+		await bame.lobbies.join({ userId: 'guest', lobbyId, readyByDefault: true });
+		for (const round of [1, 2]) {
+			const match = await bame.lobbies.start({ userId: 'host', lobbyId });
+			const act = { userId: 'host', matchId: match.id };
+			await bame.matches.move({ ...act, move: 'step' });
+			expect(await bame.matches.undo(act)).toMatchObject({ ok: true });
+			await bame.matches.move({ ...act, move: 'finish' });
+			const reopened = await bame.lobbies.rematch({ ...act, lobbyId });
+			expect(reopened.status, `round ${round}`).toBe('open');
+		}
+	});
 });

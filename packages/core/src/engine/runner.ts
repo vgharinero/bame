@@ -916,6 +916,7 @@ export const undoMove = <
 	const version = match.version + 1;
 	const nextMatch: Match<TState, TConfig> = {
 		...replayed,
+		...(match.lobbyId ? { lobbyId: match.lobbyId } : {}),
 		receipts: match.receipts,
 		version,
 		waitingSince: askedAt(replayed.turn.waitingFor, version),
