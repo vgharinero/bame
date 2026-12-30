@@ -30,6 +30,8 @@ attachBameWebSocketServer(wss, handler);
 server.listen(4000);
 ```
 
+To identify callers by their connection, pass `getRequestHeaders: (upgradeRequest) => ({ cookie: upgradeRequest?.headers.cookie ?? '' })`. Headers it returns win over the ones a client puts in its frames. Connections opened by pages of another site are then refused, as over HTTP. List your own front ends in `allowedOrigins` of `createBameHandler` if they are served from another host or port, or if a proxy changes the `Host` header.
+
 ### Client (`createBameClient`)
 ```ts
 import { createBameClient } from '@bame/core';

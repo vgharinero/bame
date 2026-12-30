@@ -79,7 +79,12 @@ export interface AttachBameWebSocketOptions {
 	baseUrl?: string;
 	/** Maximum allowed request body size in bytes (default: `65536`). */
 	maxBodyBytes?: number;
-	/** Optional upgrade-request header extractor (e.g. forwarding `cookie` / `authorization`). */
+	/**
+	 * Optional upgrade-request header extractor (e.g. forwarding `cookie` /
+	 * `authorization`). These win over headers the client sends in its frames.
+	 * Pages of other sites are then refused, as over HTTP, unless they are in the
+	 * `allowedOrigins` of `createBameHandler`.
+	 */
 	getRequestHeaders?: (
 		upgradeRequest?: IncomingMessage,
 	) => Record<string, string> | Promise<Record<string, string>>;
@@ -92,6 +97,15 @@ function headersToRecord(headers: Headers): Record<string, string> {
 		out[key] = value;
 	});
 	return out;
+}
+
+/**
+ * The site a connection was opened from when it is not the server's own.
+ * Browsers send their cookies along whichever page opens a WebSocket.
+ */
+function foreignOrigin(upgradeRequest?: IncomingMessage): string | undefined {
+	const { origin, host } = upgradeRequest?.headers ?? {};
+	return origin?.replace(/^https?:\/\//, '') === host ? undefined : origin;
 }
 
 function sendFrame(socket: WebSocketLike, frame: BameWsServerFrame): void {
@@ -181,11 +195,12 @@ export function attachBameWebSocketServer(
 				const inherited = options.getRequestHeaders
 					? await options.getRequestHeaders(upgradeRequest)
 					: {};
-				const headers = new Headers(inherited);
-				if (frame.headers) {
-					for (const [k, v] of Object.entries(frame.headers)) {
-						headers.set(k, v);
-					}
+				const headers = new Headers(frame.headers);
+				for (const [k, v] of Object.entries(inherited)) headers.set(k, v);
+				if (options.getRequestHeaders) {
+					headers.delete('origin');
+					const origin = foreignOrigin(upgradeRequest);
+					if (origin) headers.set('origin', origin);
 				}
 				const targetUrl = new URL(frame.url, baseUrl);
 				const method = frame.method.toUpperCase();

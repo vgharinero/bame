@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import {
 	createBame,
 	createBameClient,
@@ -101,4 +101,103 @@ describe('@bame/server-ws', () => {
 			});
 		}
 	});
+
+	it('does not let a client frame override the headers of its connection', async () => {
+		let connect: (socket: WebSocketLike) => void = () => {};
+		let receive: (data: unknown) => void = () => {};
+		const seen = new Promise<string | null>((resolve) => {
+			attachBameWebSocketServer(
+				{
+					on: (_event, listener) => {
+						connect = listener;
+					},
+				},
+				(request) => {
+					resolve(request.headers.get('x-user-id'));
+					return new Response();
+				},
+				{ getRequestHeaders: () => ({ 'x-user-id': 'eve' }) },
+			);
+		});
+		connect({
+			readyState: 1,
+			send: () => {},
+			on: (event, listener) => {
+				if (event === 'message') receive = listener;
+			},
+		});
+		receive(
+			JSON.stringify({
+				type: 'request',
+				id: '1',
+				method: 'GET',
+				url: '/api/bame',
+				headers: { 'X-User-Id': 'alice' },
+			}),
+		);
+		expect(await seen).toBe('eve');
+	});
+
+	it.each([
+		['its own site', 'https://play.example', undefined, 200],
+		['another site', 'https://evil.example', undefined, 403],
+		['a sandboxed page', 'null', undefined, 403],
+		['no browser', undefined, undefined, 200],
+		['an allowed site', 'https://app.example', ['https://app.example'], 200],
+	])(
+		'answers a connection from %s that is identified by its cookie',
+		async (_from, origin, allowedOrigins, status) => {
+			const handler = createBameHandler(createBame({ games: [game] }), {
+				getUserId: (request) => request.headers.get('cookie'),
+				allowedOrigins,
+			});
+			let connect: (socket: WebSocketLike, request?: IncomingMessage) => void =
+				() => {};
+			attachBameWebSocketServer(
+				{
+					on: (_event, listener) => {
+						connect = listener;
+					},
+				},
+				handler,
+				{
+					getRequestHeaders: (upgrade) => ({
+						cookie: upgrade?.headers.cookie ?? '',
+					}),
+				},
+			);
+			const reply = await new Promise<{ status: number }>((resolve) => {
+				connect(
+					{
+						readyState: 1,
+						send: (data: string) => resolve(JSON.parse(data)),
+						on: (event, listener) => {
+							if (event !== 'message') return;
+							listener(
+								JSON.stringify({
+									type: 'request',
+									id: '1',
+									method: 'POST',
+									url: '/api/bame',
+									headers: {
+										'content-type': 'application/json',
+										origin: 'http://bame.ws',
+									},
+									body: JSON.stringify({
+										service: 'matches',
+										method: 'list',
+										args: [{ userId: 'alice' }],
+									}),
+								}),
+							);
+						},
+					},
+					{
+						headers: { host: 'play.example', cookie: 'alice', origin },
+					} as IncomingMessage,
+				);
+			});
+			expect(reply.status).toBe(status);
+		},
+	);
 });
