@@ -67,6 +67,33 @@ export interface FirestoreStorage extends Required<Storage> {
 /** Stored in every match, and removed from what this adapter returns. */
 const INDEX_FIELD = 'bameIndex';
 
+/** Firestore rejects an array directly inside another, e.g. a board's rows. */
+const NESTED_ARRAY = 'bameArray';
+
+const wrapNestedArrays = (value: unknown, inArray = false): unknown => {
+	if (Array.isArray(value)) {
+		const items = value.map((item) => wrapNestedArrays(item, true));
+		return inArray ? { [NESTED_ARRAY]: items } : items;
+	}
+	return mapFields(value, (field) => wrapNestedArrays(field));
+};
+
+/** An independent copy of `value` as it was before `wrapNestedArrays`. */
+const unwrapNestedArrays = (value: unknown): unknown => {
+	if (Array.isArray(value)) return value.map(unwrapNestedArrays);
+	const nested = (value as { [NESTED_ARRAY]?: unknown } | null)?.[NESTED_ARRAY];
+	return Array.isArray(nested)
+		? nested.map(unwrapNestedArrays)
+		: mapFields(value, unwrapNestedArrays);
+};
+
+const mapFields = (value: unknown, map: (field: unknown) => unknown) =>
+	value !== null && typeof value === 'object'
+		? Object.fromEntries(
+				Object.entries(value).map(([key, field]) => [key, map(field)]),
+			)
+		: value;
+
 const DUE_KEY = matchQueryKey({ dueBy: 0 });
 
 const matchIndexOf = (doc: object) => {
@@ -86,13 +113,13 @@ export const firestoreStorage = (db: FirestoreLike): FirestoreStorage => {
 	const matches = () => db.collection('matches');
 	const indexMarker = () => db.collection('bame_meta').doc('matchIndex');
 
-	const toStored = (collection: CollectionName, doc: Doc<unknown>) =>
-		collection === 'matches'
-			? { ...doc, [INDEX_FIELD]: matchIndexOf(doc) }
-			: doc;
+	const toStored = (collection: CollectionName, doc: Doc<unknown>) => ({
+		...(wrapNestedArrays(doc) as Record<string, unknown>),
+		...(collection === 'matches' ? { [INDEX_FIELD]: matchIndexOf(doc) } : {}),
+	});
 	const fromStored = <T>(data: Record<string, unknown>): Doc<T> => {
 		const { [INDEX_FIELD]: _, ...doc } = data;
-		return structuredClone(doc) as Doc<T>;
+		return unwrapNestedArrays(doc) as Doc<T>;
 	};
 	const readAll = async <T>(query: FirestoreQueryLike): Promise<Doc<T>[]> =>
 		(await query.get()).docs

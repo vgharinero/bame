@@ -14,6 +14,15 @@ import {
 	firestoreStorage,
 } from './index';
 
+/** Refuses what Firestore refuses: an array directly inside another. */
+const checkStorable = (value: unknown, inArray = false): void => {
+	if (Array.isArray(value) && inArray)
+		throw new Error('3 INVALID_ARGUMENT: Nested arrays are not supported');
+	if (value !== null && typeof value === 'object')
+		for (const field of Object.values(value))
+			checkStorable(field, Array.isArray(value));
+};
+
 let docsRead = 0;
 const createMockFirestore = (
 	options: { missingIndex?: boolean } = {},
@@ -128,6 +137,7 @@ const createMockFirestore = (
 				get: (ref) => ref.get(),
 				delete: (ref) => ref.delete(),
 				set: (ref, data) => {
+					checkStorable(data);
 					void ref.set(data);
 				},
 			});

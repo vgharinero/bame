@@ -48,7 +48,7 @@ async function rejectsAsConflict(
 const idsOf = (docs: readonly { id: string }[]) => docs.map(({ id }) => id);
 const sorted = (ids: readonly string[]) => [...ids].sort();
 
-const setup = () => ({ board: [null, 'x"\\ü'], empty: {} });
+const setup = () => ({ board: [[null, 'x"\\ü'], []], empty: {} });
 const contractGame = defineGame({
 	name: 'storage-contract',
 	players: { min: 2, max: 3 },

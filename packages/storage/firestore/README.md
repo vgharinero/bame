@@ -29,6 +29,8 @@ export const bame = createBame({
 });
 ```
 
+Firestore accepts no array directly inside another, so this adapter stores such an array (e.g. a row of `board: [['x', null], ...]`) as `{ bameArray: [...] }` and turns it back when reading. It accepts no document over 1 MiB either, which limits a match with its whole history.
+
 ---
 
 ## Match lists
