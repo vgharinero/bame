@@ -39,6 +39,25 @@ defineGameContract({
 	},
 });
 
+defineGameContract({
+	game: defineGame({
+		name: 'race-only',
+		players: { min: 2, max: 8 },
+		turn: { raceMoves: ['grab'] },
+		setup: () => ({ grabs: 0 }),
+		moves: {
+			grab: ({ state }) => {
+				state.grabs += 1;
+			},
+		},
+	}),
+	sampleMove: (sim, rng) => ({
+		playerId: rng.pick(sim.match.players).id,
+		move: 'grab',
+		args: [],
+	}),
+});
+
 describe('defineGameContract failure detection', () => {
 	async function collectContractFailures<
 		TState,

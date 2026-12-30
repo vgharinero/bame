@@ -301,6 +301,15 @@ export interface TurnOptions<TMoveNames extends string = string> {
 	 * end the turn automatically. An explicit `endTurn()` directive is still honored.
 	 */
 	freeMoves?: readonly TMoveNames[];
+	/**
+	 * Free moves that players race to make (grabbing a totem, buzzing in, bidding):
+	 * besides what `freeMoves` allows, they never conflict. Each one is decided by
+	 * its own rules against the state at that moment, even if its player had not
+	 * seen the latest changes, so the first to arrive wins. When it matters, pass
+	 * what the player was reacting to as an argument (e.g. the card's ID) and
+	 * reject the move if that is no longer there.
+	 */
+	raceMoves?: readonly TMoveNames[];
 }
 
 export type MoveCheck = 'allowed' | 'denied' | 'unknown';

@@ -16,7 +16,7 @@ pnpm add @bame/core @bame/vanilla
 
 ## Domain Modules
 
-- **Match (`match.ts`)**: `createMatchStore`, `createLocalMatchStore`, `createMatchesListStore`, `createMoveActionStore`, `resolveMatchResult`. To watch as a spectator, open `createMatchStore` with the ID of someone without a seat or omit `userId`. Your seat is `view.playerId`, which differs from `userId` after the server hands you someone else's
+- **Match (`match.ts`)**: `createMatchStore`, `createLocalMatchStore`, `createMatchesListStore`, `createMoveActionStore`, `resolveMatchResult`. To watch as a spectator, open `createMatchStore` with the ID of someone without a seat or omit `userId`. Your seat is `view.playerId`, which differs from `userId` after the server hands you someone else's. One action runs at a time (`ACTION_IN_PROGRESS`), except the game's `raceMoves`: they are sent at once, and only the same move with the same arguments is held back while it is in flight. `acting` is true for both, so enable race moves with `canMove`
 - **Lobby (`lobby.ts`)**: `createLobbyStore`, `createLobbySessionStore`, `resumeLobby`, `readStoredLobbyId`, `writeStoredLobbyId`, `clearStoredLobbyId`
 - **Profile & Leaderboard (`profile.ts`)**: `createProfileStore`, `createLeaderboardStore`, `createProfilesStore`
 - **Presence (`presence.ts`)**: `createPresenceStore`

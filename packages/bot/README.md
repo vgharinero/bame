@@ -158,6 +158,7 @@ Each call makes **at most one successful move**. Candidates are tried best-first
 - `maxUsesPerTurn` is counted per `usageKey`.
 - Only `retryOn` codes fall through to the next candidate. Any other rejection throws a `BameError`. `DEFAULT_FATAL_CODES` (`CONFLICT`, `FORBIDDEN`, `NOT_YOUR_TURN`, …) always halt, and thrown transport errors propagate.
 - By default the bot only acts when core's `isAwaitingPlayer(view, view.playerId)` holds, and never without a seat (override with `shouldAct`).
+- For a game's `raceMoves`, the bot is usually not awaited and may lose the race. Pass `shouldAct: () => true` and a `guard` that says what it is after is still there (`(view) => view.state.takenBy === null`): losing then ends the step as `idle` instead of throwing. Give each bot its own controller with an explicit `actor`, because the default one only follows awaited players.
 
 It returns `{ status: 'moved', action, view }` or `{ status: 'idle', reason }`.
 

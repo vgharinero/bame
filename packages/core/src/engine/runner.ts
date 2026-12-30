@@ -13,7 +13,7 @@ import {
 	resolveRandomProvider,
 } from './random.js';
 import { rulesPlayer, rulesView } from './seats.js';
-import { isTurnAllowed } from './turn.js';
+import { isFreeMove, isRaceMove, isTurnAllowed } from './turn.js';
 import {
 	nextClock,
 	nextTimeout,
@@ -263,10 +263,12 @@ export const applyMove = <
 		};
 	}
 
+	const turnOptions = game.turn as TurnOptions<string> | undefined;
 	const isOutOfTurn = match.turn.currentPlayerId !== playerId;
-	const isFreeMove = Boolean(game.turn?.freeMoves?.includes(moveName));
+	const isFree = isFreeMove(turnOptions, moveName);
+	const isRace = isRaceMove(turnOptions, moveName);
 	if (
-		!isTurnAllowed(game.turn as TurnOptions<string> | undefined, moveName, {
+		!isTurnAllowed(turnOptions, moveName, {
 			state: match.state,
 			playerId,
 			turn: match.turn,
@@ -300,9 +302,10 @@ export const applyMove = <
 		},
 		provider,
 		// Free moves and out-of-turn moves do not consume one of the turn owner's moves.
-		countsAsTurnMove: !isOutOfTurn && !isFreeMove,
+		countsAsTurnMove: !isOutOfTurn && !isFree,
 		answersQuestion:
-			!isFreeMove && Boolean(match.turn.waitingFor?.includes(playerId)),
+			(isRace || !isFree) && Boolean(match.turn.waitingFor?.includes(playerId)),
+		isRace,
 	});
 };
 
@@ -315,6 +318,8 @@ interface Step<TState, TConfig> {
 	countsAsTurnMove: boolean;
 	/** The other awaited players are still deciding the same thing afterwards, unless re-asked. */
 	answersQuestion: boolean;
+	/** Leaves the open question as it is, also for its player, unless it calls `waitFor`. */
+	isRace?: boolean;
 }
 
 /** Run a move or forfeit handler and build the next match from its effects. */
@@ -616,6 +621,7 @@ const runStep = <
 			awaited.includes(playerId) ||
 			awaited.some((id) => !previousWaitingFor.includes(id)));
 	const sameQuestion = step.answersQuestion && !askedAgain;
+	const untouched = Boolean(step.isRace) && !asked;
 	const nextMatch: Match<TState, TConfig> = {
 		...match,
 		version,
@@ -630,7 +636,7 @@ const runStep = <
 				? Object.fromEntries(
 						awaited.map((id) => [
 							id,
-							sameQuestion && id !== playerId
+							untouched || (sameQuestion && id !== playerId)
 								? (match.waitingSince?.[id] ?? version)
 								: version,
 						]),

@@ -539,6 +539,117 @@ it('accepts a move made before the first view has loaded', async () => {
 	store.destroy();
 });
 
+describe('race moves', () => {
+	const snap = defineGame({
+		name: 'vanilla-match-snap',
+		players: 8,
+		turn: { raceMoves: ['grab'] },
+		setup: () => ({ card: 1, takenBy: null as string | null }),
+		moves: {
+			flip: ({ state }) => {
+				state.card += 1;
+				state.takenBy = null;
+			},
+			grab: ({ state, player }, card: number) => {
+				if (card !== state.card) return invalid({ code: 'CARD_GONE' });
+				if (state.takenBy) return invalid({ code: 'TAKEN' });
+				state.takenBy = player.id;
+			},
+		},
+	});
+	const seats = Array.from({ length: 8 }, (_, i) => `p${i}`);
+
+	async function openStores() {
+		const bame = createBame({ games: [snap] });
+		const handler = createBameHandler(bame, { unsafeTrustClientIds: true });
+		const { id: matchId } = await startLobbyMatch(bame.lobbies, {
+			game: snap.name,
+			players: seats,
+			config: undefined,
+		});
+		const requests: string[] = [];
+		/** Holds back the server's answer to a move while set. */
+		const gate: { move?: string; opens?: Promise<void> } = {};
+		const stores = seats.map((userId) =>
+			createMatchStore(
+				createBameClient({
+					url: 'http://localhost/api/bame',
+					fetch: async (input, init) => {
+						const request = new Request(input, init);
+						if (request.method === 'POST') {
+							const { method, args } = await request.clone().json();
+							if (method === 'move') {
+								requests.push(args[0].move);
+								if (args[0].move === gate.move) await gate.opens;
+							}
+						}
+						return handler.fetch(request);
+					},
+				}),
+				snap,
+				{ matchId, userId },
+			),
+		);
+		const seen = (check: (state: { takenBy: string | null }) => boolean) =>
+			vi.waitFor(() => {
+				for (const store of stores) {
+					const { state } = store.getSnapshot();
+					expect(state && check(state)).toBe(true);
+				}
+			});
+		await seen(() => true);
+		const destroy = () => {
+			for (const store of stores) store.destroy();
+		};
+		return { stores, requests, gate, seen, destroy };
+	}
+
+	it('lets players who are not on turn tap at once, with one winner', async () => {
+		const { stores, seen, destroy } = await openStores();
+		try {
+			expect(stores[5].getSnapshot().isMyTurn).toBe(false);
+			expect(stores[5].canMove('grab', 1)).toBe(true);
+			expect(stores[5].canMove('grab', 9)).toBe(false);
+			expect(stores[5].canMove('flip')).toBe(false);
+			const results = await Promise.all(stores.map((s) => s.moves.grab(1)));
+			expect(
+				results.map((r) => (r.ok ? 'ok' : (r.code ?? r.error))).sort(),
+			).toEqual([...Array(7).fill('TAKEN'), 'ok']);
+			await seen(
+				({ takenBy }) => takenBy === seats[results.findIndex((r) => r.ok)],
+			);
+			expect(stores[5].canMove('grab', 1)).toBe(false);
+		} finally {
+			destroy();
+		}
+	});
+
+	it('sends a tap while another action is in flight, but not the same tap twice', async () => {
+		const { stores, requests, gate, destroy } = await openStores();
+		const [store] = stores;
+		const { promise, resolve } = deferred<void>();
+		try {
+			Object.assign(gate, { move: 'flip', opens: promise });
+			const flip = store.moves.flip();
+			const taps = [store.moves.grab(1), store.moves.grab(1)];
+			expect(await taps[1]).toMatchObject({ code: 'ACTION_IN_PROGRESS' });
+			expect(await taps[0]).toMatchObject({ ok: true });
+			expect(store.getSnapshot().acting).toBe(true);
+			expect(await store.moves.flip()).toMatchObject({
+				code: 'ACTION_IN_PROGRESS',
+			});
+			resolve();
+			// The turn's own move was decided before the grab, so it still conflicts.
+			expect(await flip).toMatchObject({ code: 'CONFLICT' });
+			expect(store.getSnapshot().acting).toBe(false);
+			expect(requests).toEqual(['flip', 'grab']);
+		} finally {
+			resolve();
+			destroy();
+		}
+	});
+});
+
 describe('watching a match without a seat', () => {
 	it.each([
 		['in process', 'eve'],

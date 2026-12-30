@@ -89,7 +89,7 @@ export const guessNumber = defineGame({
 - **`keepTurn()` (`ctx.keepTurn()` or `return keepTurn()`)**: Keep the turn on the current player (for multi-action turns like `reinforce` $\to$ `attack` $\to$ `fortify`, build-and-trade turns, or singleplayer puzzles).
 - **`endTurn(nextPlayerId?)` (`ctx.endTurn(nextPlayerId)` or `return endTurn(nextPlayerId)`)**: Explicitly advance the turn, optionally jumping directly to `nextPlayerId` (unlocking snake-draft placement $1 \to 2 \to 3 \to 3 \to 2 \to 1$, reversed or skipped turns, and time-track turn orders).
 - **Out-of-Turn & Simultaneous Moves (`turn: { allowOutOfTurn }`)**:
-  - `turn: { allowOutOfTurn: true }` — Any player can make any move at any time. Two moves sent at the same instant still conflict and one must be retried; when everyone answers the same question, use `waitFor` instead.
+  - `turn: { allowOutOfTurn: true }` — Any player can make any move at any time. Two moves sent at the same instant still conflict and one must be retried; when everyone answers the same question, use `waitFor` instead, and when the first to act wins, `raceMoves`.
   - `turn: { allowOutOfTurn: ['acceptTrade', 'discardCards'] }` — Specific moves can be called by non-active players during another player's turn (e.g. accepting a market offer or discarding cards after a forced-discard event), while keeping the turn on the active player!
 - **Simultaneous answers (`ctx.waitFor(ids | 'all' | 'opponents' | null)`)**: Ask several players at once (a discard, a vote, a hidden choice as in *Rock-Paper-Scissors* or *7 Wonders*). Awaited players may act out of turn, and their answers never conflict with each other, even when all arrive together.
   - After each answer, call `waitFor` with the players still missing, and `waitFor(null)` after the last one.
@@ -130,6 +130,22 @@ export const guessNumber = defineGame({
 
   Views carry `banks` (ms left per player as of `updatedAt`) and `deadline` is the first limit or bank to run out. Draw each clock on a local timer with `bankLeft(view, playerId)`. Matches already under way when you add a bank play on without one.
 - **Free moves (`turn: { freeMoves: ['sandboxEdit'] }`)**: Listed moves (editor commands, annotations) may be called out of turn, never count toward `movesPerTurn` and never end the turn unless they return an explicit `endTurn()`.
+- **Free-for-all (`turn: { raceMoves: ['grab'] }`)**: Free moves that players race to make: *Snap*, *Dobble*, buzzers, real-time auctions. They are never rejected with `CONFLICT` for being late. Each one is decided by its own rules against the state at that moment, whatever its player had seen, so the first to arrive wins:
+
+  ```ts
+  turn: { raceMoves: ['grab'] },
+  moves: {
+  	grab: ({ state, player }, cardId: string) => {
+  		if (state.card?.id !== cardId) return invalid('That card is gone'); // a late tap must not take the next card
+  		if (state.takenBy) return invalid('Somebody was faster');
+  		state.takenBy = player.id;
+  	},
+  },
+  ```
+
+  - In exchange, the move must check everything against the current state. Pass what the player was reacting to (the card's ID, the bid they are raising) and reject the move if it has changed.
+  - Every accepted race move is a new version, so ordinary moves sent before seeing it still conflict.
+  - They leave time limits and open `waitFor` questions as they were: answers other players are preparing stay valid. If a race move changes what those players are deciding, call `waitFor(ids, { newQuestion: true })` in it.
 - **In-Game Notifications (`ctx.notify`) & Multi-Day Async Play (`matches.list`, `hooks`)**:
   - Call `ctx.notify({ to: 'opponents', type: 'trade_offer', message: '...' })` inside any move to broadcast real-time notifications (`bame.matches.subscribeNotifications(userId, cb)`).
   - Query a returning player's active multi-day matches via `await bame.matches.list({ userId: 'alice', status: 'active' })`.

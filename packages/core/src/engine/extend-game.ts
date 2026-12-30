@@ -114,8 +114,8 @@ export interface GameExtension<
 		next: (ctx?: EndIfContext<TExtState, TConfig>) => GameResult | undefined,
 	) => GameResult | undefined;
 	/**
-	 * Merged with the base turn options: `freeMoves` and array `allowOutOfTurn`
-	 * lists are unioned, a function `allowOutOfTurn` is OR-ed with the base
+	 * Merged with the base turn options: `freeMoves`, `raceMoves` and array
+	 * `allowOutOfTurn` lists are unioned, a function `allowOutOfTurn` is OR-ed with the base
 	 * policy; scalar options (and boolean `allowOutOfTurn`) override.
 	 */
 	turn?: TurnOptions<string>;
@@ -158,6 +158,8 @@ export function mergeTurnOptions(
 	const merged: TurnOptions<string> = { ...base, ...ext };
 	const freeMoves = unionList(base?.freeMoves, ext.freeMoves);
 	if (freeMoves) merged.freeMoves = freeMoves;
+	const raceMoves = unionList(base?.raceMoves, ext.raceMoves);
+	if (raceMoves) merged.raceMoves = raceMoves;
 	const a = base?.allowOutOfTurn;
 	const b = ext.allowOutOfTurn;
 	if (typeof b === 'boolean') merged.allowOutOfTurn = b;

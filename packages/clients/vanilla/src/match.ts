@@ -1,5 +1,6 @@
 import {
 	type BameRuntime,
+	canonicalJson,
 	canMove as checkCanMove,
 	controllerOf,
 	type ErrorDetails,
@@ -7,6 +8,7 @@ import {
 	type Game,
 	type GameResult,
 	getErrorDetails,
+	isRaceMove,
 	isTurnAllowed,
 	type ListMatchesFilter,
 	MatchFeed,
@@ -45,6 +47,17 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 const DEADLINE_MARGIN_MS = 50;
 const DEADLINE_RETRY_MS = 1000;
 const MAX_DEADLINE_RETRY_MS = 30_000;
+/** The lease shared by every action except race moves. */
+const TURN_LEASE = 'turn';
+
+/** Race moves run side by side; only an identical one still in flight is a double tap. */
+const raceLease = (move: string, args: unknown[]): string => {
+	try {
+		return `race:${canonicalJson([move, args])}`;
+	} catch {
+		return `race:${move}`;
+	}
+};
 
 export interface MatchStoreSnapshot<TView = unknown> {
 	matchId: string | null;
@@ -107,6 +120,7 @@ export interface MatchStore<
  * Framework-agnostic reactive match store handling initial fetch, realtime
  * subscription, monotonic `MatchFeed` versioning, optional recovery polling,
  * in-flight move lease & slow-action indicator, `CONFLICT` resync, and `canMove`.
+ * `raceMoves` are sent at once, also while another action is in flight.
  */
 export function createMatchStore<
 	// biome-ignore lint/suspicious/noExplicitAny: generic game inference
@@ -144,7 +158,7 @@ export function createMatchStore<
 	let fetchController: AbortController | null = null;
 	let slowTimer: ReturnType<typeof setTimeout> | null = null;
 	let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-	let moveLease = false;
+	const leases = new Set<string>();
 
 	/**
 	 * Refetch once the match's deadline passes: that read makes the server act
@@ -229,7 +243,7 @@ export function createMatchStore<
 		fetchController = null;
 		clearSlowTimer();
 		clearTimeout(deadlineTimer);
-		moveLease = false;
+		leases.clear();
 		activeFeed = null;
 	};
 
@@ -338,6 +352,7 @@ export function createMatchStore<
 			expectedVersion: number | undefined,
 		) => Promise<MoveResult>,
 		fallbackError: string,
+		lease = TURN_LEASE,
 	): Promise<MoveResult> => {
 		if (!currentMatchId) {
 			const err: ErrorResult = {
@@ -361,7 +376,7 @@ export function createMatchStore<
 			emitter.emit();
 			return err;
 		}
-		if (moveLease) {
+		if (leases.has(lease)) {
 			return {
 				ok: false,
 				error: 'Action already in progress',
@@ -373,13 +388,13 @@ export function createMatchStore<
 		const targetMatchId = currentMatchId;
 		const targetUserId = currentUserId;
 		const expectedVersion = view?.version;
-		moveLease = true;
+		const isFirst = leases.size === 0;
+		leases.add(lease);
 		acting = true;
-		slowActing = false;
 		error = null;
 		errorDetails = null;
-		clearSlowTimer();
-		if (slowActingMs >= 0) {
+		if (isFirst) clearSlowTimer();
+		if (isFirst && slowActingMs >= 0) {
 			slowTimer = setTimeout(() => {
 				if (!disposed && gen === generation && acting) {
 					slowActing = true;
@@ -448,9 +463,9 @@ export function createMatchStore<
 			};
 		} finally {
 			if (!disposed && gen === generation) {
-				moveLease = false;
-				acting = false;
-				clearSlowTimer();
+				leases.delete(lease);
+				acting = leases.size > 0;
+				if (!acting) clearSlowTimer();
 				emitter.emit();
 			}
 			if (pendingSeatSwitch && !disposed) {
@@ -478,6 +493,9 @@ export function createMatchStore<
 									: { expectedVersion, requestId: randomUuid() }),
 							}),
 						`Move "${prop}" failed`,
+						isRaceMove(game.turn as TurnOptions<string> | undefined, prop)
+							? raceLease(prop, args)
+							: TURN_LEASE,
 					);
 			},
 		},

@@ -12,6 +12,7 @@ import {
 	isAwaitingPlayer,
 	isMatchPlayer,
 	isOverdue,
+	isRaceMove,
 	type Match,
 	type MatchStatus,
 	type MatchView,
@@ -19,6 +20,7 @@ import {
 	type MoveMap,
 	restoreMatch,
 	seatOf,
+	type TurnOptions,
 	undoMove,
 	viewFor,
 } from '../engine/index.js';
@@ -155,10 +157,12 @@ interface CommittedAction {
  * Whether an action decided at `expectedVersion` still means the same now.
  * Leaving does not depend on the state. An answer to `waitFor` holds while its
  * player is still being asked the same question, however many others answered
- * in between. Anything else needs the current version.
+ * in between. A `raceMoves` move is left to its own rules. Anything else needs
+ * the current version.
  */
 const isStale = (
-	kind: CommittedAction['kind'],
+	game: AnyGame,
+	{ kind, move = '' }: { kind: CommittedAction['kind']; move?: string },
 	match: Match,
 	playerId: string,
 	expectedVersion: number,
@@ -166,6 +170,11 @@ const isStale = (
 	if (expectedVersion === match.version) return false;
 	if (expectedVersion > match.version) return true;
 	if (kind === 'forfeit') return false;
+	if (
+		kind === 'move' &&
+		isRaceMove(game.turn as TurnOptions<string> | undefined, move)
+	)
+		return false;
 	const askedAt = match.turn.waitingFor?.includes(playerId)
 		? match.waitingSince?.[playerId]
 		: undefined;
@@ -488,7 +497,13 @@ export const createMatchesService = (
 				}
 				if (
 					input.expectedVersion !== undefined &&
-					isStale(kind, match, playerId, input.expectedVersion)
+					isStale(
+						game,
+						{ kind, move: input.move },
+						match,
+						playerId,
+						input.expectedVersion,
+					)
 				)
 					return {
 						ok: false,

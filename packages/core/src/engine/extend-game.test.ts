@@ -298,13 +298,24 @@ describe('extendGame', () => {
 	it('merges turn options', () => {
 		expect(
 			mergeTurnOptions(
-				{ movesPerTurn: 2, allowOutOfTurn: ['a'], freeMoves: ['x'] },
-				{ allowOutOfTurn: ['b'], freeMoves: ['y'], allowUndo: true },
+				{
+					movesPerTurn: 2,
+					allowOutOfTurn: ['a'],
+					freeMoves: ['x'],
+					raceMoves: ['r'],
+				},
+				{
+					allowOutOfTurn: ['b'],
+					freeMoves: ['y'],
+					raceMoves: ['s'],
+					allowUndo: true,
+				},
 			),
 		).toEqual({
 			movesPerTurn: 2,
 			allowOutOfTurn: ['a', 'b'],
 			freeMoves: ['x', 'y'],
+			raceMoves: ['r', 's'],
 			allowUndo: true,
 		});
 		expect(
