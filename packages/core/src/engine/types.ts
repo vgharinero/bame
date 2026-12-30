@@ -346,7 +346,13 @@ export interface GameSpec<
 	setup: (ctx: SetupContext<TConfig>) => TState;
 	moves: TMoves;
 	endIf?: (ctx: EndIfContext<TState, TConfig>) => GameResult | undefined;
+	/** What each player may see of the state. Without it, everyone receives all of it. */
 	view?: (ctx: ViewContext<TState, TConfig>) => TView;
+	/**
+	 * Says that the state holds no secrets, so the game needs no `view`.
+	 * Without either, `createBameHandler` warns outside production.
+	 */
+	publicState?: boolean;
 	turn?: TurnOptions<keyof TMoves & string>;
 	/** Choose who starts, right after `setup` (default: the first seat, i.e. the host). */
 	firstTurn?: (ctx: FirstTurnContext<TState, TConfig>) => FirstTurn | undefined;

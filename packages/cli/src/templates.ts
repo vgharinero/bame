@@ -40,6 +40,8 @@ export const game = defineGame({
 	setup,
 	moves: { take },
 	endIf,
+	// Players may see everything. With secrets, define \`view\` instead.
+	publicState: true,
 });
 `;
 

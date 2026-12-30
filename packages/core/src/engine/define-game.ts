@@ -69,6 +69,7 @@ export const defineGame = <
 		ctx: EndIfContext<NoInfer<TState>, NoInfer<TConfig>>,
 	) => GameResult | undefined;
 	view?: (ctx: ViewContext<NoInfer<TState>, NoInfer<TConfig>>) => TView;
+	publicState?: boolean;
 	turn?: TurnOptions<keyof TMoves & string>;
 	firstTurn?: (
 		ctx: FirstTurnContext<NoInfer<TState>, NoInfer<TConfig>>,

@@ -311,6 +311,8 @@ export const { GET, POST } = createBameHandler(serverBame, {
 
 *(For a standalone Node.js HTTP server, see `listenBameServer` in [`@bame/server-node`](../server/node/README.md). Custom endpoints can reuse `isOriginPermitted(req, allowedOrigins)` for matching origin checks, and server hooks can use `getNewlyWaitingPlayers(event)` and `createWebhookDispatcher(url)` for async notifications.)*
 
+**Games without a `view` send their whole state to every player.** Outside production, `createBameHandler` warns about each one. Define a `view` if anything is hidden, or set `publicState: true` in `defineGame` if nothing is.
+
 ### Client (Browser or Node.js Terminal)
 ```ts
 import { createBameClient } from '@bame/core';

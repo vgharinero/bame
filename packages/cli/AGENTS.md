@@ -61,6 +61,7 @@ import {
 - **`ViewContext<TState, TConfig = unknown>`**:
   `{ state: TState; playerId: string | null; players: PlayerRef[]; turn: TurnState; config: TConfig }` $\to$ returns `TView`
   - `playerId` is `null` for a spectator: always handle it, and return no secrets (`playerId === null ? null : state.hands[playerId]`).
+  - Without a `view`, every player receives the **whole** state, secrets included. Define one whenever something is hidden (hands, decks, sealed choices); otherwise set `publicState: true` in `defineGame` to say so and silence the server's warning.
 - **`EndIfContext<TState, TConfig = unknown>`**:
   `{ state: TState; player: PlayerRef; players: PlayerRef[]; turn: TurnState; config: TConfig }` $\to$ returns `GameResult | undefined`
   - Return `undefined` while the game is still active.

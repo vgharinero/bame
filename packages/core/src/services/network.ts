@@ -214,6 +214,23 @@ const lobbyView = (l: Lobby | null) =>
 			}
 		: null;
 
+const checkedForSecrets = new WeakSet<object>();
+/** Tell the author, once per game, that players receive the whole state. */
+const warnAboutExposedState = (bame: BameInstance) => {
+	const { process } = globalThis as {
+		process?: { env?: Record<string, string | undefined> };
+	};
+	const mode = process?.env?.NODE_ENV;
+	if (mode === 'production' || mode === 'test') return;
+	for (const game of bame.games.values()) {
+		if (game.view || game.publicState || checkedForSecrets.has(game)) continue;
+		checkedForSecrets.add(game);
+		console.warn(
+			`[bame] Game "${game.name}" has no \`view\`, so every player receives its whole state, secrets included. Define \`view\` to hide them, or set \`publicState: true\` if there are none.`,
+		);
+	}
+};
+
 const presenceStreamsByBame = new WeakMap<BameInstance, Map<string, number>>();
 const pendingOfflineByBame = new WeakMap<
 	BameInstance,
@@ -234,6 +251,7 @@ export const createBameHandler = (
 	const maxBytes = options.maxBodyBytes ?? 65536;
 	if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
 		throw new Error('Invalid maxBodyBytes');
+	warnAboutExposedState(bame);
 	const serverVersion = resolveServerAppVersion(options.appVersion);
 	const fail = (status: number, code: string, message: string): never => {
 		throw new HttpError(status, code, message);
