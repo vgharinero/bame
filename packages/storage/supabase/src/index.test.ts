@@ -4,6 +4,7 @@ import {
 	defineGame,
 	isAwaitingPlayer,
 	type Match,
+	type StorageOperation,
 	VersionConflictError,
 } from '@bame/core';
 import { defineStorageContract } from '@bame/core/testing';
@@ -61,9 +62,9 @@ const createMockSupabase = (
 				return match.updatedAt;
 			case 'match_deadline':
 				return match.status === 'active' ? match.deadline : undefined;
-			case 'data->>status':
+			case 'match_status':
 				return match.status;
-			case 'data->>game':
+			case 'match_game':
 				return match.game;
 			default:
 				return row[column as 'id' | 'version'];
@@ -108,6 +109,8 @@ const createMockSupabase = (
 			eq: (column, value) => where((row) => columnOf(row, column) === value),
 			gt: (column, value) =>
 				where((row) => compare(columnOf(row, column), value) > 0),
+			gte: (column, value) =>
+				where((row) => compare(columnOf(row, column), value) >= 0),
 			lte: (column, value) =>
 				where((row) => {
 					const actual = columnOf(row, column);
@@ -264,6 +267,51 @@ describe('@bame/storage-supabase', () => {
 		expect(await newest()).toEqual(['m1199', 'm1198']);
 		expect(rowsRead).toBe(2);
 		expect(await storage.findMatches({ userId: 'a' })).toHaveLength(1200);
+		warn.mockRestore();
+	});
+
+	it('commits through `bame_commit`, or one by one while it does not exist', async () => {
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const answers = [
+			{ code: 'PGRST202', message: 'Could not find the function' },
+			{ code: 'BM409', message: 'Version conflict', details: '1' },
+		];
+		const rpc = vi.fn(async (_name: string, _args: unknown) => ({
+			error: answers.shift() ?? null,
+		}));
+		const client = { ...createMockSupabase(), rpc };
+		const lobby = { id: 'l1', version: 1 };
+		const batch = (id: string): StorageOperation[] => [
+			{ type: 'create', collection: 'matches', doc: { id, version: 1 } },
+			{
+				type: 'update',
+				collection: 'lobbies',
+				doc: { ...lobby, version: 2 },
+				expectedVersion: 1,
+			},
+		];
+
+		const storage = supabaseStorage(client);
+		await storage.create('lobbies', lobby);
+		await storage.commit(batch('m1'));
+		await storage.commit([
+			{ type: 'create', collection: 'matches', doc: { id: 'm2', version: 1 } },
+		]);
+		expect(await storage.find('matches')).toHaveLength(2);
+		expect(rpc).toHaveBeenCalledTimes(1);
+		expect(warn).toHaveBeenCalledTimes(1);
+
+		await expect(
+			supabaseStorage(client).commit(batch('m3')),
+		).rejects.toMatchObject({
+			name: 'VersionConflictError',
+			collection: 'lobbies',
+			id: 'l1',
+			expectedVersion: 1,
+		});
+		expect(rpc).toHaveBeenLastCalledWith('bame_commit', {
+			operations: batch('m3'),
+		});
 		warn.mockRestore();
 	});
 

@@ -16,9 +16,11 @@ pnpm add @bame/core @bame/storage-supabase @supabase/supabase-js
 
 ## 1. Database Schema Setup
 
-Run the following SQL in your Supabase SQL Editor to create the `lobbies`, `matches`, and `profiles` tables:
+Run the following SQL in your Supabase SQL Editor, also **when upgrading** a project that already has the tables (it is safe to repeat). It creates the `lobbies`, `matches`, and `profiles` tables, closes them to browsers, makes writes of several documents atomic, and lets Postgres filter `matches.list` and `matches.expireDue`:
 
 ```sql
+begin;
+
 create table if not exists public.lobbies (
   id text primary key,
   version integer not null default 1,
@@ -39,12 +41,64 @@ create table if not exists public.profiles (
   data jsonb not null,
   updated_at timestamptz not null default now()
 );
-```
 
-Then run this, also **when upgrading** a project that already has the tables. It lets Postgres filter `matches.list` and `matches.expireDue`:
+-- Only the server may use the tables: they hold hands, seeds and join codes.
+alter table public.lobbies enable row level security;
+alter table public.matches enable row level security;
+alter table public.profiles enable row level security;
+grant select, insert, update, delete
+  on public.lobbies, public.matches, public.profiles to service_role;
 
-```sql
-begin;
+-- Applies every operation of a batch, or none.
+create or replace function public.bame_commit(operations jsonb)
+returns void language plpgsql set search_path = '' as $$
+declare
+  op record;
+  changed integer;
+begin
+  for op in
+    select
+      position - 1 as index,
+      o->>'type' as type,
+      o->>'collection' as collection,
+      coalesce(o->>'id', o->'doc'->>'id') as id,
+      o->'doc' as doc,
+      (o->'doc'->>'version')::integer as version,
+      (o->>'expectedVersion')::integer as expected
+    from jsonb_array_elements(operations) with ordinality as t(o, position)
+    -- A fixed order, so that two batches never wait for each other.
+    order by collection, id
+  loop
+    if op.collection not in ('lobbies', 'matches', 'profiles') then
+      raise exception 'Unknown collection %', op.collection;
+    end if;
+    case op.type
+      when 'create' then
+        execute format(
+          'insert into public.%I (id, version, data) values ($1, $2, $3)
+           on conflict (id) do nothing', op.collection)
+        using op.id, op.version, op.doc;
+      when 'update' then
+        execute format(
+          'update public.%I set version = $2, data = $3
+           where id = $1 and version = $4', op.collection)
+        using op.id, op.version, op.doc, op.expected;
+      when 'delete' then
+        execute format(
+          'delete from public.%I where id = $1 and version = $2', op.collection)
+        using op.id, op.expected;
+    end case;
+    get diagnostics changed = row_count;
+    if changed = 0 then
+      raise exception 'Version conflict in %/%', op.collection, op.id
+        using errcode = 'BM409', detail = op.index;
+    end if;
+  end loop;
+end
+$$;
+revoke execute on function public.bame_commit(jsonb)
+  from public, anon, authenticated;
+grant execute on function public.bame_commit(jsonb) to service_role;
 
 -- The users who control a seat now.
 create or replace function public.bame_match_users(doc jsonb)
@@ -68,6 +122,10 @@ returns text[] language sql immutable parallel safe as $$
 $$;
 
 alter table public.matches
+  add column if not exists match_game text
+    generated always as (data->>'game') stored,
+  add column if not exists match_status text
+    generated always as (data->>'status') stored,
   add column if not exists match_users text[]
     generated always as (public.bame_match_users(data)) stored,
   add column if not exists match_awaited text[]
@@ -94,7 +152,8 @@ notify pgrst, 'reload schema';
 ```
 
 - Postgres fills the columns of the matches already stored and keeps them right whatever version of this package writes a match, so you can run it before or after deploying. It rewrites the table and blocks it meanwhile: with many matches, choose a quiet moment.
-- Without these columns everything still works, but each list reads the whole table, as before, and the server logs a warning.
+- Without this SQL everything still works as before, and the server logs a warning for each part that is missing: every list reads the whole table, and a write of several documents (starting a match, or finishing one with profiles) is made one by one. Others can then see it half done, and it stays half done if the server dies in between, e.g. a lobby that says it has started a match that does not exist.
+- **Row level security matters.** By default Supabase lets anyone with the project's public (`anon`) key read and write every table without it, including each player's hidden state. The server needs the `service_role` (secret) key, which is exempt: with the public key it would find the tables empty. Do not add policies that let players read these tables.
 - "Max rows" in the project's API settings (1000 by default) must be at least 500, the most this adapter asks for at a time. With less, long lists would be cut short.
 
 ---
