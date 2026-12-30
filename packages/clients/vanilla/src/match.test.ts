@@ -198,7 +198,50 @@ describe('createLocalMatchStore', () => {
 	});
 });
 
+const cappedGame = defineGame({
+	name: 'vanilla-match-capped',
+	players: 2,
+	setup: (_ctx: SetupContext<{ max: number }>) => ({ count: 0 }),
+	moves: {
+		add: (
+			{ state, config }: MoveContext<{ count: number }, { max: number }>,
+			amount: number,
+		) => {
+			if (amount > config.max) return invalid('Too many');
+			state.count += amount;
+		},
+	},
+});
+
 describe('createMatchStore', () => {
+	it('checks moves that read the match config, also after live updates', async () => {
+		const bame = createBame({ games: [cappedGame] });
+		const handler = createBameHandler(bame, { unsafeTrustClientIds: true });
+		const client = createBameClient({
+			url: 'http://localhost/api/bame',
+			fetch: (input, init) => handler.fetch(new Request(input, init)),
+		});
+		const started = await startLobbyMatch(bame.lobbies, {
+			game: cappedGame.name,
+			players: ['alice', 'bob'],
+			config: { max: 3 },
+		});
+		const open = (userId: string) =>
+			createMatchStore(client, cappedGame, { matchId: started.id, userId });
+		const alice = open('alice');
+		const bob = open('bob');
+		try {
+			await vi.waitFor(() => expect(alice.canMove('add', 3)).toBe(true));
+			expect(alice.canMove('add', 4)).toBe(false);
+			await alice.moves.add(3);
+			await vi.waitFor(() => expect(bob.canMove('add', 3)).toBe(true));
+			expect(bob.canMove('add', 4)).toBe(false);
+		} finally {
+			alice.destroy();
+			bob.destroy();
+		}
+	});
+
 	it('evaluates canMove/checkMove, isWaitingForMe, forfeit, CONFLICT recovery, duplicate move guard, and slowActingMs', async () => {
 		vi.useFakeTimers();
 		const bame = createBame({ games: [counterGame] });

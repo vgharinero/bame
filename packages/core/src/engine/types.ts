@@ -493,6 +493,12 @@ export interface MatchView<TView = unknown> {
 	players: PlayerRef[];
 	playerId: string | null;
 	state: TView;
+	/**
+	 * The match config, so clients can check moves with the real rules. Only in
+	 * players' views of games without a `view`; a game with one puts what its
+	 * players may know of the config in the state it returns.
+	 */
+	config?: unknown;
 	turn: TurnState;
 	result?: GameResult;
 	/** When the awaited players run out of time (epoch ms), if the game sets a `turnTimeout`. */

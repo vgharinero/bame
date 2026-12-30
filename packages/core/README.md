@@ -84,6 +84,8 @@ export const guessNumber = defineGame({
 });
 ```
 
+**Checking moves on the client (`canMove`):** a game without a `view` needs nothing else, because players receive the state and the match `config` and the client runs the real rules. A game with a `view` sends only what that returns, so define `checkMove(view, move, args)` for it, and return from `view` whatever part of the config it needs.
+
 ### Turn Control & Advanced Board Game Features
 - **Default behavior:** After any valid move by the active player, the turn advances clockwise to the next player (`turn.number` increments).
 - **`keepTurn()` (`ctx.keepTurn()` or `return keepTurn()`)**: Keep the turn on the current player (for multi-action turns like `reinforce` $\to$ `attack` $\to$ `fortify`, build-and-trade turns, or singleplayer puzzles).

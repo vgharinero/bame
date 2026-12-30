@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { simulate } from '../testing/index.js';
 import {
 	applyMove,
+	canMove,
 	createMatch,
 	defineGame,
 	endTurn,
 	invalid,
 	keepTurn,
+	type MoveContext,
+	type SetupContext,
 	type StateOf,
 	viewFor,
 } from './index';
@@ -41,6 +44,40 @@ const counterGame = defineGame({
 		}
 		return undefined;
 	},
+});
+
+describe('config in views', () => {
+	const cappedGame = defineGame({
+		name: 'capped',
+		players: 2,
+		setup: (_ctx: SetupContext<{ max: number }>) => ({ count: 0 }),
+		moves: {
+			add: (
+				{ state, config }: MoveContext<{ count: number }, { max: number }>,
+				amount: number,
+			) => {
+				if (amount > config.max) return invalid('Too many');
+				state.count += amount;
+			},
+		},
+	});
+	const options = { players: ['alice', 'bob'], config: { max: 3 } };
+
+	it('checks moves that read the config from a player view', () => {
+		const view = viewFor(cappedGame, createMatch(cappedGame, options), 'alice');
+		expect(canMove(cappedGame, view, 'alice', 'add', 3)).toBe(true);
+		expect(canMove(cappedGame, view, 'alice', 'add', 4)).toBe(false);
+	});
+
+	it('keeps the config from spectators and out of custom views', () => {
+		const match = createMatch(cappedGame, options);
+		expect(viewFor(cappedGame, match, null)).not.toHaveProperty('config');
+		const projected = defineGame({
+			...cappedGame,
+			view: ({ state }) => ({ count: state.count }),
+		});
+		expect(viewFor(projected, match, 'alice')).not.toHaveProperty('config');
+	});
 });
 
 describe('defineGame & runner', () => {

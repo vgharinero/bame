@@ -690,6 +690,11 @@ export const viewFor = <
 		...omitUndefined({
 			deadline: match.deadline,
 			banks: match.banks && { ...match.banks },
+			// Lets `validateMove` run the rules on a client; a custom view may hide it.
+			config:
+				game.view || playerId === null
+					? undefined
+					: structuredClone(match.config),
 		}),
 		createdAt: match.createdAt,
 		updatedAt: match.updatedAt,
@@ -752,7 +757,7 @@ export const validateMove = <
 		...matchOrView,
 		rulesVersion: game.rulesVersion ?? '1',
 		randomProviderId: provider.id,
-		config: undefined as TConfig,
+		config: matchOrView.config as TConfig,
 		rngState: 0,
 		seed: 'dry-run-seed',
 		history: [],
