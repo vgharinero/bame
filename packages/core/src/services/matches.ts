@@ -310,7 +310,7 @@ export const createMatchesService = (
 	 */
 	const settleOverdue = async (matchId: string): Promise<boolean> => {
 		let changed = false;
-		// Ends once the clock restarts: each step leaves one fewer player on the old one.
+		// Ends because every player acted for has time again, or is no longer awaited.
 		while (
 			await retryOnConflict(
 				async () => {
@@ -593,6 +593,7 @@ export const createMatchesService = (
 				status: match.status,
 				...(match.result ? { result: match.result } : {}),
 				history: match.history,
+				banks: match.banks,
 				createdAt: match.createdAt,
 			});
 			const { doc, views } = await retryOnConflict(async () => {

@@ -1,6 +1,6 @@
-import { assertJson, jsonClone } from '../store/json.js';
+import { assertJson, jsonClone, omitUndefined } from '../store/json.js';
 import { defaultRandomProvider, resolveRandomProvider } from './random.js';
-import { turnDeadline } from './turn-timeout.js';
+import { startClock } from './turn-timeout.js';
 import type {
 	Game,
 	GameResult,
@@ -27,6 +27,8 @@ export interface RestoreMatchInput<TState = unknown, TConfig = unknown> {
 	status?: MatchStatus;
 	result?: GameResult;
 	history?: readonly MoveRecord[];
+	/** Thinking time each player has left (default: full banks). */
+	banks?: Record<string, number>;
 	createdAt?: number;
 	now?: number;
 }
@@ -92,6 +94,5 @@ export const restoreMatch = <
 		updatedAt: now,
 		...(status === 'finished' ? { finishedAt: now } : {}),
 	};
-	const deadline = turnDeadline(game, match, now);
-	return deadline === undefined ? match : { ...match, deadline };
+	return { ...match, ...omitUndefined(startClock(game, match, input.banks)) };
 };

@@ -4,7 +4,7 @@ import {
 	initialMatch,
 	type Match,
 	type MoveMap,
-	turnDeadline,
+	startClock,
 } from '../engine/index.js';
 import { type DiffStateOptions, diffState, type StateDiff } from './diff.js';
 
@@ -102,18 +102,17 @@ export function createTimeline<
 		broken,
 		fork: (n, forkOptions = {}) => {
 			const now = forkOptions.now ?? Date.now();
-			// The replayed deadline has passed, and answers sent before the fork are void.
-			const { deadline: _, waitingSince: __, ...base } = at(n);
-			const deadline = turnDeadline(game, base, now);
+			// Answers sent before the fork are void, and its turn starts now.
+			const { waitingSince: _, ...replayed } = at(n);
+			const base = { ...replayed, updatedAt: now };
 			return {
 				...base,
+				...startClock(game, base, base.banks),
 				...(match.lobbyId ? { lobbyId: match.lobbyId } : {}),
 				...(match.receipts
 					? { receipts: structuredClone(match.receipts) }
 					: {}),
-				...(deadline === undefined ? {} : { deadline }),
 				version: match.version + 1,
-				updatedAt: now,
 			};
 		},
 	};

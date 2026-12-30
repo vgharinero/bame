@@ -116,7 +116,19 @@ export const guessNumber = defineGame({
   },
   ```
 
-  One clock covers each turn and each `waitFor` question; it restarts with the next one. The move goes through the normal rules and history, with `ctx.timedOut` set. Views carry `deadline` (epoch ms) for countdowns. The limit is applied when anyone reads or acts on the match, and client stores refetch at the deadline, so one open client is enough. For matches nobody has open, run `bame.matches.expireDue()` on the server from a cron job or `setInterval`.
+  Each turn and each `waitFor` question gets this long. A question pauses the turn, which goes on with the time it had left once the others have answered. If the turn's owner ends or replaces the question themselves, the wait counts against their turn, up to half of what it had left; undoing a move that ended the turn works the same way. The move goes through the normal rules and history, with `ctx.timedOut` set. Views carry `deadline` (epoch ms) for countdowns. The limit is applied when anyone reads or acts on the match, and client stores refetch at the deadline, so one open client is enough. For matches nobody has open, run `bame.matches.expireDue()` on the server from a cron job or `setInterval`.
+- **Chess clocks (`turnTimeout.bank`)**: A thinking-time budget per player for the whole match, alone or next to `ms`:
+
+  ```ts
+  turnTimeout: {
+  	bank: { ms: 5 * 60_000, incrementMs: 3000 }, // ms may be a function of the lobby config, as above
+  	action: ({ clock }) => (clock === 'bank' ? 'forfeit' : { move: 'pass' }), // clock: 'turn' (ms) or 'bank'
+  },
+  ```
+
+  A bank runs only while the match waits on its player, so several run at once during a question, and only the player whose bank is empty is acted for. `incrementMs` is added when a turn ends, once per turn, to each player who acted while awaited. If the action does not forfeit, the player goes on with `incrementMs` or ten seconds, whichever is more, each time their bank runs out. Undoing a move gives no time back.
+
+  Views carry `banks` (ms left per player as of `updatedAt`) and `deadline` is the first limit or bank to run out. Draw each clock on a local timer with `bankLeft(view, playerId)`. Matches already under way when you add a bank play on without one.
 - **Free moves (`turn: { freeMoves: ['sandboxEdit'] }`)**: Listed moves (editor commands, annotations) may be called out of turn, never count toward `movesPerTurn` and never end the turn unless they return an explicit `endTurn()`.
 - **In-Game Notifications (`ctx.notify`) & Multi-Day Async Play (`matches.list`, `hooks`)**:
   - Call `ctx.notify({ to: 'opponents', type: 'trade_offer', message: '...' })` inside any move to broadcast real-time notifications (`bame.matches.subscribeNotifications(userId, cb)`).

@@ -83,6 +83,9 @@ export const defineGame = <
 	if (!spec.name || typeof spec.name !== 'string') {
 		throw new Error('Game name must be a non-empty string');
 	}
+	if (spec.turnTimeout && !spec.turnTimeout.ms && !spec.turnTimeout.bank) {
+		throw new Error('turnTimeout needs ms, bank or both');
+	}
 	const { minPlayers, maxPlayers } = normalizePlayers(spec.players);
 
 	return {

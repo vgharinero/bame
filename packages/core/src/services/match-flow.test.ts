@@ -217,3 +217,64 @@ describe('deadlines', () => {
 		expect((await act('p0', 'pass')).ok).toBe(true);
 	});
 });
+
+describe('time banks', () => {
+	it('charges real thinking time across turns and acts for whoever runs out', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		const onMove = vi.fn();
+		const chess = defineGame({
+			name: 'chess',
+			players: 2,
+			setup: () => ({ moves: 0 }),
+			moves: {
+				go: ({ state }) => {
+					state.moves += 1;
+				},
+				skip: () => {},
+			},
+			turnTimeout: {
+				bank: { ms: 60_000, incrementMs: 2000 },
+				action: ({ clock, state }) =>
+					clock === 'bank' && state.moves < 10 ? { move: 'skip' } : 'forfeit',
+			},
+		});
+		const bame = createBame({ games: [chess], hooks: { onMove } });
+		const { id: matchId } = await startLobbyMatch(bame.lobbies, {
+			game: chess.name,
+			players: ['w', 'b'],
+			config: undefined,
+		});
+		const after = (ms: number) => vi.setSystemTime(Date.now() + ms);
+		const go = async (userId: string) => {
+			const result = await bame.matches.move({ userId, matchId, move: 'go' });
+			if (!result.ok) throw new Error(result.error);
+			return result.view;
+		};
+		after(40_000);
+		await go('w');
+		after(5000);
+		const view = await go('b');
+		expect(view.banks).toEqual({ w: 22_000, b: 57_000 });
+		expect(view.deadline).toBe(Date.now() + 22_000);
+
+		after(21_999);
+		expect(await bame.matches.expireDue()).toBe(0);
+		after(1);
+		expect(
+			await bame.matches.move({ userId: 'w', matchId, move: 'go' }),
+		).toEqual(expect.objectContaining({ ok: false, code: 'NOT_YOUR_TURN' }));
+		expect(onMove).toHaveBeenLastCalledWith(
+			expect.objectContaining({ playerId: 'w', move: 'skip', timedOut: true }),
+		);
+
+		// Everybody is gone for a day: one step per visit, not one per missed deadline.
+		const { version } = (await bame.matches.get(matchId)) as MatchView;
+		after(86_400_000);
+		await bame.matches.get(matchId);
+		expect(await bame.matches.get(matchId)).toMatchObject({
+			version: version + 1,
+			banks: { w: 10_000, b: 10_000 },
+			deadline: Date.now() + 10_000,
+		});
+	});
+});

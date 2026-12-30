@@ -7,6 +7,7 @@ import {
 	forfeitMatch,
 	type Game,
 	type GameResult,
+	isOverdue,
 	type Match,
 	type MatchStatus,
 	type MatchView,
@@ -48,8 +49,8 @@ export interface Simulation<
 	undo(playerId?: string): ApplyMoveOutcome<TState, TConfig>;
 	forfeit(playerId: string): ApplyMoveOutcome<TState, TConfig>;
 	/**
-	 * Let the current `turnTimeout` run out: acts for every player still being
-	 * waited on. Throws when no time limit is running or its action is rejected.
+	 * Jump to the match's `deadline` and act for the players who ran out of time.
+	 * Throws when no time limit is running or the `turnTimeout` action is rejected.
 	 */
 	expire(): Match<TState, TConfig>;
 	replay(upToMoveCount?: number): Match<TState, TConfig>;
@@ -78,6 +79,9 @@ export const simulate = <
 		seed: options.seed ?? 'test-seed',
 	});
 
+	/** Time never runs backwards, also after `expire` jumped ahead. */
+	const now = () => Math.max(Date.now(), currentMatch.updatedAt);
+
 	return {
 		get match() {
 			return currentMatch;
@@ -99,7 +103,14 @@ export const simulate = <
 			moveName: K,
 			...args: MoveArgs<TMoves[K]>
 		): ApplyMoveOutcome<TState, TConfig> {
-			const outcome = applyMove(game, currentMatch, playerId, moveName, args);
+			const outcome = applyMove(
+				game,
+				currentMatch,
+				playerId,
+				moveName,
+				args,
+				now(),
+			);
 			if (outcome.ok) {
 				currentMatch = outcome.match;
 			}
@@ -114,14 +125,14 @@ export const simulate = <
 		},
 		undo(playerId?: string): ApplyMoveOutcome<TState, TConfig> {
 			const caller = playerId ?? currentMatch.turn.currentPlayerId;
-			const outcome = undoMove(game, currentMatch, caller);
+			const outcome = undoMove(game, currentMatch, caller, now());
 			if (outcome.ok) {
 				currentMatch = outcome.match;
 			}
 			return outcome;
 		},
 		forfeit(playerId: string): ApplyMoveOutcome<TState, TConfig> {
-			const outcome = forfeitMatch(game, currentMatch, playerId);
+			const outcome = forfeitMatch(game, currentMatch, playerId, now());
 			if (outcome.ok) {
 				currentMatch = outcome.match;
 			}
@@ -131,10 +142,7 @@ export const simulate = <
 			const { deadline } = currentMatch;
 			if (deadline === undefined || currentMatch.status !== 'active')
 				throw new Error('No turn timeout is running');
-			while (
-				currentMatch.status === 'active' &&
-				currentMatch.deadline === deadline
-			) {
+			while (isOverdue(currentMatch, deadline)) {
 				const outcome = applyTimeout(game, currentMatch, deadline);
 				if (!outcome?.ok)
 					throw new Error(

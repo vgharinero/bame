@@ -269,7 +269,7 @@ describe('turnTimeout', () => {
 		step('a', 'pass', 600);
 		expect(step('d', 'pass', 700)).toBe(1700); // the next turn
 		const undone = undoMove(bill, match, 'd', 5000);
-		expect(undone.ok && undone.match.deadline).toBe(6000);
+		expect(undone.ok && undone.match.deadline).toBe(5200); // half of what d had left
 		const { deadline: _, ...raw } = match;
 		expect(restoreMatch(bill, { ...raw, now: 9000 }).deadline).toBe(10_000);
 	});

@@ -10,6 +10,7 @@ import {
 	type MoveRecord,
 	resolveRandomProvider,
 	restoreMatch,
+	startClock,
 	type TurnState,
 } from '../engine/index.js';
 import { jsonClone } from '../store/json.js';
@@ -43,6 +44,8 @@ export interface MatchSnapshot<TState = unknown, TConfig = unknown> {
 	rngState: number;
 	status: MatchStatus;
 	result?: GameResult;
+	/** Thinking time each player had left, if the game has a time bank. */
+	banks?: Record<string, number>;
 	meta?: SnapshotMeta;
 }
 
@@ -71,6 +74,7 @@ export function exportSnapshot<TState, TConfig>(
 		rngState: match.rngState,
 		status: match.status,
 		...(match.result ? { result: match.result } : {}),
+		...(match.banks ? { banks: match.banks } : {}),
 		meta: { ...meta, createdAt: meta.createdAt ?? Date.now() },
 	});
 }
@@ -138,11 +142,14 @@ export function importSnapshot<
 				diffState(replayed.turn, snapshot.turn).length > 0 ||
 				diffState(replayed.result, snapshot.result).length > 0 ||
 				replayed.status !== snapshot.status;
-			if (!diverged)
+			if (!diverged) {
+				const match = { ...replayed, updatedAt: now };
+				const banks = snapshot.banks ?? replayed.banks;
 				return {
-					match: { ...replayed, updatedAt: now },
+					match: { ...match, ...startClock(game, match, banks) },
 					via: 'replay',
 				};
+			}
 			error = 'Replay diverged from the recorded state';
 		} catch (cause) {
 			error = cause instanceof Error ? cause.message : String(cause);
@@ -161,6 +168,7 @@ export function importSnapshot<
 		status: snapshot.status,
 		result: snapshot.result,
 		history: snapshot.history,
+		banks: snapshot.banks,
 		createdAt,
 		now,
 	});

@@ -80,7 +80,7 @@ export interface SetupContext<TConfig = unknown> {
 }
 
 export interface WaitForOptions {
-	/** Reject answers sent before this move, and restart the turn timeout. */
+	/** Reject answers sent before this move, and restart the question's time limit. */
 	newQuestion?: boolean;
 }
 
@@ -118,17 +118,45 @@ export interface TurnTimeout<
 	/**
 	 * Time allowed for each turn and for each `waitFor` question, in
 	 * milliseconds. Return `undefined` for no limit (e.g. from a lobby setting).
+	 * A question pauses the turn, which then goes on with the time it had left.
+	 */
+	ms?:
+		| number
+		| ((ctx: TurnTimeoutContext<TState, TConfig>) => number | undefined);
+	/** Thinking time for the whole match (a chess clock), alone or next to `ms`. */
+	bank?: TimeBank<TState, TConfig>;
+	/**
+	 * Chosen by the server for each player who ran out of time: everyone still
+	 * awaited when the turn or question limit passes, or only the player whose
+	 * bank is empty. The move goes through the normal rules and history.
+	 */
+	action: (
+		ctx: TurnTimeoutContext<TState, TConfig> & {
+			player: PlayerRef;
+			/** What ran out: the turn or question limit (`ms`), or the player's bank. */
+			clock: 'turn' | 'bank';
+		},
+	) => TimeoutAction<TMoveNames>;
+}
+
+/**
+ * A budget per player that only runs while the match waits on them. A player
+ * whose bank ran out and who did not forfeit goes on with `incrementMs`, or
+ * ten seconds if that is more.
+ */
+export interface TimeBank<TState, TConfig = unknown> {
+	/**
+	 * Each player's budget in milliseconds, read once when the match starts.
+	 * Return `undefined` for no bank (e.g. from a lobby setting).
 	 */
 	ms:
 		| number
 		| ((ctx: TurnTimeoutContext<TState, TConfig>) => number | undefined);
 	/**
-	 * Chosen by the server for each player the match is still waiting on when
-	 * time runs out. The move goes through the normal rules and history.
+	 * Added when a turn ends, once per turn, to every player who acted in it
+	 * while the match was waiting on them.
 	 */
-	action: (
-		ctx: TurnTimeoutContext<TState, TConfig> & { player: PlayerRef },
-	) => TimeoutAction<TMoveNames>;
+	incrementMs?: number;
 }
 
 /** Adjusts the match after a player left it (see `GameSpec.onForfeit`). */
@@ -379,6 +407,27 @@ export interface MoveRecord {
 	timedOut?: true;
 }
 
+/** Where the turn or question limit (`turnTimeout.ms`) stands. */
+export interface ClockLimits {
+	/** When the current turn or question limit runs out. */
+	limitAt?: number;
+	/** The turn's own limit while a question holds it up. */
+	paused?: {
+		/** When the question was asked. */
+		since: number;
+		/** Time the turn had left (absent when the turn opened with the question). */
+		leftMs?: number;
+	};
+}
+
+/** Wall-clock bookkeeping of a `turnTimeout`. */
+export interface MatchClock extends ClockLimits {
+	/** Who has earned an increment when the turn ends. */
+	acted?: string[];
+	/** The limits before the last move, in case it is undone. */
+	before?: ClockLimits;
+}
+
 export interface Match<TState = unknown, TConfig = unknown> {
 	id: string;
 	/** Room that created this match, retained across rematches. */
@@ -401,6 +450,10 @@ export interface Match<TState = unknown, TConfig = unknown> {
 	history: MoveRecord[];
 	/** When the awaited players run out of time (epoch ms), if the game sets a `turnTimeout`. */
 	deadline?: number;
+	/** Thinking time each player has left (ms) as of `updatedAt`; see `bankLeft`. */
+	banks?: Record<string, number>;
+	/** Internal: what `deadline` is worked out from, besides `banks`. */
+	clock?: MatchClock;
 	/**
 	 * Internal: for each player in `turn.waitingFor`, the match version since
 	 * which they have been asked the same question.
@@ -423,6 +476,12 @@ export interface MatchView<TView = unknown> {
 	result?: GameResult;
 	/** When the awaited players run out of time (epoch ms), if the game sets a `turnTimeout`. */
 	deadline?: number;
+	/**
+	 * Thinking time each player has left (ms) as of `updatedAt`, if the game
+	 * sets a `turnTimeout.bank`. It runs for the players the match is waiting
+	 * on; `bankLeft(view, playerId)` gives the time left right now.
+	 */
+	banks?: Record<string, number>;
 	createdAt: number;
 	updatedAt: number;
 	finishedAt?: number;

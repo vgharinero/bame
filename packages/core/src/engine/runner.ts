@@ -12,8 +12,13 @@ import {
 	type RandomProvider,
 	resolveRandomProvider,
 } from './random.js';
-import { awaitingPlayers, isTurnAllowed } from './turn.js';
-import { nextTimeout, turnDeadline } from './turn-timeout.js';
+import { isTurnAllowed } from './turn.js';
+import {
+	nextClock,
+	nextTimeout,
+	startClock,
+	undoneClock,
+} from './turn-timeout.js';
 import type {
 	FirstTurn,
 	Game,
@@ -148,7 +153,7 @@ export const createMatch = <
 	return {
 		...match,
 		...omitUndefined({
-			deadline: turnDeadline(game, match, now),
+			...startClock(game, match),
 			waitingSince: askedAt(turn.waitingFor, match.version),
 		}),
 	};
@@ -616,12 +621,6 @@ const runStep = <
 			awaited.includes(userId) ||
 			awaited.some((id) => !previousWaitingFor.includes(id)));
 	const sameQuestion = step.answersQuestion && !askedAgain;
-	// The clock keeps running through a turn or question, and restarts with the next one.
-	const sameClock =
-		nextTurn.number === match.turn.number &&
-		awaited.length > 0 === previousWaitingFor.length > 0 &&
-		!askedAgain &&
-		!(record.timedOut && awaitingPlayers(nextTurn).includes(userId));
 	const nextMatch: Match<TState, TConfig> = {
 		...match,
 		version,
@@ -645,15 +644,13 @@ const runStep = <
 		updatedAt: now,
 		finishedAt: endResult ? now : undefined,
 	};
-	nextMatch.deadline = endResult
-		? undefined
-		: sameClock
-			? match.deadline
-			: turnDeadline(game, nextMatch, now);
 
 	return {
 		ok: true,
-		match: nextMatch,
+		match: {
+			...nextMatch,
+			...nextClock(game, match, nextMatch, record, { askedAgain }),
+		},
 		notifications: pendingNotifications,
 	};
 };
@@ -689,7 +686,10 @@ export const viewFor = <
 		state: viewState,
 		turn: structuredClone(match.turn),
 		result: match.result ? structuredClone(match.result) : undefined,
-		...omitUndefined({ deadline: match.deadline }),
+		...omitUndefined({
+			deadline: match.deadline,
+			banks: match.banks && { ...match.banks },
+		}),
 		createdAt: match.createdAt,
 		updatedAt: match.updatedAt,
 		finishedAt: match.finishedAt,
@@ -918,14 +918,13 @@ export const undoMove = <
 		...replayed,
 		receipts: match.receipts,
 		version,
-		deadline: turnDeadline(game, replayed, now),
 		waitingSince: askedAt(replayed.turn.waitingFor, version),
 		updatedAt: now,
 	};
 
 	return {
 		ok: true,
-		match: nextMatch,
+		match: { ...nextMatch, ...undoneClock(game, match, nextMatch, last) },
 		notifications: [],
 	};
 };
@@ -1028,7 +1027,6 @@ export const forfeitMatch = <
 		status: 'finished',
 		result: forfeitResult(match, userId, [...eliminated, userId]),
 		history: [...match.history, record],
-		deadline: undefined,
 		waitingSince: undefined,
 		updatedAt: now,
 		finishedAt: now,
@@ -1036,7 +1034,10 @@ export const forfeitMatch = <
 
 	return {
 		ok: true,
-		match: nextMatch,
+		match: {
+			...nextMatch,
+			...nextClock(game, match, nextMatch, record),
+		},
 		notifications,
 	};
 };
