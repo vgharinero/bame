@@ -27,6 +27,7 @@ import type {
 	GameNotificationInput,
 	GameResult,
 	Match,
+	MatchCheckpoint,
 	MatchView,
 	MoveArgs,
 	MoveContext,
@@ -321,6 +322,31 @@ interface Step<TState, TConfig> {
 	/** Leaves the open question as it is, also for its player, unless it calls `waitFor`. */
 	isRace?: boolean;
 }
+
+/** Moves between checkpoints. An undo replays fewer, unless earlier undos went back past one. */
+const MOVES_PER_CHECKPOINT = 100;
+
+/**
+ * The checkpoint after a move was made in `previous`. It is taken one move
+ * late, so that the move which follows it can be undone from it too.
+ */
+const nextCheckpoint = <TState>(
+	allowUndo: boolean | undefined,
+	previous: Match<TState>,
+): MatchCheckpoint<TState> | undefined => {
+	const moves = previous.history.length;
+	if (!allowUndo || moves === 0 || moves % MOVES_PER_CHECKPOINT !== 0)
+		return previous.checkpoint;
+	const { state, turn, rngState, updatedAt, deadline, banks, clock } = previous;
+	return {
+		moves,
+		state,
+		turn,
+		rngState,
+		updatedAt,
+		...omitUndefined({ deadline, banks, clock }),
+	};
+};
 
 /** Run a move or forfeit handler and build the next match from its effects. */
 const runStep = <
@@ -631,6 +657,10 @@ const runStep = <
 		result: endResult,
 		rngState: random.getCursor(),
 		history: [...match.history, record],
+		// Nothing can be undone once the match has ended.
+		checkpoint: endResult
+			? undefined
+			: nextCheckpoint(game.turn?.allowUndo, match),
 		waitingSince:
 			awaited.length > 0
 				? Object.fromEntries(
@@ -874,11 +904,7 @@ export const replayMatch = <
 	match: Match<TState, TConfig>,
 	upToMoveCount: number = match.history.length,
 ): Match<TState, TConfig> => {
-	if (
-		match.rulesVersion !== (game.rulesVersion ?? '1') ||
-		!resolveRandomProvider(game, match.randomProviderId)
-	)
-		throw new Error('Incompatible game rules or random provider');
+	assertReplayable(game, match);
 	const count = Math.max(0, Math.min(upToMoveCount, match.history.length));
 	return applyRecords(
 		game,
@@ -887,9 +913,48 @@ export const replayMatch = <
 	);
 };
 
+function assertReplayable(
+	// biome-ignore lint/suspicious/noExplicitAny: any game
+	game: Game<any, any, any, any>,
+	match: Pick<Match, 'rulesVersion' | 'randomProviderId'>,
+): void {
+	if (
+		match.rulesVersion !== (game.rulesVersion ?? '1') ||
+		!resolveRandomProvider(game, match.randomProviderId)
+	)
+		throw new Error('Incompatible game rules or random provider');
+}
+
+/** `match` before its last move, replayed from its checkpoint when that is early enough. */
+const beforeLastMove = <
+	TState,
+	TMoves extends MoveMap<TState>,
+	TConfig = undefined,
+	TView = TState,
+>(
+	game: Game<TState, TMoves, TConfig, TView>,
+	match: Match<TState, TConfig>,
+): Match<TState, TConfig> => {
+	const count = match.history.length - 1;
+	if (!match.checkpoint || match.checkpoint.moves > count)
+		return replayMatch(game, match, count);
+	assertReplayable(game, match);
+	const { moves, ...past } = match.checkpoint;
+	const start: Match<TState, TConfig> = {
+		...match,
+		deadline: undefined,
+		banks: undefined,
+		clock: undefined,
+		waitingSince: undefined,
+		...past,
+		history: match.history.slice(0, moves),
+	};
+	return applyRecords(game, start, match.history.slice(moves, count));
+};
+
 /**
  * Undo the most recent move in a match (when `turn.allowUndo: true` is configured on the game)
- * by deterministically replaying `history.slice(0, -1)` from the match's initial `seed`.
+ * by deterministically replaying the moves before it, from the match's `checkpoint` or its initial `seed`.
  */
 export const undoMove = <
 	TState,
@@ -923,7 +988,7 @@ export const undoMove = <
 			error: 'Only the last mover may undo',
 			code: 'UNDO_FORBIDDEN',
 		};
-	const replayed = replayMatch(game, match, match.history.length - 1);
+	const replayed = beforeLastMove(game, match);
 	const version = match.version + 1;
 	const nextMatch: Match<TState, TConfig> = {
 		...replayed,
@@ -1039,6 +1104,7 @@ export const forfeitMatch = <
 		status: 'finished',
 		result: forfeitResult(match, playerId, [...eliminated, playerId]),
 		history: [...match.history, record],
+		checkpoint: undefined,
 		waitingSince: undefined,
 		updatedAt: now,
 		finishedAt: now,

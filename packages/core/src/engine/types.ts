@@ -455,6 +455,15 @@ export interface MatchClock extends ClockLimits {
 	before?: ClockLimits;
 }
 
+/** A match as it was after its first `moves` moves. */
+export interface MatchCheckpoint<TState = unknown>
+	extends Pick<
+		Match<TState>,
+		'state' | 'turn' | 'rngState' | 'updatedAt' | 'deadline' | 'banks' | 'clock'
+	> {
+	moves: number;
+}
+
 export interface Match<TState = unknown, TConfig = unknown> {
 	id: string;
 	/** Room that created this match, retained across rematches. */
@@ -475,6 +484,8 @@ export interface Match<TState = unknown, TConfig = unknown> {
 	/** Internal initial seed (never exposed in MatchView) */
 	seed: string;
 	history: MoveRecord[];
+	/** Internal: where `undoMove` starts replaying a long match, if the game allows undo. */
+	checkpoint?: MatchCheckpoint<TState>;
 	/** When the awaited players run out of time (epoch ms), if the game sets a `turnTimeout`. */
 	deadline?: number;
 	/** Thinking time each player has left (ms) as of `updatedAt`; see `bankLeft`. */
